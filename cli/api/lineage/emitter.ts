@@ -72,6 +72,7 @@ export function createLineageClientProvider(
           ...getGoogleAuthOptions(credentials, authClient),
           libName: DATAFORM_CLI_LIB_NAME,
           libVersion: version,
+          ...(credentials.universeDomain ? { universeDomain: credentials.universeDomain } : {}),
         }),
       );
     }
