@@ -1,14 +1,22 @@
-# By default, this script uses the dataform-open-source GCP project,
-# taking the configuration from tools/canary/config.env. If you want to 
-# run this test manually on your own project, create a file 
-# tools/canary/config.local.env and provide overrides for each variable. 
-
 #!/bin/bash
 set -euo pipefail
 
+# By default, this script uses the dataform-open-source GCP project,
+# taking the configuration from tools/canary/config.env. If you want to
+# run this test manually on your own project, create a file
+# tools/canary/config.local.env and provide overrides for each variable.
+#
 # Usage: scripts/run_canary_test [--regenerate]
 #   --regenerate: instead of comparing the compilation result actions against the baseline,
 #                 overwrite the baseline with them. Prefer scripts/regenerate_canary_baseline.
+#
+# Optional environment variables:
+#   CANARY_TARBALL   - Path to the Core tarball to test, instead of the one built by bazel.
+#                      Used by scripts/run_negative_canary_test to check that this script
+#                      fails when given a broken bundle.
+#   CANARY_ID_SUFFIX - Suffix appended to the temporary workspace ID and the uploaded tarball
+#                      name, so that several runs within one build do not collide.
+
 MODE="test"
 if [[ "${1:-}" == "--regenerate" ]]; then
   MODE="regenerate"
@@ -56,18 +64,25 @@ if [[ "${MODE}" == "test" && ! -f "${EXPECTED_ACTIONS_FILE}" ]]; then
   exit 1
 fi
 
-LOCAL_TARBALL="bazel-bin/packages/@dataform/core/package.tar.gz"
+DEFAULT_TARBALL="bazel-bin/packages/@dataform/core/package.tar.gz"
+LOCAL_TARBALL="${CANARY_TARBALL:-${DEFAULT_TARBALL}}"
 if [[ ! -f "${LOCAL_TARBALL}" ]]; then
-  echo "Error: ${LOCAL_TARBALL} not found. Build it with: bazel build //packages/@dataform/core:package_tar" 1>&2
+  if [[ "${LOCAL_TARBALL}" == "${DEFAULT_TARBALL}" ]]; then
+    echo "Error: ${LOCAL_TARBALL} not found. Build it with: bazel build //packages/@dataform/core:package_tar" 1>&2
+  else
+    echo "Error: ${LOCAL_TARBALL} (from CANARY_TARBALL) not found." 1>&2
+  fi
   exit 1
 fi
+echo "Testing Core tarball: ${LOCAL_TARBALL}"
 
 PROJECT_LOCATION_PATH="projects/${_CANARY_GCP_PROJECT}/locations/${_CANARY_LOCATION}"
 REPO_PATH="${PROJECT_LOCATION_PATH}/repositories/${_CANARY_REPO}"
 REPO_URL="https://dataform.googleapis.com/v1/${REPO_PATH}"
-WORKSPACE_ID="pr-${_PR_NUMBER}-${RUN_ID}"
+CANARY_ID_SUFFIX="${CANARY_ID_SUFFIX:-}"
+WORKSPACE_ID="pr-${_PR_NUMBER}-${RUN_ID}${CANARY_ID_SUFFIX}"
 WORKSPACE_CREATED=false
-TARBALL_NAME="build-${_PR_NUMBER}-${RUN_ID}.tar.gz"
+TARBALL_NAME="build-${_PR_NUMBER}-${RUN_ID}${CANARY_ID_SUFFIX}.tar.gz"
 TMP_DIR=$(mktemp -d)
 
 # Runs curl with the GCP access token passed on stdin so it doesn't appear in
@@ -217,8 +232,11 @@ COMPILE_HTTP_CODE=$(gcp_curl --retry 3 --retry-all-errors --retry-delay 5 -s -o 
   "${REPO_URL}/compilationResults" \
   -d "$(python3 -c 'import json, sys; print(json.dumps({"workspace": sys.argv[1]}))' "${REPO_PATH}/workspaces/${WORKSPACE_ID}")")
 if [[ "$COMPILE_HTTP_CODE" -lt 200 || "$COMPILE_HTTP_CODE" -ge 300 ]]; then
+  # scripts/run_negative_canary_test looks for this exact line, followed by the response body,
+  # in the output of this script. Keep the two in sync.
   echo "Error calling compilationResults.create (HTTP ${COMPILE_HTTP_CODE}):" 1>&2
   cat "${TMP_DIR}/compile_response.json" 1>&2
+  echo 1>&2
   exit 1
 fi
 
