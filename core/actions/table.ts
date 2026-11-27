@@ -786,7 +786,9 @@ export class TableContext implements ITableContext {
   }
 
   public schema(): string {
-    return this.table.session.finalizeSchema(this.table.getTarget().schema);
+    return this.table.session.finalizeSchema(this.table.getTarget().schema, {
+      isLakehouse: this.table.isLakehouse(),
+    });
   }
 
   public database(): string {

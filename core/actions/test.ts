@@ -250,7 +250,9 @@ export class Test extends ActionBuilder<dataform.Test> {
           this.proto.fileName,
         );
         return this.proto;
-      } else if (dataset instanceof IncrementalTable) {
+      }
+      this.isLakehouseTarget = dataset.isLakehouse();
+      if (dataset instanceof IncrementalTable) {
         this.session.compileError(
           new Error("Running tests on incremental datasets is not yet supported."),
           this.proto.fileName,

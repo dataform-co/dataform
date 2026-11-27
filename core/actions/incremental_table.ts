@@ -911,7 +911,9 @@ export class IncrementalTableContext implements ITableContext {
   }
 
   public schema(): string {
-    return this.incrementalTable.session.finalizeSchema(this.incrementalTable.getTarget().schema);
+    return this.incrementalTable.session.finalizeSchema(this.incrementalTable.getTarget().schema, {
+      isLakehouse: this.incrementalTable.isLakehouse(),
+    });
   }
 
   public database(): string {

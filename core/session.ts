@@ -351,7 +351,7 @@ export class Session {
     if (resolved instanceof Declaration) {
       return resolved.getTarget();
     }
-    return this.finalizeTarget(resolved.getTarget());
+    return this.finalizeTarget(resolved.getTarget(), { isLakehouse: resolved.isLakehouse() });
   }
 
   /**
@@ -563,6 +563,7 @@ export class Session {
   }
 
   public compile(): dataform.CompiledGraph {
+    const lakehouseCompiledActions = new Set<ActionProto>();
     this.actions.push(...this.tests);
     this.indexedActions = new ResolvableMap(
       this.actions.map((action) => ({ actionTarget: action.getTarget(), value: action })),
@@ -583,25 +584,35 @@ export class Session {
           (action) =>
             action instanceof Table || action instanceof View || action instanceof IncrementalTable,
         ),
+        lakehouseCompiledActions,
       ),
       operations: this.compileGraphChunk(
         this.actions.filter((action) => action instanceof Operation),
+        lakehouseCompiledActions,
       ),
       assertions: this.compileGraphChunk(
         this.actions.filter((action) => action instanceof Assertion),
+        lakehouseCompiledActions,
       ),
       declarations: this.compileGraphChunk(
         this.actions.filter((action) => action instanceof Declaration),
+        lakehouseCompiledActions,
       ),
-      tests: this.compileGraphChunk(this.actions.filter((action) => action instanceof Test)),
+      tests: this.compileGraphChunk(
+        this.actions.filter((action) => action instanceof Test),
+        lakehouseCompiledActions,
+      ),
       notebooks: this.compileGraphChunk(
         this.actions.filter((action) => action instanceof Notebook),
+        lakehouseCompiledActions,
       ),
       dataPreparations: this.compileGraphChunk(
         this.actions.filter((action) => action instanceof DataPreparation),
+        lakehouseCompiledActions,
       ),
       propertyGraphs: this.compileGraphChunk(
         this.actions.filter((action) => action instanceof PropertyGraph),
+        lakehouseCompiledActions,
       ),
       graphErrors: this.graphErrors,
       dataformCoreVersion,
@@ -637,6 +648,7 @@ export class Session {
         compiledGraph.tests,
       ),
       [].concat(compiledGraph.declarations.map((declaration) => declaration.target)),
+      lakehouseCompiledActions,
     );
 
     this.removeNonUniqueActionsFromCompiledGraph(compiledGraph);
@@ -685,10 +697,9 @@ export class Session {
     return `${database}${this.getDatabaseSuffixWithUnderscore()}`;
   }
 
-  public finalizeSchema(schema: string): string {
-    // Normalized 4-part Lakehouse schemas ("${catalog}.${namespace}") do not take datasetSuffix.
-    // Standard dataset names cannot contain '.' (enforced by ActionBuilder.validateTarget).
-    if (schema.includes(".")) {
+  public finalizeSchema(schema: string, options?: { isLakehouse?: boolean }): string {
+    // 4-part Lakehouse targets ("${catalog}.${namespace}") do not take datasetSuffix.
+    if (options?.isLakehouse) {
       return schema;
     }
     return `${schema}${this.getSchemaSuffixWithUnderscore()}`;
@@ -698,11 +709,14 @@ export class Session {
     return `${this.getTablePrefixWithUnderscore()}${name}`;
   }
 
-  public finalizeTarget(target: dataform.ITarget): dataform.Target {
+  public finalizeTarget(
+    target: dataform.ITarget,
+    options?: { isLakehouse?: boolean },
+  ): dataform.Target {
     return dataform.Target.create({
       ...target,
       database: target.database ? this.finalizeDatabase(target.database) : undefined,
-      schema: target.schema ? this.finalizeSchema(target.schema) : undefined,
+      schema: target.schema ? this.finalizeSchema(target.schema, options) : undefined,
       name: target.name ? this.finalizeName(target.name) : undefined,
     });
   }
@@ -719,7 +733,7 @@ export class Session {
     return !!this.projectConfig.tablePrefix ? `${this.projectConfig.tablePrefix}_` : "";
   }
 
-  private compileGraphChunk<T>(actions: Action[]): T[] {
+  private compileGraphChunk<T>(actions: Action[], lakehouseCompiledActions: Set<ActionProto>): T[] {
     const compiledChunks: T[] = [];
 
     actions.forEach((action) => {
@@ -729,6 +743,9 @@ export class Session {
       this.currentActionFile = action.getFileName() || undefined;
       try {
         const compiledChunk = action.compile();
+        if (action.isLakehouse()) {
+          lakehouseCompiledActions.add(compiledChunk as unknown as ActionProto);
+        }
         compiledChunks.push(compiledChunk as any);
       } catch (e) {
         this.compileError(e, this.currentActionFile, action.getTarget());
@@ -826,7 +843,11 @@ export class Session {
     return actionType;
   }
 
-  private alterActionName(actions: ActionProto[], declarationTargets: dataform.ITarget[]) {
+  private alterActionName(
+    actions: ActionProto[],
+    declarationTargets: dataform.ITarget[],
+    lakehouseCompiledActions: Set<ActionProto>,
+  ) {
     const { tablePrefix, schemaSuffix, databaseSuffix } = this.projectConfig;
 
     if (!tablePrefix && !schemaSuffix && !databaseSuffix) {
@@ -843,7 +864,9 @@ export class Session {
 
     actions.forEach((action) => {
       const originalTargetKey = targetStringifier.stringify(action.target);
-      const updatedTarget = this.finalizeTarget(action.target);
+      const updatedTarget = this.finalizeTarget(action.target, {
+        isLakehouse: lakehouseCompiledActions.has(action),
+      });
       newTargetByOriginalTarget.set(originalTargetKey, updatedTarget);
       action.target = updatedTarget;
     });

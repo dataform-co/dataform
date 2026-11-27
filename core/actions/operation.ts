@@ -515,7 +515,9 @@ export class OperationContext implements IActionContext {
       }
       return "";
     }
-    return this.operation.session.finalizeSchema(schema);
+    return this.operation.session.finalizeSchema(schema, {
+      isLakehouse: this.operation.isLakehouse(),
+    });
   }
 
   public database(): string {
