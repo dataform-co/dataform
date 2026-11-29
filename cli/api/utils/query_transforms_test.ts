@@ -221,9 +221,9 @@ suite("setsDatasetId", () => {
     expect(setsDatasetId("SELECT 'SET @@dataset_id = \"my_ds\"'")).equals(false);
     expect(setsDatasetId("SELECT \"SET @@dataset_id = 'my_ds'\"")).equals(false);
     expect(setsDatasetId("SELECT '''\nSET @@dataset_id = 'my_ds'\n'''")).equals(false);
-    expect(
-      setsDatasetId("SELECT r'a\\'' -- not a comment\n, 'SET @@dataset_id = \"my_ds\"'"),
-    ).equals(false);
+    expect(setsDatasetId("SELECT r'a\\'' -- comment\n, 'SET @@dataset_id = \"my_ds\"'")).equals(
+      false,
+    );
     expect(setsDatasetId("SELECT * FROM `SET @@dataset_id = 'my_ds'`")).equals(false);
   });
 
@@ -260,15 +260,17 @@ suite("stripCommentsAndQuotedContent", () => {
     );
   });
 
-  test("keeps the length of unterminated literals", () => {
-    for (const statement of [
-      "SELECT '''a",
-      "SELECT 'a",
-      "SELECT `a",
-      "SELECT r'\\",
-      "SELECT 'a\\",
+  test("keeps the length of unterminated literals and ends them with their quote", () => {
+    for (const [statement, expected] of [
+      ["SELECT '''a", "SELECT ''''"],
+      ["SELECT 'a", "SELECT ''"],
+      ['SELECT "a', 'SELECT ""'],
+      ["SELECT `a", "SELECT ``"],
+      ["SELECT '", "SELECT '"],
+      ["SELECT r'\\", "SELECT r''"],
+      ["SELECT 'a\\", "SELECT ' '"],
     ]) {
-      expect(stripCommentsAndQuotedContent(statement).length).equals(statement.length);
+      expect(stripCommentsAndQuotedContent(statement)).equals(expected);
     }
   });
 });
