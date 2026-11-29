@@ -744,7 +744,7 @@ SELECT 1 AS id`,
         ]);
       });
     });
-    ["table", "incremental"].forEach((datasetType) => {
+    ["table", "view", "incremental"].forEach((datasetType) => {
       test(`test on a js ${datasetType} with no query fails to compile with a clear error`, () => {
         const projectDir = tmpDirFixture.createNewTmpDir();
         const workflowSettingsPath = path.join(projectDir, "workflow_settings.yaml");
@@ -763,12 +763,10 @@ test("action_test").dataset("action").expect("SELECT 1 AS id");
 
         const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
 
-        const messages = result.compile.compiledGraph.graphErrors.compilationErrors.map(
-          (error) => error.message,
-        );
-        expect(messages).to.include(
+        const errors = result.compile.compiledGraph.graphErrors.compilationErrors;
+        expect(errors.map((error) => error.message)).deep.equals([
           `Dataset defaultProject.defaultDataset.action has no query to test. Datasets that use JiT compilation, or that define no query, can't be tested.`,
-        );
+        ]);
       });
     });
   });
@@ -864,6 +862,75 @@ SELECT 1`,
         },
       ]),
     );
+  });
+
+  const nonDatasetTarget = { database: "defaultProject", schema: "defaultDataset", name: "action" };
+  [
+    {
+      actionType: "operations",
+      actionSqlx: `config { type: "operations" }\nSELECT 1`,
+      compiledGraphField: "operations" as const,
+      expectedCompiledAction: { queries: ["\nSELECT 1"], hermeticity: "NON_HERMETIC" },
+    },
+    {
+      actionType: "assertion",
+      actionSqlx: `config { type: "assertion" }\nSELECT 1`,
+      compiledGraphField: "assertions" as const,
+      expectedCompiledAction: { query: "\nSELECT 1" },
+    },
+    {
+      actionType: "declaration",
+      actionSqlx: `config { type: "declaration" }`,
+      compiledGraphField: "declarations" as const,
+      expectedCompiledAction: {},
+    },
+  ].forEach(({ actionType, actionSqlx, compiledGraphField, expectedCompiledAction }) => {
+    test(`test with includeTestsInCompiledGraph set on a non-dataset ${actionType} action fails to compile`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      const workflowSettingsPath = path.join(projectDir, "workflow_settings.yaml");
+      const definitionsDir = path.join(projectDir, "definitions");
+      const actionSqlxPath = path.join(definitionsDir, "action.sqlx");
+      const actionTestSqlxPath = path.join(definitionsDir, "action_test.sqlx");
+
+      fs.writeFileSync(
+        workflowSettingsPath,
+        `
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+defaultLocation: US
+includeTestsInCompiledGraph: true
+`,
+      );
+      fs.mkdirSync(definitionsDir);
+      fs.writeFileSync(actionSqlxPath, actionSqlx);
+      fs.writeFileSync(
+        actionTestSqlxPath,
+        `
+config { type: "test", dataset: "action" }
+SELECT 1`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+      const compiledGraph = result.compile.compiledGraph;
+
+      expect(compiledGraph.graphErrors.compilationErrors.map((error) => error.message)).deep.equals(
+        [
+          `Dataset {"schema":"defaultDataset","name":"action","database":"defaultProject"} could not be found.`,
+          `Tests are only supported for tables, views and incremental tables. Action "defaultProject.defaultDataset.action" is not one of these.`,
+        ],
+      );
+      // The action still compiles, and the test is not added as its dependency.
+      expect(asPlainObject(compiledGraph[compiledGraphField])).deep.equals(
+        asPlainObject([
+          {
+            target: nonDatasetTarget,
+            canonicalTarget: nonDatasetTarget,
+            fileName: "definitions/action.sqlx",
+            ...expectedCompiledAction,
+          },
+        ]),
+      );
+    });
   });
 
   test(`test supports defaultJobLabels and jobLabels in sqlx and js`, () => {
