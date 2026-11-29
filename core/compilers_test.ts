@@ -292,6 +292,140 @@ SELECT 1`;
         expect(dynamicTypeResult).to.include("dataform.sqlxJitAction");
         expect(dynamicTypeResult).to.include("jitCodeByType:");
       });
+
+      test("does not strip URLs or block-comment tokens inside strings in config", () => {
+        const httpsSingleLine = `config { description: "https://example.com/docs", compilation_mode: "jit", type: "table" }
+SELECT 1`;
+        const httpsResult = compile(httpsSingleLine, "definitions/https_jit.sqlx");
+        expect(httpsResult).to.include("dataform.sqlxJitAction");
+        expect(httpsResult).to.include("query: (");
+
+        const gsWithPreOps = `config { compilation_mode: "jit", description: "gs://bucket/path", type: "table" }
+pre_operations { SELECT 1 }
+SELECT 1`;
+        const gsResult = compile(gsWithPreOps, "definitions/gs_jit.sqlx");
+        expect(gsResult).to.include("dataform.sqlxJitAction");
+        expect(gsResult).to.include("query: (");
+
+        const blockCommentInStrings = `config {
+  description: "glob /* matches all",
+  compilation_mode: "jit",
+  type: "table",
+  tags: ["end */"]
+}
+SELECT 1`;
+        const blockCommentResult = compile(blockCommentInStrings, "definitions/glob_jit.sqlx");
+        expect(blockCommentResult).to.include("dataform.sqlxJitAction");
+        expect(blockCommentResult).to.include("query: (");
+      });
+
+      test("ignores nested columns keys and description prose when detecting compilation_mode and type", () => {
+        const nestedColumnsBeforeType = `config {
+  compilation_mode: "jit",
+  columns: {
+    type: "Event type description"
+  },
+  type: "table"
+}
+SELECT 1`;
+        const nestedBeforeResult = compile(
+          nestedColumnsBeforeType,
+          "definitions/nested_before_type.sqlx",
+        );
+        expect(nestedBeforeResult).to.include("dataform.sqlxJitAction");
+        expect(nestedBeforeResult).to.include("query: (");
+
+        const typeBeforeNestedColumns = `config {
+  compilation_mode: "jit",
+  type: "table",
+  columns: {
+    type: "Event type description"
+  }
+}
+SELECT 1`;
+        const typeBeforeResult = compile(
+          typeBeforeNestedColumns,
+          "definitions/type_before_nested.sqlx",
+        );
+        expect(typeBeforeResult).to.include("dataform.sqlxJitAction");
+        expect(typeBeforeResult).to.include("query: (");
+
+        const nestedColumnsMode = `config {
+  type: "table",
+  columns: {
+    compilation_mode: "Either jit or aot"
+  }
+}
+SELECT 1`;
+        expect(compile(nestedColumnsMode, "definitions/nested_mode.sqlx")).to.include(
+          "dataform.sqlxAction",
+        );
+
+        const descriptionInvalidMode = `config {
+  type: "table",
+  description: "See docs, compilation_mode: custom"
+}
+SELECT 1`;
+        expect(compile(descriptionInvalidMode, "definitions/desc_invalid.sqlx")).to.include(
+          "dataform.sqlxAction",
+        );
+
+        const descriptionJitMode = `config {
+  type: "table",
+  description: "Use compilation_mode: 'jit' for dynamic SQL"
+}
+SELECT 1`;
+        const aotResult = compile(descriptionJitMode, "definitions/desc_jit.sqlx");
+        expect(aotResult).to.include("dataform.sqlxAction");
+        expect(aotResult).to.not.include("dataform.sqlxJitAction");
+
+        const commentedOutJit = `config {
+  type: "table",
+  // compilation_mode: "jit"
+}
+SELECT 1`;
+        expect(compile(commentedOutJit, "definitions/commented_jit.sqlx")).to.include(
+          "dataform.sqlxAction",
+        );
+      });
+
+      test("supports static template literals, dynamic expressions with commas and error paths", () => {
+        const templateLiteralConfig = `config { type: \`table\`, compilation_mode: \`jit\` }
+SELECT 1`;
+        const templateResult = compile(templateLiteralConfig, "definitions/tpl_jit.sqlx");
+        expect(templateResult).to.include("dataform.sqlxJitAction");
+        expect(templateResult).to.include("query: (");
+
+        for (const nonStringMode of ["modeVar", "123", "`${mode}`"]) {
+          const badModeConfig = `config { type: "table", compilation_mode: ${nonStringMode} }
+SELECT 1`;
+          expect(() => compile(badModeConfig, "definitions/bad_expr_mode.sqlx")).to.throw(
+            `Invalid compilation_mode "${nonStringMode}" in definitions/bad_expr_mode.sqlx; expected "jit" or "aot".`,
+          );
+        }
+
+        const dynamicWithNestedAndComma = `config {
+  compilation_mode: "jit",
+  columns: { type: "Event type" },
+  type: pick("a", "table")
+}
+SELECT 1`;
+        const dynamicResult = compile(dynamicWithNestedAndComma, "definitions/dyn_comma.sqlx");
+        expect(dynamicResult).to.include("dataform.sqlxJitAction");
+        expect(dynamicResult).to.include("jitCodeByType:");
+
+        const concatType = `config { compilation_mode: "jit", type: "ta" + "ble" }
+SELECT 1`;
+        expect(compile(concatType, "definitions/concat_type.sqlx")).to.include("jitCodeByType:");
+
+        for (const scalarType of ["true", "null", "123"]) {
+          const scalarConfig = `config { compilation_mode: "jit", type: ${scalarType} }
+SELECT 1`;
+          expect(() => compile(scalarConfig, "definitions/scalar.sqlx")).to.throw(
+            `Invalid action type: ${scalarType} at definitions/scalar.sqlx.`,
+          );
+        }
+      });
     });
   });
 });
