@@ -10,6 +10,7 @@ import {
   checkAssertionsForDependency,
   configTargetToCompiledGraphTarget,
   nativeRequire,
+  requireActionsConfigFile,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -65,8 +66,10 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     const extension = Path.fileExtension(config.filename).toLowerCase();
     if (extension === "yaml") {
       this.configureYaml(session, config, configPath);
-    } else if (extension === "sqlx") {
+    } else if (extension === "sqlx" && !configPath) {
       this.configureSqlx(session, config);
+    } else {
+      throw new Error("Only YAML and SQLX files are supported");
     }
 
     setActionJobLabels(this.proto, config.jobLabels, this.session);
@@ -306,7 +309,7 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     configPath?: string,
   ) {
     config.filename = resolveActionsConfigFilename(config.filename, configPath);
-    const dataPreparationAsJson = nativeRequire(config.filename).asJson;
+    const dataPreparationAsJson = requireActionsConfigFile(config.filename, session, "yaml").asJson;
 
     // Find targets
     const targets = this.getTargets(

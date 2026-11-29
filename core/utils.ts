@@ -14,15 +14,14 @@ import { Session } from "df/core/session";
 import { isResolvableArray } from "df/core/targets";
 import { dataform } from "df/protos/ts";
 
-declare var __webpack_require__: any;
-declare var __non_webpack_require__: any;
-
 type actionsWithDependencies =
   Table | View | IncrementalTable | Operation | Notebook | DataPreparation | PropertyGraph;
 
-// This side-steps webpack's require in favour of the real require.
-export const nativeRequire =
-  typeof __webpack_require__ === "function" ? __non_webpack_require__ : require;
+export {
+  nativeRequire,
+  requireActionsConfigFile,
+  resolveActionsConfigFilename,
+} from "df/core/project_files";
 
 // Turns a selector pattern into an anchored RegExp in which "*" is a wildcard and
 // everything else is literal text, e.g. "mrd*" -> /^mrd.*$/ and
@@ -617,10 +616,6 @@ export function actionConfigToCompiledGraphTarget(
     }
   }
   return compiledGraphTarget;
-}
-
-export function resolveActionsConfigFilename(configFilename: string, configPath: string) {
-  return Path.normalize(Path.join(Path.dirName(configPath), configFilename));
 }
 
 export function checkAssertionsForDependency(
