@@ -1,3 +1,4 @@
+import { matchesFilter, parseFilter } from "df/cli/api/commands/filter";
 import { targetAsReadableString, targetStringifier } from "df/core/targets";
 import * as utils from "df/core/utils";
 import { dataform } from "df/protos/ts";
@@ -70,9 +71,15 @@ function computeIncludedActionKeys(
 
   const hasActionSelector = runConfig.actions?.length > 0;
   const hasTagSelector = runConfig.tags?.length > 0;
+  // A filter is a selector even when it matches nothing: it must never fall back to "all actions".
+  const hasFilter = !!runConfig.filter;
+  if (hasFilter && (hasActionSelector || hasTagSelector)) {
+    // How a filter would combine with them (union or intersection) is left open for now.
+    throw new Error("A filter can't be combined with actions or tags.");
+  }
 
   // If no selectors, return all actions.
-  if (!hasActionSelector && !hasTagSelector) {
+  if (!hasActionSelector && !hasTagSelector && !hasFilter) {
     return { includedActionKeys: allActionKeys, keyByAction };
   }
 
@@ -92,6 +99,15 @@ function computeIncludedActionKeys(
     utils
       .matchCandidatePatterns(runConfig.actions, candidates)
       .forEach((actionKey) => includedActionKeys.add(actionKey));
+  }
+
+  if (hasFilter) {
+    const filter = parseFilter(runConfig.filter);
+    keyedActions.forEach(({ action, key }) => {
+      if (matchesFilter(filter, action.tags || [])) {
+        includedActionKeys.add(key);
+      }
+    });
   }
 
   // Determine actions selected with --tag option and update applicable actions

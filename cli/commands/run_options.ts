@@ -13,6 +13,7 @@ import {
   requiresSelection,
   splitCommas,
   timeoutOption,
+  validFilter,
 } from "df/cli/common_options";
 import { IProjectConfigArgs, ProjectConfigOptions } from "df/cli/project_config_options";
 import { INamedOption } from "df/cli/yargswrapper";
@@ -37,6 +38,7 @@ export interface IRunArgs
   jitTimeout?: number | null;
   jobPrefix?: string | null;
   tags?: string[];
+  filter?: string;
   jobLabels?: { [key: string]: string };
   buildOnly: boolean;
 }
@@ -83,7 +85,7 @@ export const overrideProtectedOption: INamedOption<yargs.Options, IRunArgs> = {
   option: {
     describe:
       "Also rebuilds incremental tables marked protected from scratch. This will purge data from all " +
-      "protected incremental tables (unless excluded by a --actions/--tags selector), potentially leading " +
+      "protected incremental tables (unless excluded by a --actions/--tags/--filter selector), potentially leading " +
       "to permanent data loss. Requires --full-refresh.",
     type: "boolean",
     default: false,
@@ -106,24 +108,35 @@ export const tagsOption: INamedOption<yargs.Options, IRunArgs> = {
   },
 };
 
+export const filterOption: INamedOption<yargs.Options, IRunArgs> = {
+  name: "filter",
+  option: {
+    describe:
+      "Selects actions by tag with a subset of AIP-160 filtering, e.g. 'tags:a AND NOT tags:b'. OR binds tighter " +
+      "than AND, so use parentheses when mixing them. Cannot be combined with --actions or --tags.",
+    type: "string",
+  },
+  check: validFilter("filter", actionsOption, tagsOption),
+};
+
 export const includeDepsOption: INamedOption<yargs.Options, IRunArgs> = {
   name: "include-deps",
   option: {
     describe:
-      "Also runs upstream dependencies of the selected actions. Requires --actions or --tags.",
+      "Also runs upstream dependencies of the selected actions. Requires --actions, --tags or --filter.",
     type: "boolean",
   },
-  check: requiresSelection("include-deps", actionsOption, tagsOption),
+  check: requiresSelection("include-deps", actionsOption, tagsOption, filterOption),
 };
 
 export const includeDependentsOption: INamedOption<yargs.Options, IRunArgs> = {
   name: "include-dependents",
   option: {
     describe:
-      "Also runs downstream dependents of the selected actions. Requires --actions or --tags.",
+      "Also runs downstream dependents of the selected actions. Requires --actions, --tags or --filter.",
     type: "boolean",
   },
-  check: requiresSelection("include-dependents", actionsOption, tagsOption),
+  check: requiresSelection("include-dependents", actionsOption, tagsOption, filterOption),
 };
 
 export const emitLineageOption: INamedOption<yargs.Options, IRunArgs> = {
@@ -212,6 +225,7 @@ export const runOptions: Array<INamedOption<yargs.Options, IRunArgs>> = [
   actionRetryLimitOption,
   actionsOption,
   tagsOption,
+  filterOption,
   includeDepsOption,
   includeDependentsOption,
   fullRefreshOption,
