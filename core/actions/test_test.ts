@@ -745,28 +745,39 @@ SELECT 1 AS id`,
       });
     });
     ["table", "view", "incremental"].forEach((datasetType) => {
-      test(`test on a js ${datasetType} with no query fails to compile with a clear error`, () => {
-        const projectDir = tmpDirFixture.createNewTmpDir();
-        const workflowSettingsPath = path.join(projectDir, "workflow_settings.yaml");
-        const definitionsDir = path.join(projectDir, "definitions");
-        const fileJsPath = path.join(definitionsDir, "file.js");
+      [
+        { description: "no query", queryCall: "", datasetErrors: [] },
+        {
+          description: "a null query",
+          queryCall: ".query(null)",
+          // Validating the dataset's compiled proto also rejects the null query.
+          datasetErrors: [`Unexpected empty value for "query".`],
+        },
+      ].forEach(({ description, queryCall, datasetErrors }) => {
+        test(`test on a js ${datasetType} with ${description} fails to compile with a clear error`, () => {
+          const projectDir = tmpDirFixture.createNewTmpDir();
+          const workflowSettingsPath = path.join(projectDir, "workflow_settings.yaml");
+          const definitionsDir = path.join(projectDir, "definitions");
+          const fileJsPath = path.join(definitionsDir, "file.js");
 
-        fs.writeFileSync(workflowSettingsPath, VALID_WORKFLOW_SETTINGS_YAML);
-        fs.mkdirSync(definitionsDir);
-        fs.writeFileSync(
-          fileJsPath,
-          `
-publish("action", { type: "${datasetType}" });
+          fs.writeFileSync(workflowSettingsPath, VALID_WORKFLOW_SETTINGS_YAML);
+          fs.mkdirSync(definitionsDir);
+          fs.writeFileSync(
+            fileJsPath,
+            `
+publish("action", { type: "${datasetType}" })${queryCall};
 test("action_test").dataset("action").expect("SELECT 1 AS id");
 `,
-        );
+          );
 
-        const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+          const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
 
-        const errors = result.compile.compiledGraph.graphErrors.compilationErrors;
-        expect(errors.map((error) => error.message)).deep.equals([
-          `Dataset defaultProject.defaultDataset.action has no query to test. Datasets that use JiT compilation, or that define no query, can't be tested.`,
-        ]);
+          const errors = result.compile.compiledGraph.graphErrors.compilationErrors;
+          expect(errors.map((error) => error.message)).deep.equals([
+            ...datasetErrors,
+            `Dataset defaultProject.defaultDataset.action has no query to test. Datasets that use JiT compilation, or that define no query, can't be tested.`,
+          ]);
+        });
       });
     });
   });
