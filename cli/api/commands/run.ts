@@ -1,8 +1,12 @@
 import EventEmitter from "events";
 
+import { buildCatalogAspects } from "df/cli/api/catalog/request_builder";
 import { JitCompileChildProcess, JitCompiler } from "df/cli/api/commands/jit/compiler";
 import * as dbadapters from "df/cli/api/dbadapters";
-import { IBigQueryExecutionOptions } from "df/cli/api/dbadapters/bigquery";
+import {
+  hasBigQueryTableMetadata,
+  IBigQueryExecutionOptions,
+} from "df/cli/api/dbadapters/bigquery";
 import { ExecutionSql } from "df/cli/api/dbadapters/execution_sql";
 import { LineageEmitter } from "df/cli/api/lineage/emitter";
 import {
@@ -115,16 +119,14 @@ export function checkJobLabelLimit(
 
 /**
  * Returns whether `setMetadata` has anything to apply to the table: a description, column
- * descriptions or table labels. Other `actionDescriptor` fields, such as `jobLabels`, only affect
- * BigQuery jobs, so they don't need a table metadata update.
+ * descriptions, table labels, or Knowledge Catalog metadata. Other `actionDescriptor` fields,
+ * such as `jobLabels`, only affect BigQuery jobs, so they don't need a table metadata update.
  */
 function hasTableMetadata(
   actionDescriptor: dataform.IActionDescriptor | null | undefined,
 ): boolean {
   return (
-    !!actionDescriptor?.description ||
-    !!actionDescriptor?.columns?.length ||
-    Object.keys(actionDescriptor?.bigqueryLabels || {}).length > 0
+    hasBigQueryTableMetadata(actionDescriptor) || !!buildCatalogAspects(actionDescriptor?.metadata)
   );
 }
 /**
@@ -355,7 +357,6 @@ export class Runner {
     }
 
     this.runResult.timing = timer.end();
-
     this.runResult.status = dataform.RunResult.ExecutionStatus.SUCCESSFUL;
     if (this.timedOut) {
       this.runResult.status = dataform.RunResult.ExecutionStatus.TIMED_OUT;
@@ -368,6 +369,12 @@ export class Runner {
     ) {
       this.runResult.status = dataform.RunResult.ExecutionStatus.FAILED;
     }
+
+    if (this.timeout) {
+      clearTimeout(this.timeout);
+      this.timeout = undefined;
+    }
+    await this.dbadapter.drainMetadataWrites?.();
 
     return this.runResult;
   }

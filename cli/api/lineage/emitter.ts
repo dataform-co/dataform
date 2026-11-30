@@ -2,7 +2,7 @@ import { LineageClient } from "@google-cloud/lineage";
 import { AuthClient } from "google-auth-library";
 import * as protobuf from "protobufjs";
 
-import { createAuthClient } from "df/cli/api/dbadapters/bigquery";
+import { createAuthClient, getGoogleAuthOptions } from "df/cli/api/auth";
 import { isLineageEligibleAction } from "df/cli/api/lineage/action_type";
 import { GLOBAL_LINEAGE_ENDPOINT, LineageEndpointRouter } from "df/cli/api/lineage/endpoint_router";
 import { LineagePayloadBuilder, toProtoStruct } from "df/cli/api/lineage/payload_builder";
@@ -69,9 +69,7 @@ export function createLineageClientProvider(
         new LineageClient({
           projectId: targetProjectId,
           apiEndpoint: endpoint,
-          ...(authClient
-            ? { authClient }
-            : { credentials: credentials.credentials && JSON.parse(credentials.credentials) }),
+          ...getGoogleAuthOptions(credentials, authClient),
           libName: DATAFORM_CLI_LIB_NAME,
           libVersion: version,
         }),
