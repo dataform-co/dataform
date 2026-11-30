@@ -16,8 +16,10 @@ export function stripCommentsAndQuotedContent(statement: string): string {
     const next = statement[i + 1];
     if ((char === "-" && next === "-") || char === "#") {
       // BigQuery also ends a line comment at a lone \r.
-      const newline = statement.slice(i).search(/[\r\n]/);
-      const end = newline === -1 ? statement.length : i + newline;
+      let end = i;
+      while (end < statement.length && statement[end] !== "\n" && statement[end] !== "\r") {
+        end++;
+      }
       result += " ".repeat(end - i);
       i = end;
     } else if (char === "/" && next === "*") {
