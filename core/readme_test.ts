@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 
 import { suite, test } from "df/testing";
-import { BUNDLED_PROTO_FILES } from "df/tools/docs/proto_extractor";
+import { BUNDLED_PROTO_FILES, loadDataformProtos } from "df/tools/docs/proto_extractor";
 import { extractCoreExports, extractNamedReExports } from "df/tools/docs/ts_extractor";
 
 suite("core/README.md", () => {
@@ -68,5 +68,18 @@ suite("core/README.md", () => {
       .sort();
 
     expect(packagedProtos).to.deep.equal([...BUNDLED_PROTO_FILES].sort());
+  });
+
+  test("each packaged .proto resolves standalone and configs.proto does not load core.proto", () => {
+    const packageDir = "core/node_modules/@dataform/core";
+    for (const protoFile of BUNDLED_PROTO_FILES) {
+      loadDataformProtos(packageDir, [protoFile]);
+    }
+
+    const configsRoot = loadDataformProtos(packageDir, ["configs.proto"]);
+    expect(
+      configsRoot.lookupType("dataform.WorkflowSettings").fieldsArray.length,
+    ).to.be.greaterThan(0);
+    expect(configsRoot.lookup("dataform.ProjectConfig")).to.equal(null);
   });
 });
