@@ -748,13 +748,13 @@ function printExecutedActionErrors(
   executedAction: dataform.IActionResult,
   executionAction: dataform.IExecutionAction,
 ) {
-  const failingTasks = executedAction.tasks.filter(
-    (task) => task.status === dataform.TaskResult.ExecutionStatus.FAILED,
-  );
-  failingTasks.forEach((task, i) => {
+  executedAction.tasks.forEach((task, i) => {
+    if (task.status !== dataform.TaskResult.ExecutionStatus.FAILED) {
+      return;
+    }
     // For JiT actions, the original executionAction.tasks might be empty
     // since they are generated during re-compilation.
-    const statement = task.compiledSql || executionAction.tasks[i]?.statement;
+    const statement = task.compiledSql;
     if (statement) {
       statement.split("\n").forEach((line: string) => {
         writeStdErr(`${DEFAULT_PROMPT}${line}`, 1);
