@@ -605,7 +605,9 @@ SELECT 1 AS id
       expect(parsed.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
       expect(parsed.actions).to.have.lengthOf(2);
 
-      const exampleAction = parsed.actions.find((a: any) => a.target.name === "example_table");
+      const exampleAction = parsed.actions.find(
+        (a: dataform.IActionResult) => a.target?.name === "example_table",
+      );
       expect(exampleAction?.target).deep.equals({
         database: INTEGRATION_TEST_PROJECT,
         schema: uniqueDataset,
@@ -620,7 +622,9 @@ SELECT 1 AS id
       expect(exampleAction.tasks[0].compiledSql).to.include("SELECT 1 AS id");
       expect(exampleAction.tasks[0].metadata?.bigquery?.jobId).to.be.a("string").and.not.equal("");
 
-      const jitAction = parsed.actions.find((a: any) => a.target.name === "jit_table");
+      const jitAction = parsed.actions.find(
+        (a: dataform.IActionResult) => a.target?.name === "jit_table",
+      );
       expect(jitAction?.target).deep.equals({
         database: INTEGRATION_TEST_PROJECT,
         schema: uniqueDataset,

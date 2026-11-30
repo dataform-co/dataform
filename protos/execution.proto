@@ -133,7 +133,8 @@ message TaskResult {
   Timing timing = 3;
   ExecutionMetadata metadata = 4;
   // SQL that was executed (or would be executed during --dry-run), including any
-  // runtime wrapper such as `CREATE SCHEMA IF NOT EXISTS`.
+  // runtime wrapper such as `CREATE SCHEMA IF NOT EXISTS`. Set for all tasks that reached
+  // execution (missing for skipped tasks and failed JiT compilation).
   string compiled_sql = 5;
 }
 
