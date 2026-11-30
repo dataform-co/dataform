@@ -311,6 +311,92 @@ actions:
       );
     });
 
+    test("does not require config.filename when compiling a SQLX dataPreparation with filename override", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      fs.ensureDirSync(path.join(projectDir, "node_modules", "sample_pkg.sqlx"));
+      fs.writeFileSync(
+        path.join(projectDir, "node_modules", "sample_pkg.sqlx", "index.js"),
+        `global.__dp_sqlx_nm_ran = "RAN";\nexports.query = "SELECT 999";\n`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "my_prep.dp.sqlx",
+        `config {
+          type: "dataPreparation",
+          name: "my_prep",
+          filename: "sample_pkg.sqlx",
+        }
+        SELECT 1 AS safe_row`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "z_probe.sqlx",
+        `config { type: "view" }\nSELECT '\${global.__dp_sqlx_nm_ran || "SAFE"}' AS status`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.dataPreparations)).deep.equals(
+        asPlainObject([
+          {
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "my_prep",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "my_prep",
+            },
+            targets: [
+              {
+                database: "defaultProject",
+                schema: "defaultDataset",
+                name: "my_prep",
+              },
+            ],
+            canonicalTargets: [
+              {
+                database: "defaultProject",
+                schema: "defaultDataset",
+                name: "my_prep",
+              },
+            ],
+            fileName: "sample_pkg.sqlx",
+            load: {
+              replace: {},
+            },
+            query: "SELECT 1 AS safe_row",
+          },
+        ]),
+      );
+      expect(asPlainObject(result.compile.compiledGraph.tables)).deep.equals(
+        asPlainObject([
+          {
+            type: "view",
+            enumType: "VIEW",
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "z_probe",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "z_probe",
+            },
+            fileName: "definitions/z_probe.sqlx",
+            query: "\nSELECT 'SAFE' AS status",
+            disabled: false,
+            hermeticity: "NON_HERMETIC",
+          },
+        ]),
+      );
+    });
+
     ["view", "incrementalTable", "assertion", "operation"].forEach((actionType) => {
       test(`rejects bare node_modules specifier for ${actionType} without executing JavaScript`, () => {
         const projectDir = tmpDirFixture.createNewTmpDir();

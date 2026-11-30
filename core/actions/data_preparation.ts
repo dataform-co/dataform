@@ -9,7 +9,6 @@ import {
   actionConfigToCompiledGraphTarget,
   checkAssertionsForDependency,
   configTargetToCompiledGraphTarget,
-  nativeRequire,
   requireActionsConfigFile,
   resolvableAsTarget,
   resolveActionsConfigFilename,
@@ -403,7 +402,6 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     if (config.disabled) {
       this.proto.disabled = config.disabled;
     }
-    this.query(nativeRequire(config.filename).query);
   }
 
   // The type of onSchemaChange depends on the source file:
