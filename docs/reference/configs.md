@@ -117,7 +117,7 @@ Action config defines the contents of `actions.yaml` configuration files.
 | hermetic                     | [bool](#bool)                                                                                        |          | If true, this indicates that the action only depends on data from explicitly-declared dependencies. Otherwise if false, it indicates that the action depends on data from a source which has not been declared as a dependency.                 |
 | dependOnDependencyAssertions | [bool](#bool)                                                                                        |          | If true, assertions dependent upon any of the dependencies are added as dependencies as well.                                                                                                                                                   |
 | reservation                  | [string](#string)                                                                                    |          | Optional. The BigQuery reservation to use for execution. If unset, the value from workflow_settings.yaml is used. If neither is set, default BigQuery behavior applies. Dataform CLI only (GCP Dataform support pending).                       |
-| metadata                     | [ActionConfig.Metadata](#dataform-ActionConfig-Metadata)                                             |          | Metadata for this assertion.                                                                                                                                                                                                                    |
+| metadata                     | [ActionConfig.Metadata](#dataform-ActionConfig-Metadata)                                             |          | Metadata for this assertion (written to Knowledge Catalog (Dataplex) only by the managed Dataform service; ignored by the CLI).                                                                                                                 |
 | jobLabels                    | [ActionConfig.AssertionConfig.JobLabelsEntry](#dataform-ActionConfig-AssertionConfig-JobLabelsEntry) | repeated | Optional. Key-value pairs for BigQuery job labels applied to the query job(s) executed for this assertion. Overrides matching keys from `defaultJobLabels` in `workflow_settings.yaml`. See `defaultJobLabels` for the allowed keys and values. |
 
 <a name="dataform-ActionConfig-AssertionConfig-JobLabelsEntry"></a>
@@ -327,10 +327,12 @@ Supported file formats for BigQuery tables.
 
 ### ActionConfig.Metadata
 
-| Field           | Type                                                                                      | Label | Description                                |
-| --------------- | ----------------------------------------------------------------------------------------- | ----- | ------------------------------------------ |
-| overview        | [string](#string)                                                                         |       | A detailed description of the data object. |
-| extraProperties | [google.protobuf.Struct](https://protobuf.dev/reference/protobuf/google.protobuf/#struct) |       | Extra properties of the data object.       |
+Knowledge Catalog (Dataplex) metadata for a data object. During execution, the CLI writes this metadata for tables, views, and incremental tables.
+
+| Field           | Type                                                                                      | Label | Description                                                                                                                                          |
+| --------------- | ----------------------------------------------------------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| overview        | [string](#string)                                                                         |       | A detailed description of the data object, written to Knowledge Catalog (Dataplex) (`dataplex-types.global.overview`).                               |
+| extraProperties | [google.protobuf.Struct](https://protobuf.dev/reference/protobuf/google.protobuf/#struct) |       | Extra properties of the data object, such as `generic` (`system`, `type`) written to Knowledge Catalog (Dataplex) (`dataplex-types.global.generic`). |
 
 <a name="dataform-ActionConfig-NotebookConfig"></a>
 
