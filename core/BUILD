@@ -45,6 +45,7 @@ ts_library(
         "jit_context.ts",
         "main.ts",
         "path.ts",
+        "project_files.ts",
         "session.ts",
         "targets.ts",
         "utils.ts",
@@ -100,12 +101,15 @@ ts_test_suite(
         "main_workflow_settings_test.ts",
         "package_test.ts",
         "path_test.ts",
+        "project_files_test.ts",
+        "project_files_vm_test.ts",
         "targets_test.ts",
         "utils_test.ts",
         "workflow_settings_test.ts",
     ],
     data = [
         ":node_modules",
+        "//protos:proto_files",
     ],
     deps = [
         ":core",
@@ -118,10 +122,12 @@ ts_test_suite(
         "//:node_modules/fs-extra",
         "//:node_modules/js-yaml",
         "//:node_modules/long",
+        "//:node_modules/protobufjs",
         "//common/protos",
         "//protos:ts",
         "//testing",
         "//testing:run_core",
+        "//tools/docs:core_readme_generator",
     ],
 )
 
