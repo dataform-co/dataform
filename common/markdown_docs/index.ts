@@ -1,6 +1,7 @@
 // Shared engine for regenerating HTML-comment-delimited generated blocks in Markdown files
-// (`<!-- BEGIN GENERATED: <name> -->` ... `<!-- END GENERATED: <name> -->`) and rendering
-// GitHub-Flavored Markdown (GFM) table cells safely.
+// (`<!-- BEGIN GENERATED: <name> -->` ... `<!-- END GENERATED: <name> -->`), reporting fully
+// generated Markdown files that are out of date, and rendering GitHub-Flavored Markdown (GFM)
+// tables safely.
 
 const BEGIN_MARKER = /^<!-- BEGIN GENERATED: (.+?) -->$/;
 const END_MARKER = /^<!-- END GENERATED: (.+?) -->$/;
@@ -39,6 +40,15 @@ export interface IFormatStaleBlocksOptions {
   expectedLabel: string;
   summaryLine: string;
   fixInstructions: string[];
+}
+
+export interface IFormatStaleFileOptions {
+  filePath: string;
+  expectedLabel: string;
+  summaryLine: string;
+  fixInstructions: string[];
+  // Differing lines printed before the rest is summarised as a count.
+  maxDiffLines?: number;
 }
 
 interface IDiffLine {
@@ -151,8 +161,40 @@ export function formatStaleBlocks(
   ].join("\n");
 }
 
+// Describes how a fully generated markdown file differs from its freshly generated content.
+// Returns undefined if the file is up to date.
+export function formatStaleFile(
+  current: string,
+  expected: string,
+  options: IFormatStaleFileOptions,
+): string | undefined {
+  const { filePath, expectedLabel, summaryLine, fixInstructions, maxDiffLines = 40 } = options;
+  const normalizedCurrent = current.replace(/\r\n/g, "\n");
+  if (normalizedCurrent === expected) {
+    return undefined;
+  }
+  const labelled = diffLines(normalizedCurrent.split("\n"), expected.split("\n")).map(
+    ({ kind, line, index }) => ({
+      label: kind === "current" ? `${filePath} (line ${index + 1}):` : expectedLabel,
+      line,
+    }),
+  );
+  const shown = labelled.slice(0, maxDiffLines);
+  const labelWidth = Math.max(...shown.map(({ label }) => label.length));
+  const hiddenCount = labelled.length - shown.length;
+  return [
+    summaryLine,
+    "",
+    ...shown.map(({ label, line }) => `  ${label.padEnd(labelWidth)} ${line}`),
+    ...(hiddenCount > 0 ? [`  ... and ${hiddenCount} more differing lines.`] : []),
+    "",
+    "To fix it:",
+    ...fixInstructions,
+  ].join("\n");
+}
+
 // Returns the lines that differ between `current` and `expected` (based on their longest common
-// subsequence), in order. Generated blocks are small, so the quadratic algorithm is fine.
+// subsequence), in order. Generated blocks and pages are small, so the quadratic algorithm is fine.
 function diffLines(current: string[], expected: string[]): IDiffLine[] {
   const common: number[][] = Array.from({ length: current.length + 1 }, () =>
     new Array(expected.length + 1).fill(0),
@@ -239,6 +281,44 @@ export function markdownCell(markdown: string, filePath: string, source: string)
   return markdown;
 }
 
+// Markdown written in a source comment is used as is, so it's checked for mistakes that markdown
+// renderers silently accept, but that change what is shown:
+// - an unpaired backtick, which turns the text up to the next backtick into code,
+// - an HTML-like tag outside a code span (e.g. "<job-prefix>"), which is dropped.
+export function checkInlineMarkdown(markdown: string, filePath: string, source: string): string {
+  if ((markdown.match(/`/g) || []).length % 2 !== 0) {
+    throw new Error(`${filePath}: ${source} has an unpaired backtick: ${JSON.stringify(markdown)}`);
+  }
+  const htmlTag = markdown
+    .replace(/`[^`]*`/g, "")
+    .match(/<\/?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?\/?>/);
+  if (htmlTag) {
+    throw new Error(
+      `${filePath}: ${source} contains "${htmlTag[0]}", which markdown would treat as HTML and ` +
+        `hide. Wrap it in backticks: ${JSON.stringify(markdown)}`,
+    );
+  }
+  return markdown;
+}
+
 export function tableRow(cells: string[]): string {
   return `| ${cells.join(" | ")} |`;
+}
+
+// Renders a GFM table whose columns are padded to the width of their widest cell, so that the
+// markdown source reads as a table too. Cells must already be valid cell markdown (see
+// markdownCell()).
+export function paddedTable(headers: string[], rows: string[][]): string[] {
+  rows.forEach((row) => {
+    if (row.length !== headers.length) {
+      throw new Error(
+        `Table row has ${row.length} cells, expected ${headers.length}: ${JSON.stringify(row)}`,
+      );
+    }
+  });
+  const widths = headers.map((header, column) =>
+    Math.max(header.length, 3, ...rows.map((row) => row[column].length)),
+  );
+  const padded = (cells: string[]) => tableRow(cells.map((cell, i) => cell.padEnd(widths[i])));
+  return [padded(headers), tableRow(widths.map((width) => "-".repeat(width))), ...rows.map(padded)];
 }

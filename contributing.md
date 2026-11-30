@@ -146,6 +146,21 @@ Structured reference tables and export lists in [`core/README.md`](core/README.m
 
 You can run the staleness check directly with `bazel test //core:readme_generated_test`.
 
+### Changing config protos
+
+The [configs reference](docs/reference/configs.md) is generated in full from the definitions and comments in `protos/configs.proto`, `protos/extension.proto` and `protos/property_graph_config.proto`. Comments are used as markdown, so wrap placeholders such as `<name>` in backticks. If you change those files:
+
+1. Change the definition or comment in `protos/` (not `docs/reference/configs.md`, which is overwritten).
+2. Regenerate the page:
+
+   ```bash
+   bazel run //docs:update_reference
+   ```
+
+3. Commit the regenerated page together with your change.
+
+The unit tests fail if the page is out of date (`./scripts/run_tests`, also run in CI); you can run just this check with `bazel test //docs:reference_generated_test`. Section anchors such as `#dataform-ActionConfig-TableConfig` are linked from config validation errors and other docs, which `bazel test //docs:reference_links_test` checks.
+
 ### Canary test
 
 In CI, a script builds the Core bundle the same way it would be prepared for publishing to npm, and attempts to use it to compile a sample project using Dataform's Google Cloud interface. This ensures changes to Core do not break the Cloud backend.

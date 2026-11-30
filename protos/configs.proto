@@ -138,7 +138,8 @@ message WorkflowSettings {
   }
 }
 
-// Configuration for Knowledge Catalog lineage emission.
+// Configuration for Knowledge Catalog lineage emission. See the
+// [Data Lineage guide](https://github.com/dataform-co/dataform/blob/main/docs/lineage.md).
 message LineageSettings {
   // If true, downstream runners will emit OpenLineage events to Knowledge
   // Catalog for actions executed from this project.
@@ -240,27 +241,27 @@ message ActionConfig {
     // The connection specifying the credentials to be used to read and write
     // to external storage, such as Cloud Storage. The connection can have the
     // form `{project}.{location}.{connection_id}` or
-    // `projects/{project}/locations/{location}/connections/{connection_id}",
+    // `projects/{project}/locations/{location}/connections/{connection_id}`,
     // or be set to DEFAULT.
     string connection = 2;
 
     // The name of the Cloud Storage bucket where table data is stored. This
-    // value is be used to construct the storage URI in the following way:
-    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}``.
+    // value is used to construct the storage URI in the following way:
+    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}`.
     // If `storage_uri` is provided, this value is ignored.
     string bucket_name = 3;
 
     // The name of the first-level folder inside the Cloud Storage bucket where
     // table data is stored. This value will be used to construct the storage
     // URI in the following way:
-    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}``.
+    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}`.
     // If `storage_uri` is provided, this value is ignored.
     string table_folder_root = 4;
 
     // The path under the first-level folder of the Cloud Storage bucket where
     // table data is stored. This value will be used to construct the storage URI
     // in the following way:
-    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}``.
+    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}`.
     // If `storage_uri` is provided, this value is ignored.
     string table_folder_subpath = 5;
   }
@@ -475,14 +476,18 @@ message ActionConfig {
   }
 
   enum OnSchemaChange {
-    // Ignore any schema changes (default).
+    // New columns are ignored. Fails if columns are deleted or renamed.
+    // _Default value_.
     IGNORE = 0;
     // Fails if the query would result in a new column(s) being added, deleted,
     // or renamed.
     FAIL = 1;
-    // Does not block any new column(s) from being added.
+    // New columns will be added to the target table. Fails if columns are
+    // deleted or renamed.
     EXTEND = 2;
     // Does not block any new column(s) from being added, deleted or renamed.
+    // Partitioned or clustered columns and columns of the unique key cannot be
+    // deleted or renamed.
     SYNCHRONIZE = 3;
   }
 
@@ -588,7 +593,7 @@ message ActionConfig {
     bool hermetic = 23;
 
     // Defines the action behavior if the selected columns in the query
-    // don't the match columns in the target table.
+    // don't match the columns in the target table.
     OnSchemaChange on_schema_change = 24;
 
     // Configuration options for an Iceberg table.
@@ -602,7 +607,9 @@ message ActionConfig {
     // Dataform CLI only (GCP Dataform support pending).
     string reservation = 27;
 
-    // Optional. The incremental strategy to use when updating the table.
+    // Optional. The incremental strategy to use when updating the table. In
+    // SQLX and JavaScript configs, set it to `merge` or `insert_overwrite`
+    // instead of the value names used in `actions.yaml`.
     IncrementalStrategy incremental_strategy = 28;
 
     // Array of SQL-based predicates for when incremental updates are applied.
