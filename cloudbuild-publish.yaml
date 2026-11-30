@@ -6,7 +6,7 @@ steps:
       REPO_TOKEN="$(gcloud auth print-access-token)" ./scripts/create_npmrc
       # gcr.io/bazel-public/bazel runs as ubuntu (uid 1000, gid 0), not root.
       chown -R 1000:0 "$HOME" "$PWD"
-  - name: gcr.io/bazel-public/bazel:7.3.2
+  - name: gcr.io/bazel-public/bazel:7.7.3
     env:
       - "BRANCH_NAME=$BRANCH_NAME"
       - "BUILD_ID=$BUILD_ID"

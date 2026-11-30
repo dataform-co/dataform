@@ -13,14 +13,14 @@ steps:
   # alone don't catch it. Takes about 30 seconds (empty pnpm store). Don't remove
   # or weaken this step: scripts/check_cloudbuild_installs_lockfile checks it in
   # GitHub Actions.
-  - name: gcr.io/bazel-public/bazel:7.3.2
+  - name: gcr.io/bazel-public/bazel:7.7.3
     id: verify-npm-from-ci-registry
     waitFor: ["create-npmrc"]
     script: |
       #!/usr/bin/env bash
       set -euo pipefail
       bazel run -- @pnpm//:pnpm --dir "$PWD" install --frozen-lockfile
-  - name: gcr.io/bazel-public/bazel:7.3.2
+  - name: gcr.io/bazel-public/bazel:7.7.3
     id: tests
     waitFor: ["verify-npm-from-ci-registry"]
     script: |

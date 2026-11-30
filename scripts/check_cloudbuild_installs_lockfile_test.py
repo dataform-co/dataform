@@ -22,10 +22,10 @@ _loader.exec_module(guard)
 
 NPMRC = {"name": "gcr.io/cloud-builders/gcloud", "id": "create-npmrc",
          "script": "#!/usr/bin/env bash\n./scripts/create_npmrc\n"}
-VERIFY = {"name": "gcr.io/bazel-public/bazel:7.3.2", "id": "verify-npm-from-ci-registry",
+VERIFY = {"name": "gcr.io/bazel-public/bazel:7.7.3", "id": "verify-npm-from-ci-registry",
           "waitFor": ["create-npmrc"],
           "script": '#!/usr/bin/env bash\nbazel run -- @pnpm//:pnpm --dir "$PWD" install --frozen-lockfile\n'}
-TESTS = {"name": "gcr.io/bazel-public/bazel:7.3.2", "id": "tests",
+TESTS = {"name": "gcr.io/bazel-public/bazel:7.7.3", "id": "tests",
          "waitFor": ["verify-npm-from-ci-registry"],
          "script": "#!/usr/bin/env bash\n./scripts/run_tests_on_cloudbuild\n"}
 
