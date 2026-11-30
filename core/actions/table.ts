@@ -30,7 +30,7 @@ import {
   getEffectiveTableFolderSubpath,
   getFileFormatValueForIcebergTable,
   getStorageUriForIcebergTable,
-  nativeRequire,
+  requireActionsConfigFile,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -157,7 +157,7 @@ export class Table extends ActionBuilder<dataform.Table> {
 
     if (configPath) {
       config.filename = fileName;
-      this.query(nativeRequire(config.filename).query);
+      this.query(requireActionsConfigFile(config.filename, session, "sql").query);
     }
     if (config.filename) {
       this.proto.fileName = config.filename;

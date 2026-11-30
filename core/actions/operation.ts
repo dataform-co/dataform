@@ -13,7 +13,7 @@ import {
   actionConfigToCompiledGraphTarget,
   checkAssertionsForDependency,
   configTargetToCompiledGraphTarget,
-  nativeRequire,
+  requireActionsConfigFile,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -138,7 +138,7 @@ export class Operation extends ActionBuilder<dataform.Operation> {
 
     if (configPath) {
       config.filename = fileName;
-      this.queries(nativeRequire(config.filename).query);
+      this.queries(requireActionsConfigFile(config.filename, session, "sql").query);
     }
 
     if (config.dependOnDependencyAssertions) {
