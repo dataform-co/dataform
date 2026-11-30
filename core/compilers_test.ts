@@ -426,6 +426,39 @@ SELECT 1`;
           );
         }
       });
+
+      test("defers action type to jitCodeByType when a top-level spread may set or override type", () => {
+        const spreadBeforeJit = `config { ...baseConfig, compilation_mode: "jit" }
+pre_operations { SELECT 1 }
+SELECT 1`;
+        const spreadBeforeResult = compile(spreadBeforeJit, "definitions/spread_before.sqlx");
+        expect(spreadBeforeResult).to.include("dataform.sqlxJitAction");
+        expect(spreadBeforeResult).to.include("jitCodeByType:");
+
+        const spreadAfterType = `config { type: "table", ...overrides, compilation_mode: "jit" }
+SELECT 1`;
+        const spreadAfterResult = compile(spreadAfterType, "definitions/spread_after.sqlx");
+        expect(spreadAfterResult).to.include("dataform.sqlxJitAction");
+        expect(spreadAfterResult).to.include("jitCodeByType:");
+
+        const typeAfterSpread = `config { ...baseConfig, type: "table", compilation_mode: "jit" }
+SELECT 1`;
+        const typeAfterResult = compile(typeAfterSpread, "definitions/type_after_spread.sqlx");
+        expect(typeAfterResult).to.include("dataform.sqlxJitAction");
+        expect(typeAfterResult).to.include("query: (");
+        expect(typeAfterResult).to.not.include("jitCodeByType:");
+
+        const nestedSpread = `config { type: "table", bigquery: { ...bqDefaults }, compilation_mode: "jit" }
+SELECT 1`;
+        const nestedSpreadResult = compile(nestedSpread, "definitions/nested_spread.sqlx");
+        expect(nestedSpreadResult).to.include("dataform.sqlxJitAction");
+        expect(nestedSpreadResult).to.include("query: (");
+        expect(nestedSpreadResult).to.not.include("jitCodeByType:");
+
+        const aotSpread = `config { ...baseConfig }
+SELECT 1`;
+        expect(compile(aotSpread, "definitions/aot_spread.sqlx")).to.include("dataform.sqlxAction");
+      });
     });
   });
 });

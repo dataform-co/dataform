@@ -80,11 +80,15 @@ export function compile(code: string, path: string): string {
 
 function compileSqlx(rootNode: SyntaxTreeNode, path: string): string {
   const sqlxParts = extractSqlxParts(rootNode);
-  const { compilationMode, type } = extractSqlxTopLevelConfigProperties(sqlxParts.config);
+  const { compilationMode, type, hasTopLevelSpreadAfterType } = extractSqlxTopLevelConfigProperties(
+    sqlxParts.config,
+  );
   if (compilationMode) {
     if (compilationMode.kind === "string") {
       if (compilationMode.value === "jit") {
-        const staticActionType = resolveStaticActionType(type, path);
+        const staticActionType = hasTopLevelSpreadAfterType
+          ? undefined
+          : resolveStaticActionType(type, path);
         return compileSqlxJit(sqlxParts, path, staticActionType);
       }
       if (compilationMode.value !== "aot") {

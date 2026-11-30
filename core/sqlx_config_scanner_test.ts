@@ -52,12 +52,11 @@ suite("core/sqlx_config_scanner", () => {
     });
   });
 
-  test("ignores nested objects, arrays, spreads, methods, computed keys and description prose", () => {
+  test("ignores nested objects, arrays, methods, computed keys and description prose", () => {
     expect(
       extractSqlxTopLevelConfigProperties(`{
         compilation_mode: "jit",
         type: "table",
-        ...baseDefaults,
         description: "Use compilation_mode: 'aot' or compilation_mode: custom, type: view",
         columns: {
           type: "Event type description",
@@ -80,7 +79,6 @@ suite("core/sqlx_config_scanner", () => {
 
     expect(
       extractSqlxTopLevelConfigProperties(`{
-        ...baseDefaults,
         description: "Use compilation_mode: 'jit' for dynamic SQL",
         columns: {
           type: "Event type",
@@ -91,6 +89,59 @@ suite("core/sqlx_config_scanner", () => {
         helper() { return { compilation_mode: "jit" }; }
       }`),
     ).deep.equals({});
+  });
+
+  test("tracks top-level spreads that may define or override type", () => {
+    expect(
+      extractSqlxTopLevelConfigProperties(`{ ...baseDefaults, compilation_mode: "jit" }`),
+    ).deep.equals({
+      compilationMode: { kind: "string", value: "jit" },
+      hasTopLevelSpreadAfterType: true,
+    });
+
+    expect(
+      extractSqlxTopLevelConfigProperties(
+        `{ type: "table", ...overrides, compilation_mode: "jit" }`,
+      ),
+    ).deep.equals({
+      type: { kind: "string", value: "table" },
+      compilationMode: { kind: "string", value: "jit" },
+      hasTopLevelSpreadAfterType: true,
+    });
+
+    expect(
+      extractSqlxTopLevelConfigProperties(
+        `{ ...baseDefaults, type: "table", compilation_mode: "jit" }`,
+      ),
+    ).deep.equals({
+      type: { kind: "string", value: "table" },
+      compilationMode: { kind: "string", value: "jit" },
+    });
+
+    expect(
+      extractSqlxTopLevelConfigProperties(`{ ...baseDefaults, type, compilation_mode: "jit" }`),
+    ).deep.equals({
+      type: { kind: "expression", raw: "type" },
+      compilationMode: { kind: "string", value: "jit" },
+    });
+
+    expect(
+      extractSqlxTopLevelConfigProperties(
+        `{ type: "table", bigquery: { ...bqDefaults }, compilation_mode: "jit" }`,
+      ),
+    ).deep.equals({
+      type: { kind: "string", value: "table" },
+      compilationMode: { kind: "string", value: "jit" },
+    });
+
+    expect(
+      extractSqlxTopLevelConfigProperties(
+        `{ ...(cond ? { type: "table" } : { type: "view" }), compilation_mode: "jit" }`,
+      ),
+    ).deep.equals({
+      compilationMode: { kind: "string", value: "jit" },
+      hasTopLevelSpreadAfterType: true,
+    });
   });
 
   test("decodes static template literals and classifies interpolated templates as expressions", () => {

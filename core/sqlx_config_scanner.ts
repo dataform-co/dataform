@@ -4,6 +4,7 @@ export type SqlxConfigPropertyValue =
 export interface ISqlxTopLevelConfigProperties {
   compilationMode?: SqlxConfigPropertyValue;
   type?: SqlxConfigPropertyValue;
+  hasTopLevelSpreadAfterType?: boolean;
 }
 
 type TokenKind =
@@ -16,6 +17,7 @@ type TokenKind =
   | "comma"
   | "colon"
   | "dot"
+  | "spread"
   | "string"
   | "template_string"
   | "identifier"
@@ -100,6 +102,14 @@ export function extractSqlxTopLevelConfigProperties(
       continue;
     }
 
+    if (token.kind === "spread") {
+      properties.hasTopLevelSpreadAfterType = true;
+      const memberEnd = findEndOfTopLevelMember(tokens, index);
+      index =
+        memberEnd < tokens.length && tokens[memberEnd].kind === "comma" ? memberEnd + 1 : memberEnd;
+      continue;
+    }
+
     const next = tokens[index + 1];
     if ((token.kind === "identifier" || token.kind === "string") && next?.kind === "colon") {
       const keyName =
@@ -112,6 +122,7 @@ export function extractSqlxTopLevelConfigProperties(
           properties.compilationMode = propValue;
         } else {
           properties.type = propValue;
+          delete properties.hasTopLevelSpreadAfterType;
         }
       }
       index =
@@ -128,6 +139,7 @@ export function extractSqlxTopLevelConfigProperties(
         properties.compilationMode = { kind: "expression", raw: keyName };
       } else if (keyName === "type") {
         properties.type = { kind: "expression", raw: keyName };
+        delete properties.hasTopLevelSpreadAfterType;
       }
       index = next?.kind === "comma" ? index + 2 : index + 1;
       continue;
@@ -277,7 +289,7 @@ function scanNextToken(
   }
   if (ch === "." && source[index + 1] === "." && source[index + 2] === ".") {
     return {
-      token: { kind: "other", start: index, end: index + 3 },
+      token: { kind: "spread", start: index, end: index + 3 },
       nextIndex: index + 3,
       regexAllowedAfter: true,
     };
