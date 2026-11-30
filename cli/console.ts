@@ -754,7 +754,7 @@ function printExecutedActionErrors(
     }
     // For JiT actions, the original executionAction.tasks might be empty
     // since they are generated during re-compilation.
-    const statement = task.compiledSql || executionAction.tasks[i]?.statement;
+    const statement = task.compiledSql;
     if (statement) {
       statement.split("\n").forEach((line: string) => {
         writeStdErr(`${DEFAULT_PROMPT}${line}`, 1);
