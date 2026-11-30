@@ -58,8 +58,16 @@ def pnpm_doc(integrity=INTEGRITY):
     return {
         "time": {"created": "2016-01-01T00:00:00Z", "modified": NOW.isoformat(),
                  "9.7.1": days_ago(500).isoformat(), "9.15.9": days_ago(400).isoformat(),
-                 "10.0.0": days_ago(300).isoformat(), "9.15.10": days_ago(5).isoformat()},
-        "versions": {"9.15.9": {"dist": {"integrity": integrity}}},
+                 "9.15.20": days_ago(100).isoformat(),  # Unpublished: not in "versions".
+                 "9.15.30": days_ago(90).isoformat(),   # Deprecated.
+                 "10.0.0": days_ago(300).isoformat(), "9.15.40": days_ago(5).isoformat()},
+        "versions": {
+            "9.7.1": {"dist": {"integrity": INTEGRITY}},
+            "9.15.9": {"dist": {"integrity": integrity}},
+            "9.15.30": {"dist": {"integrity": INTEGRITY}, "deprecated": "broken"},
+            "10.0.0": {"dist": {"integrity": INTEGRITY}},
+            "9.15.40": {"dist": {"integrity": INTEGRITY}},  # Too new for the cooldown.
+        },
     }
 
 
@@ -130,30 +138,50 @@ class EditTest(unittest.TestCase):
 class PlanUpdatesTest(unittest.TestCase):
 
     def plan(self, **kwargs):
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
-            updates = tool.plan_updates(MODULE, NOW, **kwargs)
-        return updates, stderr.getvalue()
+        return tool.plan_updates(MODULE, NOW, **kwargs)
 
     def test_updates(self):
-        updates, _ = self.plan(fetch_node_releases=lambda: NODE_RELEASES,
-                               fetch_pnpm=lambda: pnpm_doc())
+        updates, errors = self.plan(fetch_node_releases=lambda: NODE_RELEASES,
+                                    fetch_pnpm=lambda: pnpm_doc())
+        self.assertEqual(errors, [])
+        # 9.15.20 (unpublished) and 9.15.30 (deprecated) are skipped.
         self.assertEqual([(u["name"], u["current"], u["new"]) for u in updates],
                          [("Node.js", "24.13.0", "24.20.0"), ("pnpm", "9.7.1", "9.15.9")])
         self.assertEqual(updates[1]["integrity"], INTEGRITY)
 
-    def test_invalid_integrity_skips_pnpm(self):
-        updates, stderr = self.plan(fetch_node_releases=lambda: [],
+    def test_invalid_integrity_is_an_error(self):
+        updates, errors = self.plan(fetch_node_releases=lambda: [],
                                     fetch_pnpm=lambda: pnpm_doc('sha512-x"); evil()'))
         self.assertEqual(updates, [])
-        self.assertIn("unexpected integrity", stderr)
+        self.assertIn("unexpected integrity", errors[0])
 
-    def test_network_errors_skip_with_a_warning(self):
+    def test_network_errors_are_errors(self):
         def fail():
             raise TimeoutError("read timed out")
-        updates, stderr = self.plan(fetch_node_releases=fail, fetch_pnpm=fail)
-        self.assertEqual(updates, [])
-        self.assertIn("can't get the Node.js releases", stderr)
-        self.assertIn("can't get the pnpm releases", stderr)
+        updates, errors = self.plan(fetch_node_releases=fail, fetch_pnpm=lambda: pnpm_doc())
+        self.assertEqual([u["name"] for u in updates], ["pnpm"])
+        self.assertIn("can't get the Node.js releases", errors[0])
+
+    def test_unexpected_data_is_an_error(self):
+        _, errors = self.plan(fetch_node_releases=lambda: [{"no": "version"}],
+                              fetch_pnpm=lambda: {"time": {}})
+        self.assertEqual(len(errors), 2)
+
+
+class MainTest(unittest.TestCase):
+
+    def test_fails_without_changing_files_when_a_lookup_fails(self):
+        written = []
+        with mock.patch.object(tool, "read", side_effect=[MODULE, PACKAGE_JSON]), \
+                mock.patch.object(tool, "write", side_effect=lambda *a: written.append(a)), \
+                mock.patch.object(tool, "plan_updates",
+                                  return_value=([{"name": "pnpm"}], ["can't get it"])), \
+                mock.patch("sys.argv", ["update_toolchain_versions", "--summary", "s.md"]), \
+                mock.patch("sys.stderr", new_callable=io.StringIO):
+            with self.assertRaises(SystemExit) as exit:
+                tool.main()
+        self.assertNotEqual(exit.exception.code, 0)
+        self.assertEqual(written, [])
 
 
 class SummaryTest(unittest.TestCase):

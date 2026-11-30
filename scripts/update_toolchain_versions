@@ -18,6 +18,10 @@ versions that the Bazel build downloads itself. This script updates:
 Major versions are never updated. Bazel itself isn't updated either: the Cloud
 Build image (gcr.io/cloud-builders/bazel) only exists for a few Bazel versions.
 
+If a lookup fails (network error, unexpected data, invalid integrity), the
+script prints the errors and exits with 1 without changing any files, so that
+a failed lookup is never mistaken for "up to date" or a partial update.
+
 MODULE.bazel.lock must be refreshed afterwards, e.g. with
 `bazel build --nobuild --lockfile_mode=update //...`. Review its diff: for
 Node.js versions newer than the ones rules_nodejs has built-in checksums for,
@@ -55,8 +59,8 @@ PACKAGE_JSON = "package.json"
 NODE_INDEX = "https://nodejs.org/dist/index.json"
 NPM_REGISTRY = "https://registry.npmjs.org/"
 
-# Network errors that skip an update with a warning instead of failing.
-FETCH_ERRORS = (OSError, http.client.HTTPException, ValueError, KeyError)
+# Errors while fetching or reading the release data; they make the script fail.
+FETCH_ERRORS = (OSError, http.client.HTTPException, ValueError, KeyError, TypeError)
 
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 INTEGRITY = re.compile(r"^sha512-[A-Za-z0-9+/]+={0,2}$")
@@ -178,25 +182,30 @@ def pnpm_package():
 
 
 def npm_releases(package):
-    return [(version, parse_time(time)) for version, time in package["time"].items()
-            if version not in ("created", "modified")]
+    """Returns [(version, release time)] of the published, non-deprecated
+    versions in an npm registry document. The "time" map also lists
+    unpublished versions, so iterate over "versions"."""
+    times = package["time"]
+    return [(version, parse_time(times[version]))
+            for version, info in package["versions"].items()
+            if version in times and not info.get("deprecated")]
 
 
 # --- Updates -------------------------------------------------------------------
 
 def plan_updates(module, now, fetch_node_releases=node_releases, fetch_pnpm=pnpm_package):
-    """Returns a list of updates: dicts with name, current, new, released and,
-    for pnpm, integrity. A toolchain whose data can't be fetched is skipped
-    with a warning."""
-    updates = []
+    """Returns (updates, errors). updates is a list of dicts with name, current,
+    new, released and, for pnpm, integrity; errors lists the lookups that
+    failed. Callers must not apply any update if there are errors."""
+    updates, errors = [], []
     current = parse_version(node_version(module) or "")
     if not current:
-        print("WARNING: no node.toolchain(node_version) in %s" % MODULE_BAZEL, file=sys.stderr)
+        errors.append("no node.toolchain(node_version) in %s" % MODULE_BAZEL)
     else:
         try:
             best = newest_in_line(current, fetch_node_releases(), now, NODE_COOLDOWN_DAYS)
         except FETCH_ERRORS as e:
-            print("WARNING: can't get the Node.js releases: %s" % e, file=sys.stderr)
+            errors.append("can't get the Node.js releases: %r" % e)
             best = None
         if best:
             updates.append({"name": "Node.js", "current": fmt(current), "new": fmt(best[0]),
@@ -204,23 +213,22 @@ def plan_updates(module, now, fetch_node_releases=node_releases, fetch_pnpm=pnpm
 
     current = parse_version(pnpm_version(module) or "")
     if not current:
-        print("WARNING: no pnpm.pnpm(pnpm_version) in %s" % MODULE_BAZEL, file=sys.stderr)
+        errors.append("no pnpm.pnpm(pnpm_version) in %s" % MODULE_BAZEL)
     else:
         try:
             package = fetch_pnpm()
             best = newest_in_line(current, npm_releases(package), now, PNPM_COOLDOWN_DAYS)
             integrity = best and package["versions"][fmt(best[0])]["dist"]["integrity"]
         except FETCH_ERRORS as e:
-            print("WARNING: can't get the pnpm releases: %s" % e, file=sys.stderr)
+            errors.append("can't get the pnpm releases: %r" % e)
             best = None
         if best and not INTEGRITY.match(integrity or ""):
-            print("WARNING: unexpected integrity for pnpm %s: %r" % (fmt(best[0]), integrity),
-                  file=sys.stderr)
+            errors.append("unexpected integrity for pnpm %s: %r" % (fmt(best[0]), integrity))
             best = None
         if best:
             updates.append({"name": "pnpm", "current": fmt(current), "new": fmt(best[0]),
                             "released": best[1], "integrity": integrity})
-    return updates
+    return updates, errors
 
 
 def apply_updates(module, package_json, updates):
@@ -286,7 +294,11 @@ def main():
         print("WARNING: packageManager in %s (%s) differs from pnpm_version in %s (%s)"
               % (PACKAGE_JSON, package_manager_version(package_json), MODULE_BAZEL,
                  pnpm_version(module)), file=sys.stderr)
-    updates = plan_updates(module, now)
+    updates, errors = plan_updates(module, now)
+    if errors:
+        for error in errors:
+            print("ERROR: %s" % error, file=sys.stderr)
+        sys.exit("Not updating anything, since a lookup failed.")
     for u in updates:
         print("%s: %s -> %s (released %s)" % (u["name"], u["current"], u["new"],
                                                u["released"].date()))

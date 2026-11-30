@@ -121,7 +121,11 @@ jobs:
           # Only accept changes to the expected files.
           read -r -a files <<< "${FILES}"
           while IFS=$'\t' read -r _ _ path; do
-            if [[ " ${files[*]} " != *" ${path} "* ]]; then
+            allowed=false
+            for file in "${files[@]}"; do
+              [[ "${path}" == "${file}" ]] && allowed=true
+            done
+            if [[ "${allowed}" != true ]]; then
               echo "::error::The patch changes an unexpected file: ${path}"
               exit 1
             fi
@@ -146,7 +150,12 @@ jobs:
           set -euo pipefail
           title="Update Node.js and pnpm toolchain versions"
           summary="${RUNNER_TEMP}/out/summary.md"
-          existing="$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          # Only this repo's PR opened by the App (not one from a fork with the
+          # same branch name).
+          existing="$(APP_AUTHOR="app/${APP_SLUG}" gh pr list --head "${BRANCH}" --state open \
+            --json number,author,isCrossRepository \
+            --jq 'map(select((.isCrossRepository | not) and .author.login == env.APP_AUTHOR))
+                  | .[0].number // empty')"
           read -r -a files <<< "${FILES}"
 
           if git diff --quiet -- "${files[@]}"; then
@@ -165,6 +174,20 @@ jobs:
             echo "The PR is up to date; only updating its description."
             gh pr edit "${existing}" --body-file "${summary}"
             exit 0
+          fi
+
+          # Don't change a PR that is already approved at its current commit:
+          # the reviewer approved these versions, and with auto-merge enabled
+          # newer ones would otherwise be merged without review. The newer
+          # versions follow in a new PR after this one is merged.
+          if [[ -n "${existing}" ]]; then
+            head="$(gh pr view "${existing}" --json headRefOid --jq .headRefOid)"
+            approved="$(HEAD_SHA="${head}" gh api --paginate "repos/{owner}/{repo}/pulls/${existing}/reviews" \
+              --jq '.[] | select(.state == "APPROVED" and .commit_id == env.HEAD_SHA) | .id' | head -n 1)"
+            if [[ -n "${approved}" ]]; then
+              echo "The PR is approved at ${head}; not updating it until it's merged."
+              exit 0
+            fi
           fi
 
           # Commit as the GitHub App's bot user.
