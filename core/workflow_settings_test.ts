@@ -1,8 +1,10 @@
 import { expect } from "chai";
+import * as protobuf from "protobufjs";
 
 import { workflowSettingsAsProjectConfig } from "df/core/workflow_settings";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
+import { loadDataformProtos } from "df/tools/docs/proto_extractor";
 
 suite("workflowSettingsAsProjectConfig", () => {
   test("sets lineageEnabled when workflow settings enable lineage", () => {
@@ -43,26 +45,6 @@ suite("workflowSettingsAsProjectConfig", () => {
     expect(projectConfig.defaultJobLabels).to.deep.equal({ env: "prod", cost_center: "123" });
   });
 
-  test("maps defaultIcebergConfig to projectConfig.defaultIcebergConfig", () => {
-    const workflowSettings = dataform.WorkflowSettings.create({
-      defaultIcebergConfig: {
-        bucketName: "my-iceberg-bucket",
-        tableFolderRoot: "warehouse",
-        tableFolderSubpath: "analytics",
-        connection: "my-project.us.my-connection",
-      },
-    });
-
-    const projectConfig = workflowSettingsAsProjectConfig(workflowSettings);
-
-    expect(projectConfig.defaultIcebergConfig).to.deep.equal({
-      bucketName: "my-iceberg-bucket",
-      tableFolderRoot: "warehouse",
-      tableFolderSubpath: "analytics",
-      connection: "my-project.us.my-connection",
-    });
-  });
-
   test("maps defaultLakehouseConfig to projectConfig.defaultLakehouseConfig", () => {
     const workflowSettings = dataform.WorkflowSettings.create({
       defaultLakehouseConfig: {
@@ -79,83 +61,31 @@ suite("workflowSettingsAsProjectConfig", () => {
     });
   });
 
-  test("keeps WorkflowSettings.DefaultIcebergConfig field- and wire-compatible with DefaultIcebergConfig", () => {
-    const configFields = Object.keys(
-      dataform.WorkflowSettings.DefaultIcebergConfig.toObject(
-        new dataform.WorkflowSettings.DefaultIcebergConfig(),
-        { defaults: true },
-      ),
-    ).sort();
-    const coreFields = Object.keys(
-      dataform.DefaultIcebergConfig.toObject(new dataform.DefaultIcebergConfig(), {
-        defaults: true,
-      }),
-    ).sort();
-    expect(coreFields).to.deep.equal([
-      "bucketName",
-      "connection",
-      "tableFolderRoot",
-      "tableFolderSubpath",
-    ]);
-    expect(configFields).to.deep.equal(coreFields);
+  // configs.proto and core.proto each define these messages, so both definitions must stay
+  // identical and workflowSettingsAsProjectConfig must copy every field.
+  test("keeps WorkflowSettings.Default*Config identical to core.proto and maps every field", () => {
+    const configsRoot = loadDataformProtos("protos", ["configs.proto"], { keepCase: true });
+    const coreRoot = loadDataformProtos("protos", ["core.proto"], { keepCase: true });
 
-    // Descriptor (name, id, type) parity via fieldsArray is also asserted in core/readme_test.ts.
-    const sample = Object.fromEntries(
-      coreFields.map((field, index) => [field, `iceberg_${field}_${index}`]),
-    );
-    const encodedFromConfig =
-      dataform.WorkflowSettings.DefaultIcebergConfig.encode(sample).finish();
-    const decodedAsCore = dataform.DefaultIcebergConfig.toObject(
-      dataform.DefaultIcebergConfig.decode(encodedFromConfig),
-    );
-    expect(decodedAsCore).to.deep.equal(sample);
+    for (const tc of [
+      { typeName: "DefaultIcebergConfig", settingsField: "defaultIcebergConfig" },
+      { typeName: "DefaultLakehouseConfig", settingsField: "defaultLakehouseConfig" },
+    ] as const) {
+      const configsType = configsRoot.lookupType(`dataform.WorkflowSettings.${tc.typeName}`);
+      const coreType = coreRoot.lookupType(`dataform.${tc.typeName}`);
+      expect(configsType.toJSON(), tc.typeName).to.deep.equal(coreType.toJSON());
 
-    const encodedFromCore = dataform.DefaultIcebergConfig.encode(sample).finish();
-    const decodedAsConfig = dataform.WorkflowSettings.DefaultIcebergConfig.toObject(
-      dataform.WorkflowSettings.DefaultIcebergConfig.decode(encodedFromCore),
-    );
-    expect(decodedAsConfig).to.deep.equal(sample);
-
-    const projectConfig = workflowSettingsAsProjectConfig(
-      dataform.WorkflowSettings.create({ defaultIcebergConfig: sample }),
-    );
-    expect(projectConfig.defaultIcebergConfig).to.deep.equal(sample);
-  });
-
-  test("keeps WorkflowSettings.DefaultLakehouseConfig field- and wire-compatible with DefaultLakehouseConfig", () => {
-    const configFields = Object.keys(
-      dataform.WorkflowSettings.DefaultLakehouseConfig.toObject(
-        new dataform.WorkflowSettings.DefaultLakehouseConfig(),
-        { defaults: true },
-      ),
-    ).sort();
-    const coreFields = Object.keys(
-      dataform.DefaultLakehouseConfig.toObject(new dataform.DefaultLakehouseConfig(), {
-        defaults: true,
-      }),
-    ).sort();
-    expect(coreFields).to.deep.equal(["catalog", "namespace"]);
-    expect(configFields).to.deep.equal(coreFields);
-
-    const sample = Object.fromEntries(
-      coreFields.map((field, index) => [field, `lakehouse_${field}_${index}`]),
-    );
-    const encodedFromConfig =
-      dataform.WorkflowSettings.DefaultLakehouseConfig.encode(sample).finish();
-    const decodedAsCore = dataform.DefaultLakehouseConfig.toObject(
-      dataform.DefaultLakehouseConfig.decode(encodedFromConfig),
-    );
-    expect(decodedAsCore).to.deep.equal(sample);
-
-    const encodedFromCore = dataform.DefaultLakehouseConfig.encode(sample).finish();
-    const decodedAsConfig = dataform.WorkflowSettings.DefaultLakehouseConfig.toObject(
-      dataform.WorkflowSettings.DefaultLakehouseConfig.decode(encodedFromCore),
-    );
-    expect(decodedAsConfig).to.deep.equal(sample);
-
-    const projectConfig = workflowSettingsAsProjectConfig(
-      dataform.WorkflowSettings.create({ defaultLakehouseConfig: sample }),
-    );
-    expect(projectConfig.defaultLakehouseConfig).to.deep.equal(sample);
+      const sample = Object.fromEntries(
+        configsType.fieldsArray.map((field) => [
+          protobuf.util.camelCase(field.name),
+          `${field.name}_value`,
+        ]),
+      );
+      expect(Object.keys(sample).length, tc.typeName).to.be.greaterThan(0);
+      const projectConfig = workflowSettingsAsProjectConfig(
+        dataform.WorkflowSettings.create({ [tc.settingsField]: sample }),
+      );
+      expect(projectConfig[tc.settingsField], tc.typeName).to.deep.equal(sample);
+    }
   });
 });
