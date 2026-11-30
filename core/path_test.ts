@@ -149,4 +149,71 @@ suite("path utils", () => {
     expect(Path.normalize("a\\b\\..\\c")).equals("a/c");
     expect(Path.normalize("/a/b/../../c")).equals("/c");
   });
+
+  test("isAbsoluteOrDrivePrefixed detects POSIX, UNC, and Windows drive paths", () => {
+    expect(Path.isAbsoluteOrDrivePrefixed("/etc/passwd")).equals(true);
+    expect(Path.isAbsoluteOrDrivePrefixed("\\etc\\passwd")).equals(true);
+    expect(Path.isAbsoluteOrDrivePrefixed("\\\\server\\share\\file.sql")).equals(true);
+    expect(Path.isAbsoluteOrDrivePrefixed("//server/share/file.sql")).equals(true);
+    expect(Path.isAbsoluteOrDrivePrefixed("C:\\project\\file.sql")).equals(true);
+    expect(Path.isAbsoluteOrDrivePrefixed("c:/project/file.sql")).equals(true);
+    expect(Path.isAbsoluteOrDrivePrefixed("C:file.sql")).equals(true);
+    expect(Path.isAbsoluteOrDrivePrefixed("definitions/file.sql")).equals(false);
+    expect(Path.isAbsoluteOrDrivePrefixed("../file.sql")).equals(false);
+    expect(Path.isAbsoluteOrDrivePrefixed("utf8characters:私🙂.sql")).equals(false);
+  });
+
+  test("resolveProjectRelativePath keeps in-project paths and rejects escapes", () => {
+    expect(Path.resolveProjectRelativePath("definitions", "table.sql")).equals(
+      "definitions/table.sql",
+    );
+    expect(Path.resolveProjectRelativePath("definitions", "./sub/table.sql")).equals(
+      "definitions/sub/table.sql",
+    );
+    expect(Path.resolveProjectRelativePath("definitions", "../staged_root_query.sql")).equals(
+      "staged_root_query.sql",
+    );
+    expect(Path.resolveProjectRelativePath("definitions", "../..two_dots.sql")).equals(
+      "..two_dots.sql",
+    );
+    expect(
+      Path.resolveProjectRelativePath("definitions", "../notebooksFolder/notebookFile.ipynb"),
+    ).equals("notebooksFolder/notebookFile.ipynb");
+    expect(Path.resolveProjectRelativePath("", "./descriptions.md")).equals("descriptions.md");
+
+    expect(Path.resolveProjectRelativePath("definitions", "")).equals(null);
+    expect(Path.resolveProjectRelativePath("definitions", "   ")).equals(null);
+    expect(Path.resolveProjectRelativePath("definitions", "/abs/file.sql")).equals(null);
+    expect(Path.resolveProjectRelativePath("definitions", "\\\\server\\share\\file.sql")).equals(
+      null,
+    );
+    expect(Path.resolveProjectRelativePath("definitions", "C:\\file.sql")).equals(null);
+    expect(Path.resolveProjectRelativePath("definitions", "../C:/file.sql")).equals(null);
+    expect(Path.resolveProjectRelativePath("definitions", "..")).equals(null);
+    expect(Path.resolveProjectRelativePath("definitions", "../..")).equals(null);
+    expect(Path.resolveProjectRelativePath("definitions", "../../outside.sql")).equals(null);
+    expect(Path.resolveProjectRelativePath("definitions", "..\\..\\outside.sql")).equals(null);
+    expect(Path.resolveProjectRelativePath("", "../outside.md")).equals(null);
+    expect(Path.resolveProjectRelativePath("/workspace/definitions", "../../etc/secret.md")).equals(
+      null,
+    );
+    expect(Path.resolveProjectRelativePath("C:\\workspace\\definitions", "table.sql")).equals(null);
+    expect(Path.resolveProjectRelativePath("\\\\server\\share\\definitions", "table.sql")).equals(
+      null,
+    );
+  });
+
+  test("anchorToRoot preserves POSIX, Windows drive, and UNC roots", () => {
+    expect(Path.anchorToRoot("/tmp/project", "definitions/table.sql")).equals(
+      "/tmp/project/definitions/table.sql",
+    );
+    expect(Path.anchorToRoot("/", "definitions/table.sql")).equals("/definitions/table.sql");
+    expect(Path.anchorToRoot("C:\\project", "definitions/table.sql")).equals(
+      "C:/project/definitions/table.sql",
+    );
+    expect(Path.anchorToRoot("C:/", "definitions/table.sql")).equals("C:/definitions/table.sql");
+    expect(Path.anchorToRoot("\\\\server\\share\\project", "definitions/table.sql")).equals(
+      "//server/share/project/definitions/table.sql",
+    );
+  });
 });

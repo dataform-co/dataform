@@ -9,7 +9,7 @@ import {
   actionConfigToCompiledGraphTarget,
   checkAssertionsForDependency,
   configTargetToCompiledGraphTarget,
-  nativeRequire,
+  requireActionsConfigFile,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -44,31 +44,31 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
       // Ensure we extract only the file name.
       // This handles both .yaml and .dp.yaml extensions
       const fileName = Path.filename(config.filename);
+      const lowerFileName = fileName.toLowerCase();
 
-      if (
-        fileName.toLowerCase().endsWith(".dp.yaml") ||
-        fileName.toLowerCase().endsWith(".dp.sqlx")
-      ) {
+      if (lowerFileName.endsWith(".dp.yaml") || lowerFileName.endsWith(".dp.sqlx")) {
         config.name = fileName.slice(0, -8);
-      } else if (
-        fileName.toLowerCase().endsWith(".yaml") ||
-        fileName.toLowerCase().endsWith(".sqlx")
-      ) {
+      } else if (lowerFileName.endsWith(".yaml") || lowerFileName.endsWith(".sqlx")) {
         config.name = fileName.slice(0, -5);
       } else {
         throw new Error("Only YAML and SQLX files are supported");
       }
-    } else if (config.name.endsWith(".dp") && config.filename.endsWith(".dp.sqlx")) {
+    } else if (
+      config.name.toLowerCase().endsWith(".dp") &&
+      config.filename.toLowerCase().endsWith(".dp.sqlx")
+    ) {
       // SQLX actions have the name set in the config from the file name.
       // Remove the .dp suffix to avoid compilation failures.
       config.name = config.name.slice(0, -3);
     }
 
-    const extension = Path.fileExtension(config.filename);
+    const extension = Path.fileExtension(config.filename).toLowerCase();
     if (extension === "yaml") {
       this.configureYaml(session, config, configPath);
-    } else if (extension === "sqlx") {
+    } else if (extension === "sqlx" && !configPath) {
       this.configureSqlx(session, config);
+    } else {
+      throw new Error("Only YAML and SQLX files are supported");
     }
 
     setActionJobLabels(this.proto, config.jobLabels, this.session);
@@ -140,7 +140,7 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["database"] },
     );
     return this;
   }
@@ -150,7 +150,7 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
       dataform.Target.create({ ...this.proto.target, schema }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["schema"] },
     );
     return this;
   }
@@ -308,7 +308,7 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     configPath?: string,
   ) {
     config.filename = resolveActionsConfigFilename(config.filename, configPath);
-    const dataPreparationAsJson = nativeRequire(config.filename).asJson;
+    const dataPreparationAsJson = requireActionsConfigFile(config.filename, session, "yaml").asJson;
 
     // Find targets
     const targets = this.getTargets(
@@ -402,7 +402,6 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     if (config.disabled) {
       this.proto.disabled = config.disabled;
     }
-    this.query(nativeRequire(config.filename).query);
   }
 
   // The type of onSchemaChange depends on the source file:
