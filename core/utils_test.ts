@@ -7,7 +7,7 @@ import {
   getEffectiveTableFolderSubpath,
   getFileFormatValueForIcebergTable,
   getStorageUriForIcebergTable,
-  resolvableAsActionConfigTarget,
+  matchPatterns,
   resolvableAsTarget,
   setActionJobLabels,
   snakeToCamelKeys,
@@ -299,6 +299,19 @@ suite("Dataform Utility Validations", () => {
     test("is case insensitive ", () => {
       expect(getFileFormatValueForIcebergTable("parquet")).to.equal(dataform.FileFormat.PARQUET);
       expect(getFileFormatValueForIcebergTable("pArQuEt")).to.equal(dataform.FileFormat.PARQUET);
+    });
+
+    test("accepts numeric ActionConfig Iceberg FileFormat enum values", () => {
+      expect(
+        getFileFormatValueForIcebergTable(
+          dataform.ActionConfig.IcebergTableConfig.FileFormat.PARQUET,
+        ),
+      ).to.equal(dataform.FileFormat.PARQUET);
+      expect(
+        getFileFormatValueForIcebergTable(
+          dataform.ActionConfig.IcebergTableConfig.FileFormat.FILE_FORMAT_UNSPECIFIED,
+        ),
+      ).to.equal(dataform.FileFormat.PARQUET);
     });
 
     test("throws an error for an unsupported file format string", () => {
@@ -635,6 +648,23 @@ suite("Dataform Utility Validations", () => {
         },
       });
     });
+
+    test("leaves non-plain objects and prototype-polluted objects intact without coercing to {}", () => {
+      const dateValue = new Date("2026-05-01T00:00:00.000Z");
+      const mapValue = new Map([["snake_key", 1]]);
+      const protoPolluted = Object.setPrototypeOf({}, { polluted: true });
+      const input = {
+        verified_on: dateValue,
+        custom: protoPolluted,
+        nested_list: [mapValue],
+      };
+
+      const result = snakeToCamelKeys(input, new Set(["custom"]));
+
+      expect(result.verifiedOn).to.equal(dateValue);
+      expect(result.custom).to.equal(protoPolluted);
+      expect(result.nestedList[0]).to.equal(mapValue);
+    });
   });
 
   suite("Lakehouse 4-part ref and target resolution", () => {
@@ -727,30 +757,97 @@ suite("Dataform Utility Validations", () => {
         "Lakehouse target reference must specify both 'catalog' and 'namespace' (or set defaultLakehouseConfig in workflow_settings.yaml).",
       );
     });
+  });
 
-    test("resolvableAsActionConfigTarget supports Lakehouse objects and rejects 4-part dotted strings", () => {
-      expect(
-        resolvableAsActionConfigTarget({
-          project: "p",
-          catalog: "c",
-          namespace: "n",
-          name: "t",
-        }),
-      ).to.deep.equal({
-        name: "t",
-        project: "p",
-        lakehouse: {
-          catalog: "c",
-          namespace: "n",
-        },
-        includeDependentAssertions: undefined,
-      });
-      expect(() => resolvableAsActionConfigTarget("p.c.n.t")).to.throw(
-        "Invalid input. Accepted inputs include",
-      );
-      expect(() => resolvableAsActionConfigTarget("example.com:proj.d.t")).to.throw(
-        "Invalid input. Accepted inputs include",
-      );
+  suite("matchPatterns", () => {
+    const values = [
+      "schema.mrd_features_inference",
+      "schema.mrd_features_training",
+      "other.customer_orders",
+      "analytics.mrd_summary",
+    ];
+
+    test("exact unqualified name selects the single matching action", () => {
+      expect(matchPatterns(["mrd_features_inference"], values)).to.deep.equal([
+        "schema.mrd_features_inference",
+      ]);
+    });
+
+    test("exact fully-qualified name selects that action", () => {
+      expect(matchPatterns(["other.customer_orders"], values)).to.deep.equal([
+        "other.customer_orders",
+      ]);
+    });
+
+    test("ambiguous unqualified exact name still throws", () => {
+      // Two schemas, same unqualified name.
+      const dupes = ["a.dup", "b.dup"];
+      expect(() => matchPatterns(["dup"], dupes)).to.throw();
+    });
+
+    test('bare "*" matches every action', () => {
+      expect(matchPatterns(["*"], values)).to.deep.equal(values);
+    });
+
+    test("prefix wildcard matches on the unqualified name", () => {
+      expect(matchPatterns(["mrd*"], values)).to.deep.equal([
+        "schema.mrd_features_inference",
+        "schema.mrd_features_training",
+        "analytics.mrd_summary",
+      ]);
+    });
+
+    test("surrounding wildcards match a substring of the unqualified name", () => {
+      expect(matchPatterns(["*features*"], values)).to.deep.equal([
+        "schema.mrd_features_inference",
+        "schema.mrd_features_training",
+      ]);
+    });
+
+    test("qualified wildcard matches against the fully-qualified name", () => {
+      expect(matchPatterns(["schema.*"], values)).to.deep.equal([
+        "schema.mrd_features_inference",
+        "schema.mrd_features_training",
+      ]);
+    });
+
+    test("wildcard with no matches returns empty (no ambiguity error)", () => {
+      expect(matchPatterns(["nope*"], values)).to.deep.equal([]);
+    });
+
+    test("literal dot in a qualified wildcard is not a regex wildcard", () => {
+      // "schemaXmrd..." must NOT match "schema.*" — the "." is literal.
+      const tricky = ["schema.mrd_a", "schemaXmrd_b"];
+      expect(matchPatterns(["schema.*"], tricky)).to.deep.equal(["schema.mrd_a"]);
+    });
+
+    test("three-part project.dataset.name targets match proj.schema.* and *.schema.*", () => {
+      // When defaultProject is set, targetAsReadableString always includes the project prefix,
+      // so "schema.*" alone does not match and "*.schema.*" (or "proj.schema.*") is needed.
+      const threePart = [
+        "proj.schema.mrd_a",
+        "proj.schema.mrd_b",
+        "proj.other.orders",
+        "other_proj.schema.mrd_c",
+      ];
+      expect(matchPatterns(["proj.schema.*"], threePart)).to.deep.equal([
+        "proj.schema.mrd_a",
+        "proj.schema.mrd_b",
+      ]);
+      expect(matchPatterns(["*.schema.*"], threePart)).to.deep.equal([
+        "proj.schema.mrd_a",
+        "proj.schema.mrd_b",
+        "other_proj.schema.mrd_c",
+      ]);
+      expect(matchPatterns(["schema.*"], threePart)).to.deep.equal([]);
+    });
+
+    test("consecutive wildcards are collapsed and avoid catastrophic backtracking", () => {
+      expect(matchPatterns(["**features**"], values)).to.deep.equal([
+        "schema.mrd_features_inference",
+        "schema.mrd_features_training",
+      ]);
+      expect(matchPatterns(["**********zzz"], [`schema.${"a".repeat(50)}`])).to.deep.equal([]);
     });
   });
 });

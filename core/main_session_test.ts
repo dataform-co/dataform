@@ -1,5 +1,6 @@
 import { expect } from "chai";
 
+import { version } from "df/core/version";
 import { dataform } from "df/protos/ts";
 import {
   asPlainObject,
@@ -266,16 +267,182 @@ actions:
 
     const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
 
+    // Each invalid value is reported once: the name of the table, and the name and dataset of the
+    // operation.
     expect(
       result.compile.compiledGraph.graphErrors.compilationErrors
         .map(({ message }) => message)
         .sort(),
     ).deep.equals([
       `Action target datasets cannot include '.'`,
-      `Action target datasets cannot include '.'`,
       `Action target names cannot include '.'`,
       `Action target names cannot include '.'`,
-      `Action target names cannot include '.'`,
+    ]);
+  });
+
+  test("fails when dataset is not set in workflow settings or the deployment in graph.yaml", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      `
+defaultProject: defaultProject
+defaultLocation: US
+`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "graph.yaml",
+      `
+version: 0.2.0.dev0/google
+semantic_model:
+- name: action
+  entities:
+  - name: Node
+    source: bigquery:defaultProject.raw.nodes
+    primary_key:
+    - id
+`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+    expect(
+      result.compile.compiledGraph.graphErrors.compilationErrors.map(
+        ({ message, fileName, actionName, actionTarget }) => ({
+          message,
+          fileName,
+          actionName,
+          actionTarget: asPlainObject(actionTarget),
+        }),
+      ),
+    ).deep.equals([
+      {
+        message:
+          "Property graph targets must have a dataset. Set defaultDataset in workflow_settings.yaml or a deployment target in the graph definition.",
+        fileName: "definitions/graph.yaml",
+        actionName: "defaultProject..action",
+        actionTarget: { database: "defaultProject", name: "action" },
+      },
+    ]);
+  });
+
+  test("succeeds when dataset is not set for operations without output", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(projectDir, `dataformCoreVersion: ${version}`);
+    writeDefinitionFile(projectDir, "../staged.sql", "SELECT 1");
+    writeDefinitionFile(
+      projectDir,
+      "actions.yaml",
+      `
+actions:
+- operation:
+    filename: ../staged.sql
+`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "sqlx_op.sqlx",
+      `config { type: "operations", database: "opProject" } SELECT 2`,
+    );
+    writeDefinitionFile(projectDir, "js_op.js", `operate("js_op").queries("SELECT 3")`);
+
+    const result = runMainInVm(
+      coreExecutionRequestFromPath(
+        projectDir,
+        dataform.ProjectConfig.create({
+          databaseSuffix: "db",
+          schemaSuffix: "ds",
+          tablePrefix: "pre",
+        }),
+      ),
+    );
+
+    expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(asPlainObject(result.compile.compiledGraph.operations)).deep.equals([
+      {
+        target: { name: "pre_staged" },
+        canonicalTarget: { name: "staged" },
+        fileName: "staged.sql",
+        hermeticity: "NON_HERMETIC",
+        queries: ["SELECT 1"],
+      },
+      {
+        target: { name: "pre_js_op" },
+        canonicalTarget: { name: "js_op" },
+        fileName: "definitions/js_op.js",
+        hermeticity: "NON_HERMETIC",
+        queries: ["SELECT 3"],
+      },
+      {
+        target: { database: "opProject_db", name: "pre_sqlx_op" },
+        canonicalTarget: { database: "opProject", name: "sqlx_op" },
+        fileName: "definitions/sqlx_op.sqlx",
+        hermeticity: "NON_HERMETIC",
+        queries: [" SELECT 2"],
+      },
+    ]);
+    expect(asPlainObject(result.compile.compiledGraph.targets)).deep.equals([
+      { name: "pre_staged" },
+      { name: "pre_js_op" },
+      { database: "opProject_db", name: "pre_sqlx_op" },
+    ]);
+  });
+
+  test("fails when schema() is called in a non-output operation without a dataset", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      `
+defaultProject: defaultProject
+defaultLocation: US
+`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "sqlx_op.sqlx",
+      `config { type: "operations" } SELECT * FROM \`\${schema()}.tbl\``,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "js_op.js",
+      `operate("js_op").queries(ctx => \`SELECT * FROM \\\`\${ctx.schema()}.tbl\\\`\`)`,
+    );
+
+    const result = runMainInVm(
+      coreExecutionRequestFromPath(
+        projectDir,
+        dataform.ProjectConfig.create({ schemaSuffix: "ds" }),
+      ),
+    );
+
+    expect(
+      result.compile.compiledGraph.graphErrors.compilationErrors.map(
+        ({ message, fileName, actionName, actionTarget }) => ({
+          message,
+          fileName,
+          actionName,
+          actionTarget: asPlainObject(actionTarget),
+        }),
+      ),
+    ).deep.equals([
+      {
+        message:
+          "Action targets must have a dataset to call schema(). Set defaultDataset in workflow_settings.yaml or dataset in the action config.",
+        fileName: "definitions/js_op.js",
+        actionName: "defaultProject..js_op",
+        actionTarget: { database: "defaultProject", name: "js_op" },
+      },
+      {
+        message:
+          "Action targets must have a dataset to call schema(). Set defaultDataset in workflow_settings.yaml or dataset in the action config.",
+        fileName: "definitions/sqlx_op.sqlx",
+        actionName: "defaultProject..sqlx_op",
+        actionTarget: { database: "defaultProject", name: "sqlx_op" },
+      },
+    ]);
+    expect(result.compile.compiledGraph.operations.map((op) => op.queries)).deep.equals([
+      ["SELECT * FROM `.tbl`"],
+      [" SELECT * FROM `.tbl`"],
     ]);
   });
 
@@ -392,5 +559,161 @@ publish("b", "SELECT 1;");`,
       "Semi-colons are not allowed at the end of SQL statements.",
       "Semi-colons are not allowed at the end of SQL statements.",
     ]);
+  });
+
+  suite("compiledGraph targets", () => {
+    test("applies schemaSuffix, databaseSuffix, and tablePrefix to non-declaration targets", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(
+        projectDir,
+        `
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+defaultAssertionDataset: defaultAssertions
+defaultLocation: US
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "source.sqlx",
+        `config { type: "declaration", name: "ext_source" }`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "tbl.sqlx",
+        `config { type: "table", assertions: { nonNull: ["id"] } }\nSELECT 1 AS id`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "op.sqlx",
+        `config { type: "operations", hasOutput: true }\nSELECT 1`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "lakehouse_tbl.sqlx",
+        `config { type: "table", lakehouse: { catalog: "my_catalog", namespace: "my_namespace" } }\nSELECT 1 AS id`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "graph.yaml",
+        `
+version: 0.2.0.dev0/google
+semantic_model:
+- name: MyGraph
+  entities:
+  - name: Item
+    source:
+      ref: tbl
+    primary_key:
+    - id
+`,
+      );
+
+      const result = runMainInVm(
+        coreExecutionRequestFromPath(
+          projectDir,
+          dataform.ProjectConfig.create({
+            databaseSuffix: "db",
+            schemaSuffix: "ds",
+            tablePrefix: "pre",
+          }),
+        ),
+      );
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.targets)).deep.equals([
+        {
+          database: "defaultProject_db",
+          schema: "my_catalog.my_namespace",
+          name: "pre_lakehouse_tbl",
+        },
+        {
+          database: "defaultProject_db",
+          schema: "defaultDataset_ds",
+          name: "pre_tbl",
+        },
+        {
+          database: "defaultProject_db",
+          schema: "defaultAssertions_ds",
+          name: "pre_defaultDataset_tbl_assertions_rowConditions",
+        },
+        {
+          database: "defaultProject_db",
+          schema: "defaultDataset_ds",
+          name: "pre_op",
+        },
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "ext_source",
+        },
+        {
+          database: "defaultProject_db",
+          schema: "defaultDataset_ds",
+          name: "pre_MyGraph",
+        },
+      ]);
+    });
+
+    test("omits actions removed for duplicate canonical targets", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "actions.js",
+        `
+declare({ name: "shared" });
+publish("shared", { type: "table" }).query("SELECT 1");
+`,
+      );
+
+      const result = runMainInVm(
+        coreExecutionRequestFromPath(
+          projectDir,
+          dataform.ProjectConfig.create({
+            schemaSuffix: "dev",
+          }),
+        ),
+      );
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors.length).equals(2);
+      expect(asPlainObject(result.compile.compiledGraph.targets)).deep.equals([]);
+    });
+
+    test("applies suffixes and prefixes to test targets", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(projectDir, "tbl.sqlx", `config { type: "table" }\nSELECT 1 AS id`);
+      writeDefinitionFile(
+        projectDir,
+        "tbl_test.sqlx",
+        `config { type: "test", dataset: "tbl" }\nSELECT 1 AS id`,
+      );
+
+      const result = runMainInVm(
+        coreExecutionRequestFromPath(
+          projectDir,
+          dataform.ProjectConfig.create({
+            databaseSuffix: "db",
+            schemaSuffix: "dev",
+            tablePrefix: "pre",
+          }),
+        ),
+      );
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.targets)).deep.equals([
+        {
+          database: "defaultProject_db",
+          schema: "defaultDataset_dev",
+          name: "pre_tbl",
+        },
+        {
+          database: "defaultProject_db",
+          schema: "defaultDataset_dev",
+          name: "pre_tbl_test",
+        },
+      ]);
+    });
   });
 });

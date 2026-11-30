@@ -37,31 +37,32 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     super(session);
     this.session = session;
 
+    this.normalizeLegacyConfigDependencies(config as Record<string, any>);
+    this.normalizeLegacyConfigAliases(config as Record<string, any>);
+
     if (!config.name) {
       // Ensure we extract only the file name.
       // This handles both .yaml and .dp.yaml extensions
       const fileName = Path.filename(config.filename);
+      const lowerFileName = fileName.toLowerCase();
 
-      if (
-        fileName.toLowerCase().endsWith(".dp.yaml") ||
-        fileName.toLowerCase().endsWith(".dp.sqlx")
-      ) {
+      if (lowerFileName.endsWith(".dp.yaml") || lowerFileName.endsWith(".dp.sqlx")) {
         config.name = fileName.slice(0, -8);
-      } else if (
-        fileName.toLowerCase().endsWith(".yaml") ||
-        fileName.toLowerCase().endsWith(".sqlx")
-      ) {
+      } else if (lowerFileName.endsWith(".yaml") || lowerFileName.endsWith(".sqlx")) {
         config.name = fileName.slice(0, -5);
       } else {
         throw new Error("Only YAML and SQLX files are supported");
       }
-    } else if (config.name.endsWith(".dp") && config.filename.endsWith(".dp.sqlx")) {
+    } else if (
+      config.name.toLowerCase().endsWith(".dp") &&
+      config.filename.toLowerCase().endsWith(".dp.sqlx")
+    ) {
       // SQLX actions have the name set in the config from the file name.
       // Remove the .dp suffix to avoid compilation failures.
       config.name = config.name.slice(0, -3);
     }
 
-    const extension = Path.fileExtension(config.filename);
+    const extension = Path.fileExtension(config.filename).toLowerCase();
     if (extension === "yaml") {
       this.configureYaml(session, config, configPath);
     } else if (extension === "sqlx") {
@@ -75,17 +76,14 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
    * @hidden
    */
   public config(config: any) {
-    if (config.database) {
-      this.database(config.database);
+    const normalizedConfig = { ...config };
+    this.resolveLegacyAlias(normalizedConfig, "database", "project", this.proto.fileName);
+    this.resolveLegacyAlias(normalizedConfig, "schema", "dataset", this.proto.fileName);
+    if (normalizedConfig.project) {
+      this.database(normalizedConfig.project);
     }
-    if (config.project) {
-      this.database(config.project);
-    }
-    if (config.schema) {
-      this.schema(config.schema);
-    }
-    if (config.dataset) {
-      this.schema(config.dataset);
+    if (normalizedConfig.dataset) {
+      this.schema(normalizedConfig.dataset);
     }
     return this;
   }
@@ -140,7 +138,7 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["database"] },
     );
     return this;
   }
@@ -150,7 +148,7 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
       dataform.Target.create({ ...this.proto.target, schema }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["schema"] },
     );
     return this;
   }
@@ -163,12 +161,16 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     config?: dataform.ActionConfig.DataPreparationConfig,
   ) {
     const defaultTarget = dataform.Target.create({ name: config.name });
-    this.proto.target = this.finalizeTarget(
-      this.applySessionToTarget(defaultTarget, session.projectConfig, config.filename, {
+    const resolvedTarget = this.applySessionToTarget(
+      defaultTarget,
+      session.projectConfig,
+      config.filename,
+      {
         validateTarget: true,
-      }),
+      },
     );
-    this.proto.targets = [this.proto.target];
+    this.proto.target = resolvedTarget;
+    this.proto.targets = [this.finalizeTarget(resolvedTarget)];
     this.proto.canonicalTarget = this.applySessionToTarget(
       defaultTarget,
       session.canonicalProjectConfig,
@@ -363,16 +365,15 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     );
 
     // Resolve targets
-    this.proto.targets = targets
-      .map((target) =>
-        this.applySessionToTarget(target, session.projectConfig, config.filename, {
-          validateTarget: true,
-        }),
-      )
-      .map((target) => this.finalizeTarget(target));
+    const resolvedTargets = targets.map((target) =>
+      this.applySessionToTarget(target, session.projectConfig, config.filename, {
+        validateTarget: true,
+      }),
+    );
+    this.proto.targets = resolvedTargets.map((target) => this.finalizeTarget(target));
 
     // Add target and error table to proto
-    this.proto.target = this.proto.targets[0];
+    this.proto.target = resolvedTargets[0];
     if (this.proto.targets.length > 1) {
       this.proto.errorTable = this.proto.targets[1];
     }
@@ -415,20 +416,26 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
       return dataform.LoadConfiguration.create({ replace: {} });
     }
 
-    switch (loadMode.toString().toUpperCase()) {
+    const normalizedLoadMode = typeof loadMode === "string" ? loadMode.toUpperCase() : loadMode;
+    switch (normalizedLoadMode) {
       case "REPLACE_TABLE":
+      case dataform.ActionConfig.LoadMode.REPLACE_TABLE:
         return dataform.LoadConfiguration.create({ replace: {} });
       case "APPEND":
+      case dataform.ActionConfig.LoadMode.APPEND:
         return dataform.LoadConfiguration.create({ append: {} });
       case "MAXIMUM":
+      case dataform.ActionConfig.LoadMode.MAXIMUM:
         return dataform.LoadConfiguration.create({
           maximum: { columnName: this.validateLoadModeColumnName(incrementalColumn) },
         });
       case "UNIQUE":
+      case dataform.ActionConfig.LoadMode.UNIQUE:
         return dataform.LoadConfiguration.create({
           unique: { columnName: this.validateLoadModeColumnName(incrementalColumn) },
         });
       case "MERGE":
+      case dataform.ActionConfig.LoadMode.MERGE:
         return dataform.LoadConfiguration.create({
           merge: { uniqueKey: this.validateUniqueKey(uniqueKey) },
         });

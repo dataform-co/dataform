@@ -65,10 +65,10 @@ Creates a new Dataform project (`workflow_settings.yaml`, `.gitignore`, `definit
 |---|---|---|
 | `project-dir` | No (default `.`) | The Dataform project directory. |
 | `default-database` | **Yes** | The default database to use, equivalent to Google Cloud Project ID. |
-| `default-location` | **Yes** | The default location to use. See https://cloud.google.com/bigquery/docs/locations for supported values. |
+| `default-location` | No | The default location to use (optional). If omitted, \`defaultLocation\` is not written to \`workflow_settings.yaml\` and the \`location\` from \`.df-credentials.json\` is used instead; if that is also unset, BigQuery chooses the location dynamically. See https://cloud.google.com/bigquery/docs/locations for supported values. |
 <!-- END GENERATED: positionals init -->
 
-`project-dir` is the directory to create the project in. `default-database` and `default-location` are positional but enforced as required at runtime — omitting either produces an error telling you to run `dataform help init`. All three positional arguments can also be passed as named flags (`--project-dir`, `--default-database`, `--default-location`), e.g. `dataform init my_project --default-database=my-gcp-project-id --default-location=US`.
+`project-dir` is the directory to create the project in. All three positional arguments can also be passed as named flags (`--project-dir`, `--default-database`, `--default-location`), e.g. `dataform init my_project --default-database=my-gcp-project-id --default-location=US`.
 
 **Options**
 
@@ -76,9 +76,12 @@ Creates a new Dataform project (`workflow_settings.yaml`, `.gitignore`, `definit
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--iceberg` | boolean | `false` | Initialize the project with workflow-level Iceberg tables configuration. |
+| `--lakehouse` | boolean | `false` | Initialize the project with workflow-level Lakehouse configuration. |
 <!-- END GENERATED: options init -->
 
 When `--iceberg` is set, `init` prompts interactively for an Iceberg bucket name, table folder root/subpath, and connection.
+
+When `--lakehouse` is set, `init` prompts interactively for the default Lakehouse catalog and namespace, and writes them to `workflow_settings.yaml` as `defaultLakehouseConfig`.
 
 ---
 
@@ -121,7 +124,7 @@ dataform init-creds [project-dir]
 Interactively creates a `.df-credentials.json` file in `project-dir` that Dataform uses to connect to BigQuery. **Only BigQuery is currently supported.**
 
 Prompts for:
-1. Dataset location (`US`, `EU`, or a custom region name).
+1. Dataset location (`US`, `EU`, a custom region name, or `auto`). Choosing `auto` leaves `location` out of the credentials file so BigQuery chooses the location dynamically.
 2. Authentication method — Application Default Credentials (ADC) or a JSON service account key file.
    - ADC: prompts for your billing project ID.
    - JSON key: prompts for the path to a downloaded service account key file.
@@ -153,7 +156,7 @@ dataform compile [project-dir]
 ```
 <!-- END GENERATED: usage compile -->
 
-Compiles the project and prints a summary (or JSON / Graphviz DOT representation) of the compiled dependency graph without executing it against your warehouse. Useful for validating a project and inspecting its structure.
+Compiles the project and prints a summary (or JSON / Graphviz DOT / Mermaid representation) of the compiled dependency graph without executing it against your warehouse. Useful for validating a project and inspecting its structure.
 
 **Positional arguments**
 
@@ -169,12 +172,13 @@ Compiles the project and prints a summary (or JSON / Graphviz DOT representation
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--json` | boolean | `false` | Outputs the result as JSON instead of human-readable text. |
-| `--dot` | boolean | `false` | Outputs a Graphviz DOT representation of the compiled project. Mutually exclusive with --json. |
+| `--dot` | boolean | `false` | Outputs a Graphviz DOT representation of the compiled project. Mutually exclusive with --json and --mermaid. |
+| `--mermaid` | boolean | `false` | Outputs a Mermaid flowchart representation of the compiled project. Mutually exclusive with --json and --dot. |
 | `--verbose` | boolean | `false` | Enables verbose compilation output. Mutually exclusive with --quiet. |
 | `--quiet` | boolean | `false` | Less verbose compilation output. Mutually exclusive with --verbose. |
 | `--watch` | boolean | `false` | Watches the project directory and recompiles on changes. |
 | `--timeout` | string | `'60s'` | Duration to allow project compilation to complete, e.g. '1s', '10m'. |
-| `--output-actions` | array | — | Filters the printed output to these actions (comma-separated or repeatable). Each entry is an action name or a fully-qualified database.schema.name target. The whole project is still compiled. |
+| `--output-actions` | array | — | Filters the printed output to these actions (comma-separated or repeatable). Each entry is an action name or a fully-qualified database.schema.name target, and may include '\*' wildcards. The whole project is still compiled. |
 | `--output-tags` | array | — | Filters the printed output to actions with any of these tags (comma-separated or repeatable). |
 | `--output-include-deps` | boolean | — | Also includes upstream dependencies of the selected actions in the output. Requires --output-actions or --output-tags. |
 | `--output-include-dependents` | boolean | — | Also includes downstream dependents of the selected actions in the output. Requires --output-actions or --output-tags. |
@@ -183,9 +187,10 @@ Compiles the project and prints a summary (or JSON / Graphviz DOT representation
 
 **Notes**
 
-- `--json` outputs the compiled graph and can't be combined with `--dot`.
+- `--json` outputs the compiled graph and can't be combined with `--dot` or `--mermaid`.
+- `--mermaid` prints a Mermaid flowchart (using the widely supported `graph` keyword), which GitHub, GitLab and other Mermaid-enabled documentation tools render natively. To render it in Markdown, wrap the output in a `mermaid` code fence. Mermaid limits diagram size by default (500 edges and 50,000 characters; renderers can change these, and GitHub refuses diagrams over 50,000 characters), so for large projects use `--output-actions` / `--output-tags` to print part of the graph. A warning is printed to stderr when the diagram exceeds these limits. With `--watch`, each recompilation prints a new diagram (plus status messages), so the output isn't a single Mermaid document.
 - `--watch` ignores `node_modules`, recompiles with a debounce of 500ms, and runs until interrupted with Ctrl+C.
-- `--output-actions`, `--output-tags`, `--output-include-deps` and `--output-include-dependents` only prune what's printed; the whole project still compiles. `--output-actions` entries are matched exactly (no `*` wildcard expansion).
+- `--output-actions`, `--output-tags`, `--output-include-deps` and `--output-include-dependents` only prune what's printed; the whole project still compiles. `--output-actions` entries support `*` wildcards (matched against the full target when the pattern contains `.`, or the action name otherwise); an exact bare action name that matches several actions is an error.
 
 ---
 
@@ -250,11 +255,12 @@ Compiles and executes the project against BigQuery (or validates it with `--dry-
 | `--dry-run` | boolean | — | Validates the run SQL with BigQuery without applying any changes to the warehouse. |
 | `--run-tests` | boolean | — | Requires the project's unit tests to pass before executing; aborts the run if any test fails. |
 | `--action-retry-limit` | number | `0` | Retries idempotent actions up to this many times on failure. |
-| `--actions` | array | — | Actions to run (comma-separated or repeatable). Each entry is an action name or a fully-qualified database.schema.name target. |
+| `--actions` | array | — | Actions to run (comma-separated or repeatable). Each entry is an action name or a fully-qualified database.schema.name target, and may include '\*' wildcards. |
 | `--tags` | array | — | Tags to filter the actions to run (comma-separated or repeatable). |
 | `--include-deps` | boolean | — | Also runs upstream dependencies of the selected actions. Requires --actions or --tags. |
 | `--include-dependents` | boolean | — | Also runs downstream dependents of the selected actions. Requires --actions or --tags. |
-| `--full-refresh` | boolean | `false` | Forces incremental tables (unless marked protected) to be rebuilt from scratch. |
+| `--full-refresh` | boolean | `false` | Forces incremental tables (unless marked protected; see --override-protected) to be rebuilt from scratch. |
+| `--override-protected` | boolean | `false` | Also rebuilds incremental tables marked protected from scratch. This will purge data from all protected incremental tables (unless excluded by a --actions/--tags selector), potentially leading to permanent data loss. Requires --full-refresh. |
 | `--credentials` | string | `.df-credentials.json` | Path to the credentials JSON file to use. |
 | `--json` | boolean | `false` | Outputs the result as JSON instead of human-readable text. |
 | `--timeout` | string | `'60s'` | Duration to allow project compilation to complete, e.g. '1s', '10m'. |
@@ -263,17 +269,18 @@ Compiles and executes the project against BigQuery (or validates it with `--dry-
 | `--job-prefix` | string | — | Adds an additional prefix to BigQuery job IDs, in the form dataform-&lt;job-prefix&gt;-. |
 | `--job-labels` | string | — | Comma-separated list of labels to add to BigQuery jobs, e.g. 'key1=val1,key2=val2'. Also applied to unit tests with --run-tests. Overrides job labels and table labels that use the same key. |
 | `--emit-lineage` | boolean | — | If set, emits OpenLineage RunEvents to Knowledge Catalog Lineage for each executed action. Overrides workflow_settings.yaml lineage.enabled when specified. See https://github.com/dataform-co/dataform/blob/main/docs/lineage.md. |
+| `--build-only` | boolean | `false` | Only builds the execution graph without submitting any queries to BigQuery. JiT actions are not compiled. Note that --dry-run and --run-tests will be ignored if combined with --build-only. |
 | Project-config overrides | — | — | See [Shared project-config flags](#shared-project-config-flags). |
 <!-- END GENERATED: options run -->
 
 **Notes**
 
-- `--actions` entries are matched exactly: `*` wildcards are not expanded, and a bare action name that matches several actions is an error.
+- `--actions` entries support `*` wildcards (matched against the full target when the pattern contains `.`, or the action name otherwise); an exact bare action name that matches several actions is an error.
 - `--full-refresh` only affects incremental tables; regular tables and views are always rebuilt.
-- `--json` outputs the run result as JSON and is only supported together with `--dry-run`; plain `run --json` is rejected.
 - `--timeout` bounds compilation only, not execution. If it's set without `--execution-timeout`, `run` prints a warning reminding you of that.
 - `--job-labels` override `defaultJobLabels`, action `jobLabels` and table `labels` that use the same key.
 - `--emit-lineage` requires the Data Lineage API (`datalineage.googleapis.com`) to be enabled and the `roles/datalineage.producer` role; for configuration and troubleshooting, see the [Data Lineage guide](../docs/lineage.md).
+- Queries that JiT code runs with `adapter.execute(...)` honor `rowLimit` (the maximum number of rows returned) and `byteLimit` (the maximum number of bytes billed; the query fails above it). A query without `rowLimit` returns all rows.
 
 Exit codes: `0` on success, `1` if compilation fails, a BigQuery job would get more than 64 labels (checked before any action or unit test runs), unit tests fail (with `--run-tests`), the run fails, times out, or is cancelled (Ctrl+C).
 
@@ -339,9 +346,13 @@ Formats `.sqlx` and `.js` files in the project using Dataform's built-in formatt
 
 - **ADC-based**: `{ "projectId": ..., "location": ... }`
 - **JSON-key-based**: `{ "projectId": ..., "credentials": "<service account key JSON as a string>", "location": ... }`
+
+Additional details:
+
+- **Location** is optional in both of the above (`init-creds` omits it if `auto` is chosen)
 - **Service account impersonation** (optional, with either of the above): add `"impersonateServiceAccount": "<service account email>"` to run BigQuery queries (and lineage emission) as that service account. Your ADC identity, or the key above, is used to impersonate it and needs `roles/iam.serviceAccountTokenCreator` on that service account. `init-creds` asks for it as an optional last step.
 
-Only BigQuery is supported by `init-creds` and the bundled BigQuery adapter in this codebase. Treat `.df-credentials.json` as a secret — `dataform init` adds it to `.gitignore` automatically; never commit it.
+Only BigQuery is supported by `init-creds` and the bundled BigQuery adapter in this codebase. Treat `.df-credentials.json` as a secret — `dataform init` adds it to `.gitignore` automatically; never commit it. On Linux and macOS, `init-creds` writes the file so that only your user can read it (mode `0600`), and tightens the permissions of an existing file. The file is also left out of the temporary project copy that is compiled when `dataformCoreVersion` is set. A credentials file kept under another name (passed with `--credentials`) is not excluded this way, so list it in `.gitignore` or `.dataformignore`.
 
 ---
 
@@ -367,6 +378,9 @@ dataform compile --json | jq '.tables[].target'
 
 # Visualize the dependency graph
 dataform compile --dot > graph.dot && dot -Tpng graph.dot -o graph.png
+
+# Or as a Mermaid flowchart, e.g. a table and its upstream dependencies to paste into a PR or wiki
+dataform compile --mermaid --output-actions=my_table --output-include-deps
 
 # Only show a subset of the graph (by unambiguous action name or full database.schema.name target)
 dataform compile --output-actions=my_table --output-include-deps
@@ -445,3 +459,5 @@ DATAFORM_LINEAGE_DEBUG=1 dataform run --emit-lineage
 ```
 
 Lineage events are emitted for every action that runs a BigQuery job: tables (including views and incremental tables), operations, assertions and property graphs. On `COMPLETE` events, `inputs` and `outputs` are populated for actions that materialize a BigQuery object (`table`, `view`, `incremental`, `assertion`, `propertyGraph`, and `operations` with `hasOutput: true`). Assertions appear as a process for the assertion view written to the assertions dataset, with the assertion's dependencies reported as inputs. Property graph inputs are populated from the action's dependencies (`dependencyTargets`), so node and edge tables referenced via `ref` are reported as inputs while raw table paths in the graph definition are not. Declarations are not emitted. The action type is reported in the `gcp_bq_pipelines_job.actionType` attribute as `TABLE`, `OPERATIONS`, `ASSERTION` or `PROPERTY_GRAPH`, matching the values used by Dataform in Google Cloud. For prerequisites, `workflow_settings.yaml` configuration, and troubleshooting, see the [Data Lineage guide](../docs/lineage.md).
+
+Lineage events are sent to the location set by `defaultLocation` in `workflow_settings.yaml` or, if that is not set, by `location` in `.df-credentials.json`. If neither is set, lineage emission is skipped with a warning and the run proceeds normally.

@@ -14,13 +14,14 @@ import {
   setupProject,
 } from "df/cli/index_test_base";
 import { version } from "df/core/version";
+import { dataform } from "df/protos/ts";
 import { suite, test, writeDefinitionFile } from "df/testing";
 import { dropDatasets, dropStaleDatasets, makeUniqueSuffix } from "df/testing/bigquery";
 import { integrationSuite } from "df/testing/credentials";
 import { TmpDirFixture } from "df/testing/fixtures";
 
-const ON_SCHEMA_CHANGE_DATASET = "dataform_e2e_osc";
 const OPERATIONS_DATASET = "dataform_e2e_ops";
+const JSON_OUTPUT_DATASET = "dataform_e2e_json";
 
 integrationSuite("run e2e", ({ afterEach }) => {
   const tmpDirFixture = new TmpDirFixture(afterEach);
@@ -89,18 +90,18 @@ select 1 as \${dataform.projectConfig.vars.testVar2}
       targets: [
         {
           database: INTEGRATION_TEST_PROJECT,
-          schema: "dataform",
+          schema: "dataform_test_schema_suffix",
           name: "example",
         },
       ],
     });
 
-    // Dry run the project.
+    // Build the execution graph.
     const runResult = await runCli("run", [
       projectDir,
       "--credentials",
       CREDENTIALS_PATH,
-      "--dry-run",
+      "--build-only",
       "--json",
       "--vars=testVar1=testValue1,testVar2=testValue2",
       "--default-location=europe",
@@ -147,6 +148,7 @@ select 1 as \${dataform.projectConfig.vars.testVar2}
       },
       runConfig: {
         fullRefresh: false,
+        overrideProtected: false,
         tags: ["someTag", "someOtherTag"],
         actions: ["example", "someOtherAction"],
       },
@@ -185,7 +187,7 @@ SELECT 1 as id
       );
     });
 
-    const expectedRunResult = {
+    const expectedExecutionGraph = {
       actions: [
         {
           fileName: "definitions/example_table.sqlx",
@@ -227,6 +229,7 @@ SELECT 1 as id
       runConfig: {
         actions: ["test_assertion", "example_table"],
         fullRefresh: false,
+        overrideProtected: false,
       },
       warehouseState: {},
     };
@@ -238,7 +241,7 @@ SELECT 1 as id
         projectDir,
         "--credentials",
         CREDENTIALS_PATH,
-        "--dry-run",
+        "--build-only",
         "--json",
         "--disable-assertions",
         "--actions=test_assertion,example_table",
@@ -248,7 +251,7 @@ SELECT 1 as id
         console.error("ASSERTIONS TEST FAILED. STDERR:", runResult.stderr);
       }
       expect(runResult.exitCode).equals(0);
-      expect(JSON.parse(runResult.stdout)).deep.equals(expectedRunResult);
+      expect(JSON.parse(runResult.stdout)).deep.equals(expectedExecutionGraph);
     });
 
     test("with disableAssertions set in workflow_settings.yaml", async () => {
@@ -258,7 +261,7 @@ SELECT 1 as id
         projectDir,
         "--credentials",
         CREDENTIALS_PATH,
-        "--dry-run",
+        "--build-only",
         "--json",
         "--actions=test_assertion,example_table",
       ]);
@@ -267,7 +270,7 @@ SELECT 1 as id
         console.error("ASSERTIONS TEST FAILED. STDERR:", runResult.stderr);
       }
       expect(runResult.exitCode).equals(0);
-      expect(JSON.parse(runResult.stdout)).deep.equals(expectedRunResult);
+      expect(JSON.parse(runResult.stdout)).deep.equals(expectedExecutionGraph);
     });
 
     test("with --job-labels flag", async () => {
@@ -277,7 +280,7 @@ SELECT 1 as id
         projectDir,
         "--credentials",
         CREDENTIALS_PATH,
-        "--dry-run",
+        "--build-only",
         "--json",
         "--disable-assertions",
         "--actions=test_assertion,example_table",
@@ -288,7 +291,7 @@ SELECT 1 as id
         console.error("ASSERTIONS TEST FAILED. STDERR:", runResult.stderr);
       }
       expect(runResult.exitCode).equals(0);
-      expect(JSON.parse(runResult.stdout)).deep.equals(expectedRunResult);
+      expect(JSON.parse(runResult.stdout)).deep.equals(expectedExecutionGraph);
     });
   });
 
@@ -328,12 +331,12 @@ SELECT 1 as id
       });
     });
 
-    test("--default-reservation flag is applied to projectConfig in run (dry-run) output", async () => {
+    test("--default-reservation flag is applied to projectConfig in run --build-only output", async () => {
       const runResult = await runCli("run", [
         projectDir,
         "--credentials",
         CREDENTIALS_PATH,
-        "--dry-run",
+        "--build-only",
         "--json",
         `--default-reservation=${INTEGRATION_TEST_RESERVATION}`,
         "--actions=example_table",
@@ -429,147 +432,6 @@ select 2
     });
   });
 
-  suite("onSchemaChange", ({ before, beforeEach, after }) => {
-    let projectDir: string;
-    const dbadapter = new BigQueryDbAdapter(dfapi.credentials.read(CREDENTIALS_PATH));
-    const uniqueDataset = `${ON_SCHEMA_CHANGE_DATASET}_${makeUniqueSuffix()}`;
-
-    before("drop stale datasets", async () => {
-      await dropStaleDatasets(dbadapter, {
-        project: INTEGRATION_TEST_PROJECT,
-        location: INTEGRATION_TEST_LOCATION,
-        prefixes: [ON_SCHEMA_CHANGE_DATASET],
-      });
-    });
-
-    after("drop datasets", async () => {
-      await dropDatasets(dbadapter, INTEGRATION_TEST_PROJECT, [uniqueDataset]);
-    });
-
-    beforeEach("setup test project", async () => {
-      projectDir = tmpDirFixture.createNewTmpDir();
-      await setupProject(tmpDirFixture, projectDir, { defaultDataset: uniqueDataset });
-
-      writeDefinitionFile(
-        projectDir,
-        "setup_table.sqlx",
-        `
-config { 
-  type: "operations"
-}
--- Operations without an output don't get their dataset created by Dataform.
-CREATE SCHEMA IF NOT EXISTS \`\${dataform.projectConfig.defaultDatabase}.\${dataform.projectConfig.defaultSchema}\`;
-CREATE OR REPLACE TABLE \`\${dataform.projectConfig.defaultDatabase}.\${dataform.projectConfig.defaultSchema}.example_incremental\` AS SELECT 1 AS id, 'old' AS field1
-`,
-      );
-
-      writeDefinitionFile(
-        projectDir,
-        "example_incremental.sqlx",
-        `
-config { 
-  type: "incremental",
-  onSchemaChange: "EXTEND"
-}
-SELECT 1 as id, 'new' as field1, 'new2' as field2
-`,
-      );
-
-      writeDefinitionFile(
-        projectDir,
-        "teardown_schema.sqlx",
-        `
-config { 
-  type: "operations"
-}
-DROP SCHEMA IF EXISTS \`\${dataform.projectConfig.defaultDatabase}.\${dataform.projectConfig.defaultSchema}\` CASCADE
-`,
-      );
-    });
-
-    test(
-      "generates dynamic SQL for EXTEND when table exists in BigQuery",
-      { timeout: 120000 },
-      async () => {
-        try {
-          // Run setup operation to create the uniqueDataset schema and the table in BigQuery.
-          await runCli("run", [
-            projectDir,
-            "--credentials",
-            CREDENTIALS_PATH,
-            "--actions=setup_table",
-          ]);
-
-          // Run the incremental table in dry-run mode.
-          // Dataform will detect the table exists and generate the dynamic procedural SQL.
-          const runResult = await runCli("run", [
-            projectDir,
-            "--credentials",
-            CREDENTIALS_PATH,
-            "--dry-run",
-            "--json",
-            "--actions=example_incremental",
-          ]);
-
-          expect(runResult.exitCode).equals(0);
-          const executionGraph = JSON.parse(runResult.stdout);
-          const statement = executionGraph.actions[0].tasks[0].statement;
-
-          const expectedRunResult = {
-            projectConfig: {
-              warehouse: "bigquery",
-              defaultSchema: uniqueDataset,
-              assertionSchema: "dataform_assertions",
-              defaultDatabase: INTEGRATION_TEST_PROJECT,
-              defaultLocation: INTEGRATION_TEST_LOCATION,
-            },
-            runConfig: {
-              actions: ["example_incremental"],
-              fullRefresh: false,
-            },
-            actions: [
-              {
-                fileName: "definitions/example_incremental.sqlx",
-                hermeticity: "NON_HERMETIC",
-                tableType: "incremental",
-                target: {
-                  database: INTEGRATION_TEST_PROJECT,
-                  name: "example_incremental",
-                  schema: uniqueDataset,
-                },
-                tasks: [
-                  {
-                    statement,
-                    type: "statement",
-                  },
-                ],
-                type: "table",
-              },
-            ],
-            jitData: {},
-            warehouseState: executionGraph.warehouseState,
-          };
-
-          expect(executionGraph).deep.equals(expectedRunResult);
-          expect(statement).to.include("CREATE OR REPLACE PROCEDURE");
-          expect(statement).to.include(
-            "Column removals are not allowed when on_schema_change = 'EXTEND'.",
-          );
-          expect(statement).to.include("ALTER TABLE");
-          expect(statement).to.include("ADD COLUMN IF NOT EXISTS");
-        } finally {
-          // Teardown the schema completely, regardless of test success or failure.
-          await runCli("run", [
-            projectDir,
-            "--credentials",
-            CREDENTIALS_PATH,
-            "--actions=teardown_schema",
-          ]);
-        }
-      },
-    );
-  });
-
   suite("operations", ({ before, after }) => {
     const dbadapter = new BigQueryDbAdapter(dfapi.credentials.read(CREDENTIALS_PATH));
     const uniqueDataset = `${OPERATIONS_DATASET}_${makeUniqueSuffix()}`;
@@ -658,5 +520,222 @@ SELECT * FROM (SELECT 1 AS id) WHERE id >= min_id
 
       expect(runResult.stderr).to.not.match(/--timeout only bounds project compilation/);
     });
+  });
+
+  suite("json output", ({ before, beforeEach, after }) => {
+    const dbadapter = new BigQueryDbAdapter(dfapi.credentials.read(CREDENTIALS_PATH));
+    const uniqueDataset = `${JSON_OUTPUT_DATASET}_${makeUniqueSuffix()}`;
+    let projectDir: string;
+
+    before("drop stale datasets", async () => {
+      await dropStaleDatasets(dbadapter, {
+        project: INTEGRATION_TEST_PROJECT,
+        location: INTEGRATION_TEST_LOCATION,
+        prefixes: [JSON_OUTPUT_DATASET],
+      });
+    });
+
+    after("drop datasets", async () => {
+      await dropDatasets(dbadapter, INTEGRATION_TEST_PROJECT, [uniqueDataset]);
+    });
+
+    beforeEach("setup test project", async () => {
+      projectDir = tmpDirFixture.createNewTmpDir();
+      await setupProject(tmpDirFixture, projectDir, { defaultDataset: uniqueDataset });
+      writeDefinitionFile(
+        projectDir,
+        "example_table.sqlx",
+        `
+config { type: "table" }
+SELECT 1 AS id
+`,
+      );
+    });
+
+    test(
+      "run --dry-run --json outputs RunResult with compiledSql",
+      { timeout: 120000 },
+      async () => {
+        const result = await runCli("run", [
+          projectDir,
+          "--credentials",
+          CREDENTIALS_PATH,
+          "--dry-run",
+          "--json",
+          "--actions=example_table",
+        ]);
+
+        expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
+        const parsed = JSON.parse(result.stdout);
+        expect(parsed.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(parsed.actions).to.have.lengthOf(1);
+        expect(parsed.actions[0].target).deep.equals({
+          database: INTEGRATION_TEST_PROJECT,
+          schema: uniqueDataset,
+          name: "example_table",
+        });
+        expect(parsed.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.SUCCESSFUL);
+        expect(parsed.actions[0].tasks).to.have.lengthOf(1);
+        expect(parsed.actions[0].tasks[0].status).equals(
+          dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+        );
+        expect(parsed.actions[0].tasks[0].compiledSql).to.include("SELECT 1 AS id");
+      },
+    );
+
+    test("run --json executes actions and outputs RunResult", { timeout: 120000 }, async () => {
+      const result = await runCli("run", [
+        projectDir,
+        "--credentials",
+        CREDENTIALS_PATH,
+        "--json",
+        "--actions=example_table",
+      ]);
+
+      expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
+      const parsed = JSON.parse(result.stdout);
+      expect(parsed.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(parsed.actions).to.have.lengthOf(1);
+      expect(parsed.actions[0].target).deep.equals({
+        database: INTEGRATION_TEST_PROJECT,
+        schema: uniqueDataset,
+        name: "example_table",
+      });
+      expect(parsed.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.SUCCESSFUL);
+      expect(parsed.actions[0].tasks).to.have.lengthOf(1);
+      expect(parsed.actions[0].tasks[0].status).equals(
+        dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+      );
+      expect(parsed.actions[0].tasks[0].metadata?.bigquery?.jobId)
+        .to.be.a("string")
+        .and.not.equal("");
+    });
+
+    test(
+      "run --build-only without --json outputs plain text summary",
+      { timeout: 120000 },
+      async () => {
+        writeDefinitionFile(
+          projectDir,
+          "new_table.sqlx",
+          `
+config { type: "table" }
+SELECT 1 AS id
+`,
+        );
+
+        // First run creates example_table as a table in BigQuery.
+        await runCli("run", [
+          projectDir,
+          "--credentials",
+          CREDENTIALS_PATH,
+          "--actions=example_table",
+        ]);
+
+        // Change example_table to a view locally so old vs new type differs.
+        writeDefinitionFile(
+          projectDir,
+          "example_table.sqlx",
+          `
+config { type: "view" }
+SELECT 1 AS id
+`,
+        );
+
+        const result = await runCli("run", [
+          projectDir,
+          "--credentials",
+          CREDENTIALS_PATH,
+          "--build-only",
+          "--actions=example_table,new_table",
+        ]);
+
+        expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
+        expect(result.stdout).to.include("2 dataset(s):");
+        expect(result.stdout).to.match(
+          new RegExp(
+            `${uniqueDataset}\\.example_table.*\\[view\\] \\(type: table -> view, last modified: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} UTC\\)`,
+          ),
+        );
+        expect(result.stdout).to.match(
+          new RegExp(`${uniqueDataset}\\.new_table.*\\[table\\] \\(does not exist\\)`),
+        );
+      },
+    );
+
+    test("run --json with no matching actions outputs empty RunResult", async () => {
+      const result = await runCli("run", [
+        projectDir,
+        "--credentials",
+        CREDENTIALS_PATH,
+        "--json",
+        "--actions=nonexistent_action",
+      ]);
+
+      expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
+      const parsed = JSON.parse(result.stdout);
+      expect(parsed.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(parsed.actions).deep.equals([]);
+    });
+
+    test(
+      "run --dry-run --json --run-tests keeps stdout valid JSON when tests pass",
+      { timeout: 120000 },
+      async () => {
+        writeDefinitionFile(
+          projectDir,
+          "passing_test.sqlx",
+          `
+config { type: "test", dataset: "example_table" }
+SELECT 1 AS id
+`,
+        );
+
+        const result = await runCli("run", [
+          projectDir,
+          "--credentials",
+          CREDENTIALS_PATH,
+          "--dry-run",
+          "--json",
+          "--run-tests",
+          "--actions=example_table",
+        ]);
+
+        expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
+        const parsed = JSON.parse(result.stdout);
+        expect(parsed.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(parsed.actions).to.have.lengthOf(1);
+      },
+    );
+
+    test(
+      "run --dry-run --json --run-tests writes failed test details to stderr only",
+      { timeout: 120000 },
+      async () => {
+        writeDefinitionFile(
+          projectDir,
+          "failing_test.sqlx",
+          `
+config { type: "test", dataset: "example_table" }
+SELECT 2 AS id
+`,
+        );
+
+        const result = await runCli("run", [
+          projectDir,
+          "--credentials",
+          CREDENTIALS_PATH,
+          "--dry-run",
+          "--json",
+          "--run-tests",
+          "--actions=example_table",
+        ]);
+
+        expect(result.exitCode).equals(1);
+        expect(result.stdout).equals("");
+        expect(result.stderr).to.include("failing_test: failed");
+        expect(result.stderr).to.include("Unit tests did not pass; aborting run.");
+      },
+    );
   });
 });

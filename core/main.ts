@@ -15,8 +15,8 @@ import { Table } from "df/core/actions/table";
 import { View } from "df/core/actions/view";
 import { IDataformExtension } from "df/core/extension";
 import * as Path from "df/core/path";
-import { Session } from "df/core/session";
-import { nativeRequire, snakeToCamelKeys, validateJobLabels } from "df/core/utils";
+import { Session, SESSION_GLOBAL_METHODS } from "df/core/session";
+import { nativeRequire, validateJobLabels } from "df/core/utils";
 import { readWorkflowSettings } from "df/core/workflow_settings";
 import { dataform } from "df/protos/ts";
 
@@ -129,6 +129,8 @@ function actionConfigFilenameIsInvalidSqlx(
 }
 
 function loadActionConfigs(session: Session, filePaths: string[]) {
+  // Extension matching during auto-discovery is intentionally case-sensitive so unreferenced
+  // uppercase files in existing repositories remain ignored.
   filePaths
     .filter(
       (path) =>
@@ -238,6 +240,7 @@ function loadActionConfigsFile(
 // under any subdirectory of definitions/. Multi-graph support may be added in
 // a future version.
 function loadPropertyGraphs(session: Session, filePaths: string[]) {
+  // Case-sensitive extension filter (see loadActionConfigs).
   const graphPaths = filePaths
     .filter(
       (path) =>
@@ -263,7 +266,7 @@ function loadPropertyGraphs(session: Session, filePaths: string[]) {
   const graphPath = graphPaths[0];
   let configAsJson: any;
   try {
-    configAsJson = snakeToCamelKeys(nativeRequire(graphPath).asJson, new Set(["jobLabels"]));
+    configAsJson = nativeRequire(graphPath).asJson;
   } catch (e) {
     session.compileError(e, graphPath);
     return;
@@ -323,6 +326,8 @@ function dataformCompile(compileRequest: dataform.ICompileExecutionRequest, sess
   // We delay attaching them to `global` until after all have been required, to prevent
   // "includes" files from implicitly depending on other "includes" files.
   const topLevelIncludes: { [key: string]: any } = {};
+  // Extension matching during auto-discovery is intentionally case-sensitive
+  // (see loadActionConfigs).
   compileRequest.compileConfig.filePaths
     .filter((path) => path.startsWith(`includes${Path.separator}`))
     .filter((path) => path.split(Path.separator).length === 2) // Only include top-level "includes" files.
@@ -337,19 +342,16 @@ function dataformCompile(compileRequest: dataform.ICompileExecutionRequest, sess
   Object.assign(globalAny, topLevelIncludes);
 
   // Bind various @dataform/core APIs to the 'global' object.
-  globalAny.publish = session.publish.bind(session);
-  globalAny.operate = session.operate.bind(session);
-  globalAny.assert = session.assert.bind(session);
-  globalAny.declare = session.declare.bind(session);
-  globalAny.notebook = session.notebook.bind(session);
-  globalAny.test = session.test.bind(session);
-  globalAny.jitData = session.jitData.bind(session);
-  globalAny.getContents = session.getContents.bind(session);
+  for (const methodName of SESSION_GLOBAL_METHODS) {
+    globalAny[methodName] = session[methodName].bind(session);
+  }
 
   loadActionConfigs(session, compileRequest.compileConfig.filePaths);
   loadPropertyGraphs(session, compileRequest.compileConfig.filePaths);
 
   // Require all "definitions" files (attaching them to the session).
+  // Extension matching during auto-discovery is intentionally case-sensitive
+  // (see loadActionConfigs).
   compileRequest.compileConfig.filePaths
     .filter((path) => path.startsWith(`definitions${Path.separator}`))
     .filter((path) => Path.fileExtension(path) === "js" || Path.fileExtension(path) === "sqlx")

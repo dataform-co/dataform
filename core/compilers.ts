@@ -3,7 +3,8 @@ import { load as loadYaml, YAMLException } from "js-yaml";
 import * as Path from "df/core/path";
 import { SyntaxTreeNode, SyntaxTreeNodeType } from "df/sqlx/lexer";
 
-const CONTEXT_FUNCTIONS = [
+/** @internal Exported only for repository documentation tooling. */
+export const SQLX_CONTEXT_FUNCTIONS = [
   "self",
   "ref",
   "resolve",
@@ -12,26 +13,19 @@ const CONTEXT_FUNCTIONS = [
   "incremental",
   "schema",
   "database",
-]
-  .map((name) => `const ${name} = ctx.${name} ? ctx.${name}.bind(ctx) : undefined;`)
-  .join("\n");
+] as const;
+
+const CONTEXT_FUNCTIONS = SQLX_CONTEXT_FUNCTIONS.map(
+  (name) => `const ${name} = ctx.${name} ? ctx.${name}.bind(ctx) : undefined;`,
+).join("\n");
 
 const CONTEXT_CONSTANTS = ["EXPECT"]
   .map((name) => `const ${name} = ctx.${name} ? ctx.${name} : undefined;`)
   .join("\n");
 
-const JIT_CONTEXT_FUNCTIONS = [
-  "self",
-  "ref",
-  "resolve",
-  "name",
-  "when",
-  "incremental",
-  "schema",
-  "database",
-]
-  .map((name) => `const ${name} = jctx.${name} ? jctx.${name}.bind(jctx) : undefined;`)
-  .join("\n    ");
+const JIT_CONTEXT_FUNCTIONS = SQLX_CONTEXT_FUNCTIONS.map(
+  (name) => `const ${name} = jctx.${name} ? jctx.${name}.bind(jctx) : undefined;`,
+).join("\n    ");
 
 const JIT_CONTEXT_CONSTANTS = ["adapter", "data", "executionData"]
   .map((name) => `const ${name} = jctx.${name} ? jctx.${name} : undefined;`)
@@ -40,10 +34,11 @@ const JIT_CONTEXT_CONSTANTS = ["adapter", "data", "executionData"]
 export const INVALID_YAML_ERROR_STRING = "is not a valid YAML file";
 
 export function compile(code: string, path: string): string {
-  if (Path.fileExtension(path) === "sqlx") {
+  const fileExtension = Path.fileExtension(path).toLowerCase();
+  if (fileExtension === "sqlx") {
     return compileSqlx(SyntaxTreeNode.create(code), path);
   }
-  if (Path.fileExtension(path) === "yaml" || Path.fileExtension(path) === "yml") {
+  if (fileExtension === "yaml" || fileExtension === "yml") {
     try {
       const yamlAsJson = loadYaml(code);
       return `exports.asJson = ${JSON.stringify(yamlAsJson)}`;
@@ -54,7 +49,7 @@ export function compile(code: string, path: string): string {
       throw e;
     }
   }
-  if (Path.fileExtension(path) === "ipynb") {
+  if (fileExtension === "ipynb") {
     let codeAsJson = {};
     try {
       codeAsJson = JSON.parse(code);
@@ -64,11 +59,11 @@ export function compile(code: string, path: string): string {
     const notebookAsJson = JSON.stringify(codeAsJson);
     return `exports.asJson = ${notebookAsJson}`;
   }
-  if (Path.fileExtension(path) === "sql") {
+  if (fileExtension === "sql") {
     const escapedCode = code.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\${/g, "\\${");
     return `exports.query = \`${escapedCode}\`;`;
   }
-  if (Path.fileExtension(path) === "md") {
+  if (fileExtension === "md") {
     const contents = code
       .replace(/\r\n/g, "\n")
       .replace(/\\/g, "\\\\")

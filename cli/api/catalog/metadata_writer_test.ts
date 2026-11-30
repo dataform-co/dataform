@@ -1,6 +1,11 @@
 import { expect } from "chai";
+import { Impersonated } from "google-auth-library";
 
-import { ICatalogClient, KnowledgeCatalogMetadataWriter } from "df/cli/api/catalog/metadata_writer";
+import {
+  createCatalogClientProvider,
+  ICatalogClient,
+  KnowledgeCatalogMetadataWriter,
+} from "df/cli/api/catalog/metadata_writer";
 import {
   GENERIC_ASPECT_KEY,
   GENERIC_ASPECT_TYPE,
@@ -8,6 +13,7 @@ import {
   OVERVIEW_ASPECT_KEY,
   OVERVIEW_ASPECT_TYPE,
 } from "df/cli/api/catalog/request_builder";
+import { FakeSourceClient } from "df/cli/api/testing/fake_source_client";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
 
@@ -183,19 +189,17 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
     expect(stderrMessages).to.deep.equal([]);
   });
 
-  test("skips remaining writes per project on genuine PERMISSION_DENIED while allowing other projects", async () => {
-    const attemptedProjects: string[] = [];
+  test("logs per-entry warning on PERMISSION_DENIED without disabling other entries in the same project", async () => {
+    const attemptedEntries: string[] = [];
     const stderrMessages: string[] = [];
 
     const mockClient: ICatalogClient = {
       updateEntry: (async (req: IUpdateEntryRequest) => {
         const entryName = req.entry?.name || "";
-        const match = /^projects\/([^/]+)\//.exec(entryName);
-        const project = match?.[1] || "";
-        attemptedProjects.push(project);
-        if (project === "denied-proj") {
+        attemptedEntries.push(entryName);
+        if (entryName.endsWith("/tables/table_1")) {
           const err = new Error(
-            "7 PERMISSION_DENIED: Permission 'dataplex.entries.update' denied on resource (or it may not exist).",
+            "7 PERMISSION_DENIED: Permission 'dataplex.entries.update' denied on resource.",
           ) as Error & { code: number };
           err.code = 7;
           throw err;
@@ -220,26 +224,70 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
     );
 
     await writer.writeMetadata(
-      { database: "denied-proj", schema: "my_dataset", name: "table_1" },
+      { database: "target-proj", schema: "my_dataset", name: "table_1" },
       "us-central1",
       dataform.Metadata.create({ overview: "Table 1 overview." }),
     );
     await writer.writeMetadata(
-      { database: "denied-proj", schema: "my_dataset", name: "table_2" },
+      { database: "target-proj", schema: "my_dataset", name: "table_2" },
       "us-central1",
       dataform.Metadata.create({ overview: "Table 2 overview." }),
     );
-    await writer.writeMetadata(
-      { database: "allowed-proj", schema: "my_dataset", name: "table_3" },
-      "us-central1",
-      dataform.Metadata.create({ overview: "Table 3 overview." }),
-    );
 
-    expect(attemptedProjects).to.deep.equal(["denied-proj", "allowed-proj"]);
+    expect(attemptedEntries).to.deep.equal([
+      "projects/target-proj/locations/us-central1/entryGroups/@bigquery/entries/" +
+        "bigquery.googleapis.com/projects/target-proj/datasets/my_dataset/tables/table_1",
+      "projects/target-proj/locations/us-central1/entryGroups/@bigquery/entries/" +
+        "bigquery.googleapis.com/projects/target-proj/datasets/my_dataset/tables/table_2",
+    ]);
     expect(stderrMessages.length).to.equal(1);
     expect(stderrMessages[0]).to.include(
-      "Warning: Skipping Knowledge Catalog metadata writes for project denied-proj for the rest of this run (failed on denied-proj.my_dataset.table_1): 7 PERMISSION_DENIED",
+      "Warning: Failed to write Knowledge Catalog metadata for target-proj.my_dataset.table_1: 7 PERMISSION_DENIED",
     );
+  });
+
+  test("logs per-entry warning and returns without retrying when follow-up getEntry succeeds or fails transiently", async () => {
+    for (const getEntryImpl of [
+      (async () => [{}]) as ICatalogClient["getEntry"],
+      (async () => {
+        const err = new Error("14 UNAVAILABLE: transient") as Error & { code: number };
+        err.code = 14;
+        throw err;
+      }) as ICatalogClient["getEntry"],
+    ]) {
+      let updateAttempts = 0;
+      const stderrMessages: string[] = [];
+
+      const mockClient: ICatalogClient = {
+        updateEntry: (async () => {
+          updateAttempts++;
+          const err = new Error("7 PERMISSION_DENIED: denied") as Error & { code: number };
+          err.code = 7;
+          throw err;
+        }) as ICatalogClient["updateEntry"],
+        getEntry: getEntryImpl,
+      };
+
+      const writer = new KnowledgeCatalogMetadataWriter(
+        dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
+        {
+          clientProvider: () => mockClient,
+          stderr: { write: (msg: string) => stderrMessages.push(msg) },
+        },
+      );
+
+      await writer.writeMetadata(
+        { database: "target-proj", schema: "my_dataset", name: "table_1" },
+        "us-central1",
+        dataform.Metadata.create({ overview: "Table 1 overview." }),
+      );
+
+      expect(updateAttempts).to.equal(1);
+      expect(stderrMessages).to.deep.equal([
+        "Warning: Failed to write Knowledge Catalog metadata for target-proj.my_dataset.table_1: " +
+          "7 PERMISSION_DENIED: denied\n",
+      ]);
+    }
   });
 
   test("retries transient PERMISSION_DENIED when getEntry reports NOT_FOUND", async () => {
@@ -415,5 +463,58 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
 
     await writer.drain();
     expect(finished).to.equal(true);
+  });
+
+  test("drain stops waiting when maxWaitMs elapses", async () => {
+    const mockClient = createMockCatalogClient({
+      updateEntry: (() => new Promise(() => undefined)) as ICatalogClient["updateEntry"],
+    });
+
+    const writer = new KnowledgeCatalogMetadataWriter(
+      dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
+      {
+        clientProvider: () => mockClient,
+        stderr: { write: () => undefined },
+      },
+    );
+
+    void writer.writeMetadata(
+      { database: "target-proj", schema: "my_dataset", name: "my_table" },
+      "us-central1",
+      dataform.Metadata.create({ overview: "Table overview." }),
+    );
+
+    await writer.drain(10);
+  });
+
+  test("createCatalogClientProvider configures impersonated auth client when impersonateServiceAccount is set", async () => {
+    const serviceAccount = "target-sa@target-project.iam.gserviceaccount.com";
+    const sourceClient = new FakeSourceClient();
+    const provider = createCatalogClientProvider(
+      dataform.BigQuery.create({
+        projectId: "default-proj",
+        location: "US",
+        impersonateServiceAccount: serviceAccount,
+      }),
+      sourceClient,
+    );
+
+    const client = provider();
+    expect(provider()).to.equal(client);
+    const authClient = await client.auth.getClient();
+    expect(authClient).to.be.instanceOf(Impersonated);
+    expect((authClient as Impersonated).getTargetPrincipal()).to.equal(serviceAccount);
+
+    await authClient.getAccessToken();
+    expect(sourceClient.requests).to.have.lengthOf(1);
+    expect(sourceClient.requests[0]).to.deep.include({
+      method: "POST",
+      url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${serviceAccount}:generateAccessToken`,
+      data: {
+        delegates: [],
+        scope: ["https://www.googleapis.com/auth/cloud-platform"],
+        lifetime: "3600s",
+      },
+    });
   });
 });

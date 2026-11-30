@@ -5,7 +5,6 @@ import {
   LegacyConfigConverter,
   TableType,
 } from "df/core/actions";
-import { Assertion } from "df/core/actions/assertion";
 import { IncrementalTable } from "df/core/actions/incremental_table";
 import { Table } from "df/core/actions/table";
 import { ColumnDescriptors } from "df/core/column_descriptors";
@@ -18,7 +17,6 @@ import {
   checkExcessProperties,
   configTargetToCompiledGraphTarget,
   nativeRequire,
-  resolvableAsActionConfigTarget,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -115,10 +113,6 @@ export class View extends ActionBuilder<dataform.Table> {
   });
 
   /** @hidden */
-  private uniqueKeyAssertions: Assertion[] = [];
-  private rowConditionsAssertion: Assertion;
-
-  /** @hidden */
   private unverifiedConfig: any;
   private configPath: string | undefined;
   private hasLakehouseConfig = false;
@@ -143,6 +137,8 @@ export class View extends ActionBuilder<dataform.Table> {
     const target = actionConfigToCompiledGraphTarget(config);
     this.proto.target = this.applySessionToTarget(target, session.projectConfig, config.filename, {
       validateTarget: true,
+      // `project` and `dataset` are validated by `.database()` and `.schema()` below.
+      validateFields: ["name"],
     });
     this.proto.canonicalTarget = this.applySessionToTarget(target, session.canonicalProjectConfig);
 
@@ -332,8 +328,7 @@ export class View extends ActionBuilder<dataform.Table> {
    */
   public disabled(disabled = true) {
     this.proto.disabled = disabled;
-    this.uniqueKeyAssertions.forEach((assertion) => assertion.disabled(disabled));
-    this.rowConditionsAssertion?.disabled(disabled);
+    this.setInlineAssertionsDisabled(disabled);
     return this;
   }
 
@@ -407,8 +402,7 @@ export class View extends ActionBuilder<dataform.Table> {
     newTags.forEach((t) => {
       this.proto.tags.push(t);
     });
-    this.uniqueKeyAssertions.forEach((assertion) => assertion.tags(value));
-    this.rowConditionsAssertion?.tags(value);
+    this.addInlineAssertionsTags(value);
     return this;
   }
 
@@ -453,8 +447,9 @@ export class View extends ActionBuilder<dataform.Table> {
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["database"] },
     );
+    this.updateInlineAssertionsDatabase(database, this.proto.target);
     return this;
   }
 
@@ -463,14 +458,20 @@ export class View extends ActionBuilder<dataform.Table> {
    * [ViewConfig.dataset](configs#dataform-ActionConfig-ViewConfig).
    *
    * Sets the schema (BigQuery dataset) in which to create the output of this action.
+   *
+   * If inline assertions are defined on this action, changing the schema also updates their
+   * generated names (to include the new schema) and, unless an assertion dataset or
+   * `defaultAssertionDataset` is configured, their target dataset. Any references to those inline
+   * assertions by generated name (such as `dependencies` or `--actions`) must use the updated name.
    */
   public schema(schema: string) {
     this.proto.target = this.applySessionToTarget(
       dataform.Target.create({ ...this.proto.target, schema }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["schema"] },
     );
+    this.updateInlineAssertionsSchema(schema, this.proto.target);
     return this;
   }
 
@@ -485,9 +486,7 @@ export class View extends ActionBuilder<dataform.Table> {
    * needed -->
    */
   public assertions(tableAssertionsConfig: dataform.ActionConfig.TableAssertionsConfig): View {
-    const inlineAssertions = this.generateInlineAssertions(tableAssertionsConfig, this.proto);
-    this.uniqueKeyAssertions = inlineAssertions.uniqueKeyAssertions;
-    this.rowConditionsAssertion = inlineAssertions.rowConditionsAssertion;
+    this.generateInlineAssertions(tableAssertionsConfig, this.proto);
     return this;
   }
 
@@ -616,66 +615,54 @@ export class View extends ActionBuilder<dataform.Table> {
     // different to the new structure.
     unverifiedConfig: dataform.ActionConfig.ViewConfig | ILegacyBigQueryOptions | any,
   ): dataform.ActionConfig.ViewConfig {
-    // The "type" field only exists on legacy view configs. Here we convert them to the new format.
+    // The "type" field only exists on legacy view configs.
     if (unverifiedConfig.type) {
       delete unverifiedConfig.type;
-      if (unverifiedConfig.dependencies) {
-        unverifiedConfig.dependencyTargets = unverifiedConfig.dependencies.map(
-          (dependency: string | object) => resolvableAsActionConfigTarget(dependency),
-        );
-        delete unverifiedConfig.dependencies;
+    }
+    // Legacy fields are converted to the new format whether or not "type" is set. These are no-ops
+    // for configs already in the new format.
+    this.normalizeLegacyConfigDependencies(unverifiedConfig);
+    this.normalizeLegacyConfigAliases(unverifiedConfig);
+    this.normalizeLegacyConfigInlineAssertions(unverifiedConfig);
+    if (unverifiedConfig.columns) {
+      unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(unverifiedConfig.columns);
+    }
+    unverifiedConfig =
+      LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
+    if (unverifiedConfig?.bigquery) {
+      checkExcessProperties(
+        (e: Error) => {
+          throw e;
+        },
+        unverifiedConfig.bigquery,
+        strictKeysOf<ILegacyViewBigqueryConfig>()([
+          "labels",
+          "additionalOptions",
+          "partitionBy",
+          "clusterBy",
+        ]),
+        "BigQuery view config",
+      );
+      // Shallow-clone before the delete-loop below so we don't mutate a caller-shared object.
+      unverifiedConfig.bigquery = { ...unverifiedConfig.bigquery };
+      if (!!unverifiedConfig.bigquery.labels) {
+        unverifiedConfig.labels = unverifiedConfig.bigquery.labels;
+        delete unverifiedConfig.bigquery.labels;
       }
-      if (unverifiedConfig.database) {
-        unverifiedConfig.project = unverifiedConfig.database;
-        delete unverifiedConfig.database;
+      if (!!unverifiedConfig.bigquery.additionalOptions) {
+        unverifiedConfig.additionalOptions = unverifiedConfig.bigquery.additionalOptions;
+        delete unverifiedConfig.bigquery.additionalOptions;
       }
-      if (unverifiedConfig.schema) {
-        unverifiedConfig.dataset = unverifiedConfig.schema;
-        delete unverifiedConfig.schema;
+      if (!!unverifiedConfig.bigquery.partitionBy) {
+        unverifiedConfig.partitionBy = unverifiedConfig.bigquery.partitionBy;
+        delete unverifiedConfig.bigquery.partitionBy;
       }
-      if (unverifiedConfig.fileName) {
-        unverifiedConfig.filename = unverifiedConfig.fileName;
-        delete unverifiedConfig.fileName;
+      if (!!unverifiedConfig.bigquery.clusterBy) {
+        unverifiedConfig.clusterBy = unverifiedConfig.bigquery.clusterBy;
+        delete unverifiedConfig.bigquery.clusterBy;
       }
-      if (unverifiedConfig.columns) {
-        unverifiedConfig.columns = ColumnDescriptors.mapLegacyObjectToConfigProto(
-          unverifiedConfig.columns as any,
-        );
-      }
-      unverifiedConfig =
-        LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
-      if (unverifiedConfig?.bigquery) {
-        checkExcessProperties(
-          (e: Error) => {
-            throw e;
-          },
-          unverifiedConfig.bigquery,
-          strictKeysOf<ILegacyViewBigqueryConfig>()([
-            "labels",
-            "additionalOptions",
-            "partitionBy",
-            "clusterBy",
-          ]),
-          "BigQuery view config",
-        );
-        // Shallow-clone before the delete-loop below so we don't mutate a caller-shared object.
-        unverifiedConfig.bigquery = { ...unverifiedConfig.bigquery };
-        if (!!unverifiedConfig.bigquery.labels) {
-          unverifiedConfig.labels = unverifiedConfig.bigquery.labels;
-          delete unverifiedConfig.bigquery.labels;
-        }
-        if (!!unverifiedConfig.bigquery.additionalOptions) {
-          unverifiedConfig.additionalOptions = unverifiedConfig.bigquery.additionalOptions;
-          delete unverifiedConfig.bigquery.additionalOptions;
-        }
-        if (!!unverifiedConfig.bigquery.partitionBy) {
-          unverifiedConfig.partitionBy = unverifiedConfig.bigquery.partitionBy;
-          delete unverifiedConfig.bigquery.partitionBy;
-        }
-        if (!!unverifiedConfig.bigquery.clusterBy) {
-          unverifiedConfig.clusterBy = unverifiedConfig.bigquery.clusterBy;
-          delete unverifiedConfig.bigquery.clusterBy;
-        }
+      if (Object.keys(unverifiedConfig.bigquery).length === 0) {
+        delete unverifiedConfig.bigquery;
       }
     }
 

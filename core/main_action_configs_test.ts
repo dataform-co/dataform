@@ -1,4 +1,6 @@
 import { expect } from "chai";
+import * as fs from "fs-extra";
+import * as path from "path";
 
 import {
   asPlainObject,
@@ -49,7 +51,7 @@ actions:
     );
 
     expect(() => runMainInVm(coreExecutionRequestFromPath(projectDir))).to.throw(
-      `Unexpected property "materialized", or property value type of "boolean" is incorrect. See https://dataform-co.github.io/dataform/docs/configs-reference#dataform-ActionConfigs for allowed properties.`,
+      `Unexpected property "materialized", or property value type of "boolean" is incorrect. See https://dataform-co.github.io/dataform/docs/reference/configs#dataform-ActionConfigs for allowed properties.`,
     );
   });
 
@@ -64,7 +66,7 @@ actions:`,
     );
 
     expect(() => runMainInVm(coreExecutionRequestFromPath(projectDir))).to.throw(
-      `Unexpected empty value for "actions". See https://dataform-co.github.io/dataform/docs/configs-reference#dataform-ActionConfigs for allowed properties.`,
+      `Unexpected empty value for "actions". See https://dataform-co.github.io/dataform/docs/reference/configs#dataform-ActionConfigs for allowed properties.`,
     );
   });
 
@@ -349,6 +351,350 @@ actions:
           bool_label: "true",
         });
       });
+    });
+  });
+
+  suite("actions.yaml enum and declaration column handling", () => {
+    test("compiles table and incrementalTable with iceberg fileFormat PARQUET in actions.yaml", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "actions.yaml",
+        `
+actions:
+- table:
+    filename: tbl.sql
+    iceberg:
+      bucketName: my-bucket
+      fileFormat: PARQUET
+- incrementalTable:
+    filename: inc.sql
+    iceberg:
+      bucketName: my-bucket
+      fileFormat: PARQUET`,
+      );
+      writeDefinitionFile(projectDir, "tbl.sql", "SELECT 1");
+      writeDefinitionFile(projectDir, "inc.sql", "SELECT 1");
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.tables)).deep.equals(
+        asPlainObject([
+          {
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "tbl",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "tbl",
+            },
+            type: "table",
+            enumType: "TABLE",
+            disabled: false,
+            fileName: "definitions/tbl.sql",
+            query: "SELECT 1",
+            hermeticity: "NON_HERMETIC",
+            bigquery: {
+              connection: "DEFAULT",
+              fileFormat: "PARQUET",
+              tableFormat: "ICEBERG",
+              storageUri: "gs://my-bucket/_dataform/defaultDataset/tbl",
+            },
+          },
+          {
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "inc",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "inc",
+            },
+            type: "incremental",
+            enumType: "INCREMENTAL",
+            disabled: false,
+            protected: false,
+            fileName: "definitions/inc.sql",
+            query: "SELECT 1",
+            incrementalQuery: "SELECT 1",
+            incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
+            onSchemaChange: "IGNORE",
+            hermeticity: "NON_HERMETIC",
+            bigquery: {
+              connection: "DEFAULT",
+              fileFormat: "PARQUET",
+              tableFormat: "ICEBERG",
+              storageUri: "gs://my-bucket/_dataform/defaultDataset/inc",
+            },
+          },
+        ]),
+      );
+    });
+
+    test("preserves declaration column paths in actions.yaml", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "actions.yaml",
+        `
+actions:
+- declaration:
+    name: raw_users
+    dataset: raw
+    columns:
+      - path:
+          - user_id
+        description: Primary user key
+      - path:
+          - profile
+          - email
+        description: Nested email`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.declarations)).deep.equals(
+        asPlainObject([
+          {
+            target: {
+              database: "defaultProject",
+              schema: "raw",
+              name: "raw_users",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "raw",
+              name: "raw_users",
+            },
+            actionDescriptor: {
+              columns: [
+                { path: ["user_id"], description: "Primary user key" },
+                { path: ["profile", "email"], description: "Nested email" },
+              ],
+            },
+          },
+        ]),
+      );
+    });
+
+    test("ignores uppercase extensions during workspace auto-discovery", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      fs.ensureDirSync(path.join(projectDir, "includes"));
+      fs.writeFileSync(
+        path.join(projectDir, "includes/ignored_helper.JS"),
+        "module.exports = { val: 'ignored' };\n",
+      );
+      writeDefinitionFile(projectDir, "ignored_table.SQLX", `config { type: "table" }\nSELECT 999`);
+      writeDefinitionFile(
+        projectDir,
+        "ignored_script.JS",
+        `publish("ignored_js").query("SELECT 999");`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "actions.YAML",
+        `actions:\n- table:\n    filename: ignored_from_yaml.sql\n`,
+      );
+      writeDefinitionFile(projectDir, "ignored_from_yaml.sql", "SELECT 999");
+      writeDefinitionFile(projectDir, "graph.YAML", "invalid_graph_yaml: true\n");
+      writeDefinitionFile(
+        projectDir,
+        "probe.sqlx",
+        `config { type: "view" }\nSELECT '\${typeof ignored_helper}' AS helper_type`,
+      );
+
+      // Include uppercase paths explicitly in compileConfig.filePaths (matching CLI and Cloud hosts)
+      // because coreExecutionRequestFromPath pre-filters by lowercase SOURCE_EXTENSIONS.
+      const request = coreExecutionRequestFromPath(projectDir);
+      request.compile.compileConfig.filePaths.push(
+        "includes/ignored_helper.JS",
+        "definitions/ignored_table.SQLX",
+        "definitions/ignored_script.JS",
+        "definitions/actions.YAML",
+        "definitions/graph.YAML",
+      );
+      const result = runMainInVm(request);
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(result.compile.compiledGraph.propertyGraphs).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.tables)).deep.equals(
+        asPlainObject([
+          {
+            type: "view",
+            enumType: "VIEW",
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "probe",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "probe",
+            },
+            fileName: "definitions/probe.sqlx",
+            query: "\nSELECT 'undefined' AS helper_type",
+            disabled: false,
+            hermeticity: "NON_HERMETIC",
+          },
+        ]),
+      );
+    });
+
+    test("transpiles uppercase .SQL files referenced from actions.yaml as SQL", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "actions.yaml",
+        "actions:\n- table:\n    filename: upper_query.SQL\n",
+      );
+      writeDefinitionFile(
+        projectDir,
+        "upper_query.SQL",
+        `global.__upper_sql_ran_as_js = "RAN";\nSELECT 1 AS id`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "probe.sqlx",
+        `config { type: "view" }\nSELECT '\${global.__upper_sql_ran_as_js || "SAFE"}' AS status`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.tables)).deep.equals(
+        asPlainObject([
+          {
+            type: "table",
+            enumType: "TABLE",
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "upper_query",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "upper_query",
+            },
+            fileName: "definitions/upper_query.SQL",
+            query: `global.__upper_sql_ran_as_js = "RAN";\nSELECT 1 AS id`,
+            disabled: false,
+            hermeticity: "NON_HERMETIC",
+          },
+          {
+            type: "view",
+            enumType: "VIEW",
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "probe",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "probe",
+            },
+            fileName: "definitions/probe.sqlx",
+            query: "\nSELECT 'SAFE' AS status",
+            disabled: false,
+            hermeticity: "NON_HERMETIC",
+          },
+        ]),
+      );
+    });
+
+    test("transpiles uppercase .IPYNB files referenced from actions.yaml as JSON", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "actions.yaml",
+        "actions:\n- notebook:\n    filename: upper_nb.IPYNB\n",
+      );
+      writeDefinitionFile(
+        projectDir,
+        "upper_nb.IPYNB",
+        JSON.stringify({ cells: [], nbformat: 4, nbformat_minor: 3 }),
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.notebooks)).deep.equals(
+        asPlainObject([
+          {
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "upper_nb",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "upper_nb",
+            },
+            fileName: "definitions/upper_nb.IPYNB",
+            notebookContents: '{"cells":[],"nbformat":4,"nbformat_minor":3}',
+          },
+        ]),
+      );
+    });
+
+    test("reads uppercase .MD files via getContents without executing JavaScript", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "README.MD",
+        `global.__upper_md_ran_as_js = "RAN";\n# Uppercase docs`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "with_md.sqlx",
+        `config { type: "view", description: \`\${getContents("README.MD")}\` }\n` +
+          `SELECT '\${global.__upper_md_ran_as_js || "SAFE"}' AS status`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.tables)).deep.equals(
+        asPlainObject([
+          {
+            type: "view",
+            enumType: "VIEW",
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "with_md",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "with_md",
+            },
+            fileName: "definitions/with_md.sqlx",
+            query: "\nSELECT 'SAFE' AS status",
+            actionDescriptor: {
+              description: `global.__upper_md_ran_as_js = "RAN";\n# Uppercase docs`,
+            },
+            disabled: false,
+            hermeticity: "NON_HERMETIC",
+          },
+        ]),
+      );
     });
   });
 });

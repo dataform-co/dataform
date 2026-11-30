@@ -7,12 +7,12 @@ import {
   LegacyConfigConverter,
   TableType,
 } from "df/core/actions";
-import { Assertion } from "df/core/actions/assertion";
 import { IncrementalTable } from "df/core/actions/incremental_table";
 import {
   validateLakehouseBigQueryOptions,
   validateLakehouseColumns,
   validateLakehouseConfig,
+  validateLakehouseTarget,
 } from "df/core/actions/lakehouse";
 import { View } from "df/core/actions/view";
 import { ColumnDescriptors } from "df/core/column_descriptors";
@@ -31,7 +31,6 @@ import {
   getFileFormatValueForIcebergTable,
   getStorageUriForIcebergTable,
   nativeRequire,
-  resolvableAsActionConfigTarget,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -115,10 +114,6 @@ export class Table extends ActionBuilder<dataform.Table> {
     disabled: false,
     tags: [],
   });
-
-  /** @hidden */
-  private uniqueKeyAssertions: Assertion[] = [];
-  private rowConditionsAssertion: Assertion;
 
   /** @hidden */
   private unverifiedConfig: any;
@@ -234,7 +229,7 @@ export class Table extends ActionBuilder<dataform.Table> {
               config.iceberg.connection,
               session.projectConfig.defaultIcebergConfig?.connection,
             ),
-            fileFormat: getFileFormatValueForIcebergTable(config.iceberg.fileFormat?.toString()),
+            fileFormat: getFileFormatValueForIcebergTable(config.iceberg.fileFormat),
             tableFormat: dataform.TableFormat.ICEBERG,
             storageUri: getStorageUriForIcebergTable(
               getEffectiveBucketName(
@@ -373,8 +368,7 @@ export class Table extends ActionBuilder<dataform.Table> {
    */
   public disabled(disabled = true) {
     this.proto.disabled = disabled;
-    this.uniqueKeyAssertions.forEach((assertion) => assertion.disabled(disabled));
-    this.rowConditionsAssertion?.disabled(disabled);
+    this.setInlineAssertionsDisabled(disabled);
     return this;
   }
 
@@ -442,8 +436,7 @@ export class Table extends ActionBuilder<dataform.Table> {
     newTags.forEach((t) => {
       this.proto.tags.push(t);
     });
-    this.uniqueKeyAssertions.forEach((assertion) => assertion.tags(value));
-    this.rowConditionsAssertion?.tags(value);
+    this.addInlineAssertionsTags(value);
     return this;
   }
 
@@ -487,8 +480,9 @@ export class Table extends ActionBuilder<dataform.Table> {
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["database"] },
     );
+    this.updateInlineAssertionsDatabase(database, this.proto.target);
     return this;
   }
 
@@ -497,6 +491,11 @@ export class Table extends ActionBuilder<dataform.Table> {
    * [TableConfig.dataset](configs#dataform-ActionConfig-TableConfig).
    *
    * Sets the schema (BigQuery dataset) in which to create the output of this action.
+   *
+   * If inline assertions are defined on this action, changing the schema also updates their
+   * generated names (to include the new schema) and, unless an assertion dataset or
+   * `defaultAssertionDataset` is configured, their target dataset. Any references to those inline
+   * assertions by generated name (such as `dependencies` or `--actions`) must use the updated name.
    */
   public schema(schema: string) {
     if (this.isLakehouseTarget) {
@@ -511,8 +510,9 @@ export class Table extends ActionBuilder<dataform.Table> {
       dataform.Target.create({ ...this.proto.target, schema }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["schema"] },
     );
+    this.updateInlineAssertionsSchema(schema, this.proto.target);
     return this;
   }
 
@@ -535,9 +535,7 @@ export class Table extends ActionBuilder<dataform.Table> {
       );
       return this;
     }
-    const inlineAssertions = this.generateInlineAssertions(tableAssertionsConfig, this.proto);
-    this.uniqueKeyAssertions = inlineAssertions.uniqueKeyAssertions;
-    this.rowConditionsAssertion = inlineAssertions.rowConditionsAssertion;
+    this.generateInlineAssertions(tableAssertionsConfig, this.proto);
     return this;
   }
 
@@ -580,6 +578,7 @@ export class Table extends ActionBuilder<dataform.Table> {
     }
 
     if (this.isLakehouseTarget) {
+      validateLakehouseTarget(this.session, this.proto.fileName, this.proto.target);
       validateLakehouseColumns(
         this.session,
         this.proto.actionDescriptor,
@@ -671,8 +670,7 @@ export class Table extends ActionBuilder<dataform.Table> {
     // different to the new structure.
     unverifiedConfig: dataform.ActionConfig.TableConfig | ILegacyTableConfig | any,
   ): dataform.ActionConfig.TableConfig {
-    // The "type" field only exists on legacy table configs. Here we convert them to the
-    // new format.
+    // The "type" field only exists on legacy table configs.
     if (unverifiedConfig.type) {
       if (unverifiedConfig.type !== "table") {
         throw ReferenceError(
@@ -680,63 +678,49 @@ export class Table extends ActionBuilder<dataform.Table> {
         );
       }
       delete unverifiedConfig.type;
-      if (unverifiedConfig.dependencies) {
-        unverifiedConfig.dependencyTargets = unverifiedConfig.dependencies.map(
-          (dependency: string | object) => resolvableAsActionConfigTarget(dependency),
-        );
-        delete unverifiedConfig.dependencies;
-      }
-      if (unverifiedConfig.database) {
-        unverifiedConfig.project = unverifiedConfig.database;
-        delete unverifiedConfig.database;
-      }
-      if (unverifiedConfig.schema) {
-        unverifiedConfig.dataset = unverifiedConfig.schema;
-        delete unverifiedConfig.schema;
-      }
-      if (unverifiedConfig.fileName) {
-        unverifiedConfig.filename = unverifiedConfig.fileName;
-        delete unverifiedConfig.fileName;
-      }
-      if (unverifiedConfig.columns) {
-        unverifiedConfig.columns = ColumnDescriptors.mapLegacyObjectToConfigProto(
-          unverifiedConfig.columns as any,
-        );
-      }
+    }
+    // Legacy fields are converted to the new format whether or not "type" is set. These are no-ops
+    // for configs already in the new format.
+    this.normalizeLegacyConfigDependencies(unverifiedConfig);
+    this.normalizeLegacyConfigAliases(unverifiedConfig);
+    this.normalizeLegacyConfigInlineAssertions(unverifiedConfig);
+    if (unverifiedConfig.columns) {
+      unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(unverifiedConfig.columns);
+    }
 
-      unverifiedConfig =
-        LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
-      unverifiedConfig =
-        LegacyConfigConverter.insertLegacyBigQueryOptionsToConfigProto(unverifiedConfig);
-      if (unverifiedConfig.bigquery) {
-        checkExcessProperties(
-          (e: Error) => {
-            throw e;
-          },
-          unverifiedConfig.bigquery,
-          strictKeysOf<ILegacyBigQueryOptions>()([
-            "partitionBy",
-            "clusterBy",
-            "updatePartitionFilter",
-            "labels",
-            "partitionExpirationDays",
-            "requirePartitionFilter",
-            "additionalOptions",
-            "incrementalPredicates",
-            "iceberg",
-          ]),
-          "BigQuery table config",
+    unverifiedConfig =
+      LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
+    unverifiedConfig =
+      LegacyConfigConverter.insertLegacyBigQueryOptionsToConfigProto(unverifiedConfig);
+    if (unverifiedConfig.bigquery) {
+      checkExcessProperties(
+        (e: Error) => {
+          throw e;
+        },
+        unverifiedConfig.bigquery,
+        strictKeysOf<ILegacyBigQueryOptions>()([
+          "partitionBy",
+          "clusterBy",
+          "updatePartitionFilter",
+          "labels",
+          "partitionExpirationDays",
+          "requirePartitionFilter",
+          "additionalOptions",
+          "incrementalPredicates",
+          "iceberg",
+        ]),
+        "BigQuery table config",
+      );
+    }
+    if (unverifiedConfig.iceberg) {
+      if (
+        typeof unverifiedConfig.iceberg.fileFormat === "string" &&
+        unverifiedConfig.iceberg.fileFormat &&
+        unverifiedConfig.iceberg.fileFormat.toUpperCase() !== "PARQUET"
+      ) {
+        throw new ReferenceError(
+          `Unexpected file format; only "PARQUET" is allowed, got "${unverifiedConfig.iceberg.fileFormat}".`,
         );
-      }
-      if (unverifiedConfig.iceberg) {
-        if (
-          unverifiedConfig.iceberg.fileFormat &&
-          unverifiedConfig.iceberg.fileFormat.toUpperCase() !== "PARQUET"
-        ) {
-          throw new ReferenceError(
-            `Unexpected file format; only "PARQUET" is allowed, got "${unverifiedConfig.iceberg.fileFormat}".`,
-          );
-        }
       }
     }
 

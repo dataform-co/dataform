@@ -1,6 +1,7 @@
 import { CatalogServiceClient } from "@google-cloud/dataplex";
 import { AuthClient } from "google-auth-library";
 
+import { createAuthClient, getGoogleAuthOptions } from "df/cli/api/auth";
 import {
   buildCatalogAspects,
   buildUpdateEntryRequest,
@@ -18,6 +19,7 @@ export type CatalogClientProvider = () => ICatalogClient;
 const DATAFORM_CLI_LIB_NAME = "dataform-cli";
 const NOT_FOUND_MAX_ATTEMPTS = 5;
 const NOT_FOUND_INITIAL_DELAY_MILLIS = 1000;
+const DEFAULT_DRAIN_TIMEOUT_MS = 15_000;
 
 export const CATALOG_RETRY_CONFIG = {
   retryCodes: [4, 8, 13, 14], // DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED, INTERNAL, UNAVAILABLE
@@ -40,23 +42,10 @@ function isPermissionDeniedError(err: unknown): boolean {
   return Boolean(err && typeof err === "object" && (err as { code?: unknown }).code === 7);
 }
 
-/**
- * Returns the authentication options for Google Cloud clients: uses `authClient` when impersonating
- * a service account, or parses the service account key JSON in `credentials.credentials` (falling
- * back to Application Default Credentials when empty).
- */
-export function getGoogleAuthOptions(
-  credentials: dataform.IBigQuery,
-  authClient?: AuthClient,
-): { authClient: AuthClient } | { credentials?: Record<string, unknown> } {
-  return authClient
-    ? { authClient }
-    : { credentials: credentials.credentials && JSON.parse(credentials.credentials) };
-}
-
 export function createCatalogClientProvider(
   credentials: dataform.IBigQuery,
-  authClient?: AuthClient,
+  sourceClient?: AuthClient,
+  authClient: AuthClient | undefined = createAuthClient(credentials, [], sourceClient),
 ): () => CatalogServiceClient {
   let client: CatalogServiceClient | undefined;
   return () => {
@@ -76,13 +65,13 @@ export class KnowledgeCatalogMetadataWriter {
   private readonly clientProvider: CatalogClientProvider;
   private readonly stderr: IStderrLike;
   private readonly sleepFn: (millis: number) => Promise<void>;
-  private readonly disabledProjects = new Set<string>();
   private readonly pending = new Set<Promise<void>>();
 
   constructor(
     credentials: dataform.IBigQuery,
     options?: {
       authClient?: AuthClient;
+      sourceClient?: AuthClient;
       clientProvider?: CatalogClientProvider;
       stderr?: IStderrLike;
       sleepFn?: (millis: number) => Promise<void>;
@@ -90,7 +79,8 @@ export class KnowledgeCatalogMetadataWriter {
   ) {
     this.credentials = credentials;
     this.clientProvider =
-      options?.clientProvider || createCatalogClientProvider(credentials, options?.authClient);
+      options?.clientProvider ||
+      createCatalogClientProvider(credentials, options?.sourceClient, options?.authClient);
     this.stderr = options?.stderr || process.stderr;
     this.sleepFn = options?.sleepFn || sleep;
   }
@@ -116,9 +106,20 @@ export class KnowledgeCatalogMetadataWriter {
     return p;
   }
 
-  public async drain(): Promise<void> {
-    while (this.pending.size > 0) {
-      await Promise.allSettled([...this.pending]);
+  public async drain(maxWaitMs = DEFAULT_DRAIN_TIMEOUT_MS): Promise<void> {
+    if (this.pending.size === 0) {
+      return;
+    }
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timeoutId = setTimeout(resolve, maxWaitMs);
+    });
+    try {
+      await Promise.race([Promise.allSettled([...this.pending]), timeoutPromise]);
+    } finally {
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
     }
   }
 
@@ -127,15 +128,11 @@ export class KnowledgeCatalogMetadataWriter {
     location: string | undefined,
     metadata: dataform.IMetadata | null | undefined,
   ): Promise<void> {
-    const targetProject = target.database || this.credentials.projectId;
-    if (this.disabledProjects.has(targetProject)) {
-      return;
-    }
-
     if (!buildCatalogAspects(metadata)) {
       return;
     }
 
+    const targetProject = target.database || this.credentials.projectId;
     const targetFqn = `${targetProject}.${target.schema}.${target.name}`;
     const trimmedLocation = location?.trim() || "";
 
@@ -191,17 +188,6 @@ export class KnowledgeCatalogMetadataWriter {
         }
 
         const err = coerceAsError(e);
-        if (isPermissionDeniedError(e)) {
-          if (!this.disabledProjects.has(targetProject)) {
-            this.disabledProjects.add(targetProject);
-            this.stderr.write(
-              `Warning: Skipping Knowledge Catalog metadata writes for project ${targetProject} ` +
-                `for the rest of this run (failed on ${targetFqn}): ${err.message}\n`,
-            );
-          }
-          return;
-        }
-
         this.stderr.write(
           `Warning: Failed to write Knowledge Catalog metadata for ${targetFqn}: ${err.message}\n`,
         );

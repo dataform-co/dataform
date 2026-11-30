@@ -150,7 +150,7 @@ export function buildUpdateEntryRequest(
 function getExtraPropertiesObject(
   extraProperties: google.protobuf.IStruct | { [key: string]: unknown } | null | undefined,
 ): { [key: string]: unknown } | undefined {
-  if (!extraProperties || typeof extraProperties !== "object") {
+  if (!extraProperties || typeof extraProperties !== "object" || Array.isArray(extraProperties)) {
     return undefined;
   }
   return (

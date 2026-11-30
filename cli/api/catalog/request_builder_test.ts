@@ -5,11 +5,7 @@ import {
   buildUpdateEntryRequest,
   extractGenericFields,
   extractOverview,
-  GENERIC_ASPECT_KEY,
-  GENERIC_ASPECT_TYPE,
   isSupportedCatalogLocation,
-  OVERVIEW_ASPECT_KEY,
-  OVERVIEW_ASPECT_TYPE,
 } from "df/cli/api/catalog/request_builder";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
@@ -198,16 +194,16 @@ suite("@dataform/cli/catalog/request_builder", () => {
             "projects/my-proj/locations/us-central1/entryGroups/@bigquery/entries/" +
             "bigquery.googleapis.com/projects/my-proj/datasets/analytics/tables/trips",
           aspects: {
-            [OVERVIEW_ASPECT_KEY]: {
-              aspectType: OVERVIEW_ASPECT_TYPE,
+            "dataplex-types.global.overview": {
+              aspectType: "projects/dataplex-types/locations/global/aspectTypes/overview",
               data: {
                 fields: {
                   content: { stringValue: "Standardized trip data." },
                 },
               },
             },
-            [GENERIC_ASPECT_KEY]: {
-              aspectType: GENERIC_ASPECT_TYPE,
+            "dataplex-types.global.generic": {
+              aspectType: "projects/dataplex-types/locations/global/aspectTypes/generic",
               data: {
                 fields: {
                   system: { stringValue: "BigQuery" },

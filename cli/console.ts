@@ -2,7 +2,14 @@ import * as readlineSync from "readline-sync";
 
 import { IInitResult } from "df/cli/api/commands/init";
 import { prettyJsonStringify } from "df/cli/api/utils";
-import { formatBytesInHumanReadableFormat, formatExecutionSuffix } from "df/cli/util";
+import { mermaidRepresentation, mermaidSizeWarning } from "df/cli/mermaid";
+import {
+  formatBytesInHumanReadableFormat,
+  formatDatasetWarehouseState,
+  formatExecutionSuffix,
+  tableTypeLabel,
+} from "df/cli/util";
+import { targetStringifier } from "df/core/targets";
 import { setOrValidateTableEnumType, tableTypeEnumToString } from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
@@ -82,9 +89,20 @@ export function interactiveQuestion(questionText: string): string {
   return readlineSync.question("");
 }
 
+const testInputUsageCounts = new Map<string, number>();
+let lastTestInputsEnvVar: string | undefined;
+
+/** Resets consumed test-input counters between in-process unit tests. */
+export function resetTestInputState(): void {
+  testInputUsageCounts.clear();
+  lastTestInputsEnvVar = undefined;
+}
+
 /**
  * Helper function to enable testing interactive CLI. Retrieves testInput from
- * the DATAFORM_CLI_TEST_INPUTS environment variable.
+ * the DATAFORM_CLI_TEST_INPUTS environment variable. Supports both a single
+ * string value and an array of sequential string values per question (for
+ * testing validation retries without looping infinitely).
  * @param questionText The exact question text displayed to the user.
  * @returns Test input for the provided question.
  */
@@ -93,22 +111,35 @@ function getTestInput(questionText: string): string {
   if (!envVar) {
     throw new Error("Environment variable DATAFORM_CLI_TEST_INPUTS not set.");
   }
-
+  if (envVar !== lastTestInputsEnvVar) {
+    testInputUsageCounts.clear();
+    lastTestInputsEnvVar = envVar;
+  }
   try {
     const parsed = JSON.parse(envVar);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      const inputs = new Map<string, string>(
-        Object.entries(parsed).map(([key, value]) => [key, String(value)]),
-      );
+      const inputs = new Map<string, unknown>(Object.entries(parsed));
       const trimmedQuestion = questionText.trim();
-      const answer = inputs.get(trimmedQuestion);
-
-      if (answer !== undefined) {
-        print(`[TEST_INPUT for "${trimmedQuestion}"]: "${answer}"`);
-        return answer;
-      } else {
+      if (!inputs.has(trimmedQuestion)) {
         throw new Error(`[MISSING TEST_INPUT for "${trimmedQuestion}"]`);
       }
+      const rawValue = inputs.get(trimmedQuestion);
+      const usageCount = testInputUsageCounts.get(trimmedQuestion) ?? 0;
+      let answer: string;
+      if (Array.isArray(rawValue)) {
+        if (usageCount >= rawValue.length) {
+          throw new Error(`[EXHAUSTED TEST_INPUT for "${trimmedQuestion}"]`);
+        }
+        answer = String(rawValue[usageCount]);
+      } else {
+        if (usageCount > 0) {
+          throw new Error(`[EXHAUSTED TEST_INPUT for "${trimmedQuestion}"]`);
+        }
+        answer = String(rawValue);
+      }
+      testInputUsageCounts.set(trimmedQuestion, usageCount + 1);
+      print(`[TEST_INPUT for "${trimmedQuestion}"]: "${answer}"`);
+      return answer;
     } else {
       throw new Error(
         `Failed to parse DATAFORM_CLI_TEST_INPUTS: Expected a JSON object, but got ${typeof parsed}.`,
@@ -196,13 +227,10 @@ export function printInitCredsResult(writtenFilePath: string) {
   writeStdOut("To change connection settings, edit this file directly.");
 }
 
-export function isInteractive({ stream = process.stdout } = {}) {
-  return Boolean(stream && stream.isTTY && process.env.TERM !== "dumb" && !("CI" in process.env));
-}
-
 export enum compiledGraphOutputType {
   Json = "json",
   Dot = "dot",
+  Mermaid = "mermaid",
   Summary = "summary",
 }
 
@@ -211,12 +239,17 @@ export function printCompiledGraph(
   outputType: compiledGraphOutputType,
   quietCompilation: boolean = false,
 ) {
-  const interactive = isInteractive();
-
   if (outputType === compiledGraphOutputType.Json) {
     writeStdOut(prettyJsonStringify(graph));
   } else if (outputType === compiledGraphOutputType.Dot) {
-    writeStdOut(dotRepresentation(graph, interactive));
+    writeStdOut(dotRepresentation(graph));
+  } else if (outputType === compiledGraphOutputType.Mermaid) {
+    const mermaid = mermaidRepresentation(graph);
+    writeStdOut(mermaid);
+    const sizeWarning = mermaidSizeWarning(mermaid);
+    if (sizeWarning) {
+      printWarning(sizeWarning);
+    }
   } else {
     const actionCount =
       0 +
@@ -319,6 +352,13 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
   if (asJson) {
     writeStdOut(prettyJsonStringify(executionGraph.toJSON()));
   } else {
+    const tableMetadataByTarget = new Map<string, dataform.ITableMetadata>();
+    executionGraph.warehouseState?.tables?.forEach((tableMetadata) => {
+      if (tableMetadata.target) {
+        tableMetadataByTarget.set(targetStringifier.stringify(tableMetadata.target), tableMetadata);
+      }
+    });
+
     const actionsByType = {
       table: [] as dataform.IExecutionAction[],
       assertion: [] as dataform.IExecutionAction[],
@@ -339,12 +379,20 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
     const datasetActions = actionsByType.table;
     if (datasetActions && datasetActions.length) {
       writeStdOut(`${datasetActions.length} dataset(s):`);
-      datasetActions.forEach((datasetAction) =>
+      datasetActions.forEach((datasetAction) => {
+        const tableMetadata = datasetAction.target
+          ? tableMetadataByTarget.get(targetStringifier.stringify(datasetAction.target))
+          : undefined;
+        const datasetType = datasetAction.tableType || datasetAction.type;
         writeStdOut(
-          datasetString(datasetAction.target, datasetAction.type, datasetAction.tasks.length === 0),
+          `${datasetString(
+            datasetAction.target,
+            datasetType,
+            datasetAction.tasks.length === 0,
+          )} ${formatDatasetWarehouseState(datasetType, tableMetadata)}`,
           1,
-        ),
-      );
+        );
+      });
     }
     const assertionActions = actionsByType.assertion;
     if (assertionActions && assertionActions.length) {
@@ -627,39 +675,73 @@ function targetString(target: dataform.ITarget) {
   return calloutOutput(`${target.schema}.${target.name}`);
 }
 
-export function dotRepresentation(graph: dataform.ICompiledGraph, interactive: boolean): string {
+/**
+ * Escapes a string for use inside a Graphviz DOT double-quoted string literal (`"..."`), covering
+ * both node identifiers and `escString` `label="..."` attributes.
+ *
+ * In Graphviz `escString` labels, `\"` produces a literal quote and `\\` produces a literal
+ * backslash, whereas single-backslash sequences (`\n`, `\l`, `\r`, `\N`, `\G`, `\E`, `\T`, `\H`)
+ * act as formatting or macro directives and unrecognized `\x` sequences drop the backslash.
+ * Escaping `\` to `\\` and control or line-separator characters to `\\n`, `\\r`, `\\t` or `\\uXXXX`
+ * keeps DOT statements single-line, prevents macro expansion and invalid XML 1.0 control bytes in
+ * `dot -Tsvg` output.
+ *
+ * The escaping is not one-to-one: a control character and the same sequence spelled out with a
+ * literal backslash (a line feed and a backslash followed by `n`) produce the same output, so two
+ * such names would share a node. BigQuery names cannot contain these characters.
+ */
+export function escapeDotString(value: string): string {
+  return value.replace(/["\\\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (char) => {
+    switch (char) {
+      case '"':
+        return '\\"';
+      case "\\":
+        return "\\\\";
+      case "\n":
+        return "\\\\n";
+      case "\r":
+        return "\\\\r";
+      case "\t":
+        return "\\\\t";
+      default:
+        return `\\\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
+    }
+  });
+}
+
+export function dotRepresentation(graph: dataform.ICompiledGraph): string {
   const nodes: string[] = [];
   const edges: string[] = [];
 
-  const formatTarget = interactive ? targetString : plainTargetString;
+  const addAction = (
+    action: { target?: dataform.ITarget; dependencyTargets?: dataform.ITarget[] },
+    tableType?: string,
+  ) => {
+    const rawTarget = plainTargetString(action.target);
+    const escapedNodeId = escapeDotString(rawTarget);
+    const rawLabel = tableType === undefined ? rawTarget : `${rawTarget} [${tableType}]`;
+    nodes.push(`"${escapedNodeId}" [label="${escapeDotString(rawLabel)}"]`);
+    for (const dependencyTarget of action.dependencyTargets ?? []) {
+      edges.push(`"${escapeDotString(plainTargetString(dependencyTarget))}" -> "${escapedNodeId}"`);
+    }
+  };
 
-  graph.tables?.forEach((table) => {
-    const nodeName = `${formatTarget(table.target)}`;
-    nodes.push(
-      `"${nodeName}" [label="${formatTarget(table.target)} [${tableTypeEnumToString(table.enumType)}]"]`,
-    );
-    table.dependencyTargets?.forEach((dependencyTarget) => {
-      edges.push(`"${formatTarget(dependencyTarget)}" -> "${nodeName}"`);
-    });
-  });
+  for (const table of graph.tables ?? []) {
+    addAction(table, tableTypeLabel(table));
+  }
+  for (const assertion of graph.assertions ?? []) {
+    addAction(assertion);
+  }
+  for (const operation of graph.operations ?? []) {
+    addAction(operation);
+  }
 
-  graph.assertions?.forEach((assertion) => {
-    const nodeName = `${formatTarget(assertion.target)}`;
-    nodes.push(`"${nodeName}" [label="${formatTarget(assertion.target)}"]`);
-    assertion.dependencyTargets?.forEach((dependencyTarget) => {
-      edges.push(`"${formatTarget(dependencyTarget)}" -> "${nodeName}"`);
-    });
-  });
-
-  graph.operations?.forEach((operation) => {
-    const nodeName = `${formatTarget(operation.target)}`;
-    nodes.push(`"${nodeName}" [label="${formatTarget(operation.target)}"]`);
-    operation.dependencyTargets?.forEach((dependencyTarget) => {
-      edges.push(`"${formatTarget(dependencyTarget)}" -> "${nodeName}"`);
-    });
-  });
-
-  return `digraph {\n${nodes.join(";\n")};\n${edges.join(";\n")};\n}`;
+  return [
+    "digraph {",
+    ...nodes.map((node) => `${node};`),
+    ...edges.map((edge) => `${edge};`),
+    "}",
+  ].join("\n");
 }
 
 function printExecutedActionErrors(

@@ -1,4 +1,4 @@
-import { Action, ActionProto } from "df/core/actions";
+import { Action } from "df/core/actions";
 import { Assertion } from "df/core/actions/assertion";
 import { DataPreparation } from "df/core/actions/data_preparation";
 import { IncrementalTable } from "df/core/actions/incremental_table";
@@ -11,6 +11,7 @@ import { View } from "df/core/actions/view";
 import { Contextable, Resolvable } from "df/core/contextables";
 import * as Path from "df/core/path";
 import { Session } from "df/core/session";
+import { isResolvableArray } from "df/core/targets";
 import { dataform } from "df/protos/ts";
 
 declare var __webpack_require__: any;
@@ -23,25 +24,91 @@ type actionsWithDependencies =
 export const nativeRequire =
   typeof __webpack_require__ === "function" ? __non_webpack_require__ : require;
 
-export function matchPatterns(patterns: string[], values: string[]) {
-  const fullyQualifiedActions: string[] = [];
+// Turns a selector pattern into an anchored RegExp in which "*" is a wildcard and
+// everything else is literal text, e.g. "mrd*" -> /^mrd.*$/ and
+// "*features*" -> /^.*features.*$/.
+//
+// Splitting on "*" first (after collapsing adjacent "*"s so we never emit ".*.*" and risk
+// catastrophic backtracking on non-matching inputs) is what keeps the rest simple: every
+// "*" in a pattern is a wildcard by definition, so the pieces between them are pure
+// literal text and can be escaped wholesale, then rejoined with ".*".
+//
+// The escape is needed because an action name is not regex-safe. Names are
+// dot-separated ("project.dataset.name"), and "." in a regex matches any character, so
+// without escaping "schema.*" would also select "schemaXtable" - see the "literal dot"
+// case in utils_test.ts. The set below is the usual list of JavaScript regex
+// metacharacters with one deliberate omission: "*", which is left out because the split
+// above has already consumed every "*", so none can reach here. ("]" and "\" carry
+// backslashes for the character class's own syntax; "-" and "/" are not metacharacters
+// outside a class and so need no escaping.)
+function globToRegExp(pattern: string): RegExp {
+  const escapeLiteral = (literal: string) => literal.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${pattern.replace(/\*+/g, "*").split("*").map(escapeLiteral).join(".*")}$`);
+}
+
+/** @internal */
+export interface IMatchCandidate {
+  fullName: string;
+  shortName?: string;
+  key: string;
+  disambiguatedName?: string;
+}
+
+/** @internal */
+export function matchCandidatePatterns(
+  patterns: string[],
+  candidates: IMatchCandidate[],
+): string[] {
+  const matchedKeys: string[] = [];
   patterns.forEach((pattern) => {
-    if (pattern.includes(".")) {
-      if (values.includes(pattern)) {
-        fullyQualifiedActions.push(pattern);
-      }
+    if (pattern.includes("*")) {
+      // Wildcard selector: patterns containing "." match the full readable target string;
+      // otherwise they match the unqualified action name, with no ambiguity error.
+      const regExp = globToRegExp(pattern);
+      const matchFullTarget = pattern.includes(".");
+      candidates.forEach((candidate) => {
+        const value = matchFullTarget ? candidate.fullName : candidate.shortName;
+        if (value !== undefined && regExp.test(value)) {
+          matchedKeys.push(candidate.key);
+        }
+      });
+    } else if (pattern.includes(".")) {
+      // Dotted selectors are already fully qualified in CLI syntax, so when distinct targets
+      // render to the same dotted string, all matching targets are selected.
+      candidates.forEach((candidate) => {
+        if (candidate.fullName === pattern) {
+          matchedKeys.push(candidate.key);
+        }
+      });
     } else {
-      const matchingActions = values.filter((value) => pattern === value.split(".").slice(-1)[0]);
-      if (matchingActions.length === 0) {
+      const matching = candidates.filter((candidate) => candidate.shortName === pattern);
+      if (matching.length === 0) {
         return;
       }
-      if (matchingActions.length > 1) {
-        throw new Error(ambiguousActionNameMsg(pattern, matchingActions));
+      if (matching.length > 1) {
+        const fullNames = matching.map((candidate) => candidate.fullName);
+        const displayNames =
+          new Set(fullNames).size < fullNames.length
+            ? matching.map((candidate) => candidate.disambiguatedName || candidate.fullName)
+            : fullNames;
+        throw new Error(ambiguousActionNameMsg(pattern, displayNames));
       }
-      fullyQualifiedActions.push(matchingActions[0]);
+      matchedKeys.push(matching[0].key);
     }
   });
-  return fullyQualifiedActions;
+  return matchedKeys;
+}
+
+/** @internal */
+export function matchPatterns(patterns: string[], values: string[]) {
+  return matchCandidatePatterns(
+    patterns,
+    values.map((value) => ({
+      fullName: value,
+      shortName: value.split(".").slice(-1)[0],
+      key: value,
+    })),
+  );
 }
 
 export function getCallerFile(rootDir: string) {
@@ -85,7 +152,7 @@ function getCurrentStack(): NodeJS.CallSite[] {
   const originalPrepareStackTrace = Error.prepareStackTrace;
   try {
     Error.stackTraceLimit = Number.POSITIVE_INFINITY;
-    Error.prepareStackTrace = (err, stack) => {
+    Error.prepareStackTrace = (_err, stack) => {
       return stack;
     };
     return new Error().stack as unknown as NodeJS.CallSite[];
@@ -123,13 +190,6 @@ export function toResolvable(ref: Resolvable | string[], rest: string[] = []): R
   return { database, schema, name };
 }
 
-function isResolvableArray(parts: any[]): parts is [string, string?, string?, string?] {
-  if (parts.some((part) => typeof part !== "string")) {
-    return false;
-  }
-  return parts.length > 0 && parts.length <= 4;
-}
-
 export function resolvableAsTarget(
   resolvable: Resolvable | dataform.ActionConfig.Target,
   defaultLakehouseConfig?: dataform.IDefaultLakehouseConfig | null,
@@ -164,43 +224,6 @@ export function resolvableAsTarget(
     });
   }
   return dataform.Target.create(resolvable);
-}
-
-export function resolvableAsActionConfigTarget(
-  resolvable: string | object,
-): dataform.ActionConfig.ITarget {
-  if (typeof resolvable === "string") {
-    const parts = resolvable.split(".").reverse();
-    if (!isResolvableArray(parts) || parts.length > 3) {
-      throw new Error(invalidRefInputMessage);
-    }
-
-    const [name, schema, database] = parts;
-    return {
-      name,
-      dataset: schema,
-      project: database,
-    };
-  }
-
-  const obj = resolvable as any;
-  if (obj && typeof obj === "object") {
-    const catalog = obj.catalog ?? obj.lakehouse?.catalog;
-    const namespace = obj.namespace ?? obj.lakehouse?.namespace;
-    if (catalog != null || namespace != null || obj.lakehouse != null) {
-      return {
-        name: obj.name,
-        project: obj.project ?? obj.database,
-        lakehouse: {
-          catalog,
-          namespace,
-        },
-        includeDependentAssertions: obj.includeDependentAssertions,
-      };
-    }
-  }
-
-  return resolvable as dataform.ActionConfig.ITarget;
 }
 
 export function stringifyResolvable(res: Resolvable) {
@@ -361,14 +384,19 @@ export function validateStorageUriFormat(storageUri: string) {
  * @param configFileFormat User-provided file format, if it exists.
  * @return File format used when creating an Iceberg table.
  */
-export function getFileFormatValueForIcebergTable(configFileFormat?: string): dataform.FileFormat {
+export function getFileFormatValueForIcebergTable(
+  configFileFormat?: string | dataform.ActionConfig.IcebergTableConfig.FileFormat,
+): dataform.FileFormat {
   if (!configFileFormat) {
-    // Default to PARQUET if fileFormat is undefined.
+    // Default to PARQUET if fileFormat is undefined or FILE_FORMAT_UNSPECIFIED (0).
     return dataform.FileFormat.PARQUET;
   }
 
-  switch (configFileFormat.toUpperCase()) {
+  const normalizedFormat =
+    typeof configFileFormat === "string" ? configFileFormat.toUpperCase() : configFileFormat;
+  switch (normalizedFormat) {
     case "PARQUET":
+    case dataform.ActionConfig.IcebergTableConfig.FileFormat.PARQUET:
       return dataform.FileFormat.PARQUET;
 
     default:
@@ -713,16 +741,24 @@ export class ResolvableMap<T> {
   }
 }
 
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export function snakeToCamelKeys(value: any, preserveMapKeysFields: Set<string> = new Set()): any {
   if (Array.isArray(value)) {
     return value.map((item) => snakeToCamelKeys(item, preserveMapKeysFields));
   }
-  if (value && typeof value === "object") {
+  if (isPlainObject(value)) {
     const out: { [key: string]: any } = {};
     for (const [key, val] of Object.entries(value)) {
       const camel = key.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
       out[camel] =
-        preserveMapKeysFields.has(camel) && val && typeof val === "object" && !Array.isArray(val)
+        preserveMapKeysFields.has(camel) && isPlainObject(val)
           ? { ...val }
           : snakeToCamelKeys(val, preserveMapKeysFields);
     }

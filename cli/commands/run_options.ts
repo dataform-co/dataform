@@ -30,6 +30,7 @@ export interface IRunArgs
   actionRetryLimit: number;
   emitLineage?: boolean;
   fullRefresh: boolean;
+  overrideProtected: boolean;
   includeDeps?: boolean;
   includeDependents?: boolean;
   executionTimeout?: number | null;
@@ -37,6 +38,7 @@ export interface IRunArgs
   jobPrefix?: string | null;
   tags?: string[];
   jobLabels?: { [key: string]: string };
+  buildOnly: boolean;
 }
 
 export const dryRunOption: INamedOption<yargs.Options, IRunArgs> = {
@@ -69,9 +71,29 @@ export const actionRetryLimitOption: INamedOption<yargs.Options, IRunArgs> = {
 export const fullRefreshOption: INamedOption<yargs.Options, IRunArgs> = {
   name: "full-refresh",
   option: {
-    describe: "Forces incremental tables (unless marked protected) to be rebuilt from scratch.",
+    describe:
+      "Forces incremental tables (unless marked protected; see --override-protected) to be rebuilt from scratch.",
     type: "boolean",
     default: false,
+  },
+};
+
+export const overrideProtectedOption: INamedOption<yargs.Options, IRunArgs> = {
+  name: "override-protected",
+  option: {
+    describe:
+      "Also rebuilds incremental tables marked protected from scratch. This will purge data from all " +
+      "protected incremental tables (unless excluded by a --actions/--tags selector), potentially leading " +
+      "to permanent data loss. Requires --full-refresh.",
+    type: "boolean",
+    default: false,
+  },
+  check: (argv) => {
+    if (argv.overrideProtected && !argv.fullRefresh) {
+      throw new Error(
+        `The --override-protected flag can only be supplied along with --${fullRefreshOption.name}.`,
+      );
+    }
   },
 };
 
@@ -173,6 +195,17 @@ export const bigqueryJobLabelsOption: INamedOption<yargs.Options, IRunArgs> = {
   },
 };
 
+export const buildOnlyOption: INamedOption<yargs.Options, IRunArgs> = {
+  name: "build-only",
+  option: {
+    describe:
+      "Only builds the execution graph without submitting any queries to BigQuery. JiT actions are not compiled. " +
+      "Note that --dry-run and --run-tests will be ignored if combined with --build-only.",
+    type: "boolean",
+    default: false,
+  },
+};
+
 export const runOptions: Array<INamedOption<yargs.Options, IRunArgs>> = [
   dryRunOption,
   runTestsOption,
@@ -182,6 +215,7 @@ export const runOptions: Array<INamedOption<yargs.Options, IRunArgs>> = [
   includeDepsOption,
   includeDependentsOption,
   fullRefreshOption,
+  overrideProtectedOption,
   credentialsOption,
   jsonOutputOption,
   timeoutOption,
@@ -190,5 +224,6 @@ export const runOptions: Array<INamedOption<yargs.Options, IRunArgs>> = [
   jobPrefixOption,
   bigqueryJobLabelsOption,
   emitLineageOption,
+  buildOnlyOption,
   ...ProjectConfigOptions.allYargsOptions,
 ];

@@ -1,12 +1,12 @@
-import { Dataset, Table } from "@google-cloud/bigquery";
+import { BigQuery, Dataset, Table, TableField, TableMetadata } from "@google-cloud/bigquery";
 import { expect } from "chai";
-import { EventEmitter } from "events";
-import { AuthClient, gaxios, Impersonated } from "google-auth-library";
+import { Impersonated } from "google-auth-library";
 import { anything, instance, mock, when } from "ts-mockito";
 
 import { ICatalogClient, KnowledgeCatalogMetadataWriter } from "df/cli/api/catalog/metadata_writer";
 import { IUpdateEntryRequest, OVERVIEW_ASPECT_KEY } from "df/cli/api/catalog/request_builder";
 import {
+  BIGQUERY_EXTRA_SCOPES,
   BigQueryDbAdapter,
   createAuthClient,
   createBigQueryClientProvider,
@@ -14,29 +14,47 @@ import {
   DeferredAuthClient,
   getBigQueryClientOptions,
 } from "df/cli/api/dbadapters/bigquery";
+import { FakeSourceClient } from "df/cli/api/testing/fake_source_client";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
 
 const TARGET_SERVICE_ACCOUNT = "target-sa@target-project.iam.gserviceaccount.com";
+const TEST_POLICY_TAG = "projects/test-project/locations/us/taxonomies/1/policyTags/2";
+const OTHER_POLICY_TAG = "projects/test-project/locations/us/taxonomies/1/policyTags/3";
 
-/** A source AuthClient that records its requests and answers them with an impersonated token. */
-class FakeSourceClient extends AuthClient {
-  public readonly requests: gaxios.GaxiosOptions[] = [];
+async function setMetadataAndCaptureSchema(
+  initialFields: TableField[],
+  columns: dataform.IColumnDescriptor[],
+): Promise<TableField[]> {
+  const mockBigQuery = mock<BigQuery>();
+  const mockDataset = mock<Dataset>();
+  const mockTable = mock<Table>();
+  let capturedSchema: TableField[] = [];
 
-  public async getAccessToken() {
-    return { token: "source-token" };
-  }
+  when(mockBigQuery.dataset("sch")).thenReturn(instance(mockDataset));
+  when(mockDataset.table("tab")).thenReturn(instance(mockTable));
+  when(mockTable.getMetadata()).thenResolve([{ schema: { fields: initialFields } }, undefined]);
+  when(mockTable.setMetadata(anything())).thenCall(async (metadata: TableMetadata) => {
+    capturedSchema = metadata.schema?.fields ?? (metadata.schema as TableField[]);
+    return [{}, undefined];
+  });
 
-  public async getRequestHeaders() {
-    return new Headers({ authorization: "Bearer source-token" });
-  }
+  const adapter = new BigQueryDbAdapter(
+    dataform.BigQuery.create({ projectId: "p", location: "US" }),
+    {
+      concurrencyLimit: 1,
+      clientProvider: () => instance(mockBigQuery),
+    },
+  );
 
-  public async request<T>(options: gaxios.GaxiosOptions): gaxios.GaxiosPromise<T> {
-    this.requests.push(options);
-    return {
-      data: { accessToken: "impersonated-token", expireTime: "2099-01-01T00:00:00Z" },
-    } as any;
-  }
+  await adapter.setMetadata(
+    dataform.ExecutionAction.create({
+      target: { database: "db", schema: "sch", name: "tab" },
+      actionDescriptor: { columns },
+    }),
+  );
+
+  return capturedSchema;
 }
 
 suite("BigQueryDbAdapter", () => {
@@ -60,6 +78,7 @@ suite("BigQueryDbAdapter", () => {
       expect(options).to.deep.include({
         projectId: "target-project-id",
         location: "EU",
+        scopes: ["https://www.googleapis.com/auth/drive.readonly"],
         credentials: serviceAccountKey,
       });
     });
@@ -72,6 +91,7 @@ suite("BigQueryDbAdapter", () => {
         createAuthClient(credentials),
       );
       expect(options).to.deep.include({ projectId: "adc-project-id", location: "US" });
+      expect(options.scopes).to.deep.equal(["https://www.googleapis.com/auth/drive.readonly"]);
       expect(Boolean(options.credentials)).to.equal(false);
       expect(options.authClient).to.equal(undefined);
     });
@@ -119,6 +139,14 @@ suite("BigQueryDbAdapter", () => {
           credentials: "{not-valid-json",
         }),
       ).to.throw(SyntaxError);
+      expect(() =>
+        createAuthClient({
+          projectId: "target-project-id",
+          location: "US",
+          credentials: "{not-valid-json",
+          impersonateServiceAccount: TARGET_SERVICE_ACCOUNT,
+        }),
+      ).to.throw(SyntaxError);
     });
   });
 
@@ -129,17 +157,24 @@ suite("BigQueryDbAdapter", () => {
     const defaultClient = clientProvider();
     expect(defaultClient.projectId).to.equal("default-project");
     expect(defaultClient.location).to.equal("EU");
+    // google-auth-library marks scopes private on GoogleAuth.
+    expect((defaultClient.authClient as unknown as { scopes: string[] }).scopes).to.deep.equal([
+      "https://www.googleapis.com/auth/bigquery",
+      "https://www.googleapis.com/auth/drive.readonly",
+    ]);
     expect(clientProvider()).to.equal(defaultClient);
     expect(clientProvider("other-project").projectId).to.equal("other-project");
   });
 
   test("createBigQueryClientProvider shares one impersonated auth client between projects", async () => {
+    const sourceClient = new FakeSourceClient();
     const clientProvider = createBigQueryClientProvider(
       dataform.BigQuery.create({
         projectId: "default-project",
         location: "US",
         impersonateServiceAccount: TARGET_SERVICE_ACCOUNT,
       }),
+      sourceClient,
     );
     const defaultAuthClient = await clientProvider().authClient.getClient();
     expect(defaultAuthClient).to.be.instanceOf(Impersonated);
@@ -149,6 +184,21 @@ suite("BigQueryDbAdapter", () => {
     expect(await clientProvider("other-project").authClient.getClient()).to.equal(
       defaultAuthClient,
     );
+
+    await defaultAuthClient.getAccessToken();
+    expect(sourceClient.requests).to.have.lengthOf(1);
+    expect(sourceClient.requests[0]).to.deep.include({
+      method: "POST",
+      url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${TARGET_SERVICE_ACCOUNT}:generateAccessToken`,
+      data: {
+        delegates: [],
+        scope: [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/drive.readonly",
+        ],
+        lifetime: "3600s",
+      },
+    });
   });
 
   test("impersonated client exchanges the lazily resolved source credentials for a token", async () => {
@@ -173,9 +223,31 @@ suite("BigQueryDbAdapter", () => {
       url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${TARGET_SERVICE_ACCOUNT}:generateAccessToken`,
       data: {
         delegates: [],
+        scope: ["https://www.googleapis.com/auth/cloud-platform"],
+        lifetime: "3600s",
+      },
+    });
+  });
+
+  test("impersonated client includes extra scopes in the token exchange request", async () => {
+    const sourceClient = new FakeSourceClient();
+    const impersonatedClient = createImpersonatedClient(
+      TARGET_SERVICE_ACCOUNT,
+      new DeferredAuthClient(async () => sourceClient),
+      BIGQUERY_EXTRA_SCOPES,
+    );
+
+    await impersonatedClient.getAccessToken();
+
+    expect(sourceClient.requests.length).to.equal(1);
+    expect(sourceClient.requests[0]).to.deep.include({
+      method: "POST",
+      url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${TARGET_SERVICE_ACCOUNT}:generateAccessToken`,
+      data: {
+        delegates: [],
         scope: [
           "https://www.googleapis.com/auth/cloud-platform",
-          "https://www.googleapis.com/auth/drive",
+          "https://www.googleapis.com/auth/drive.readonly",
         ],
         lifetime: "3600s",
       },
@@ -208,7 +280,15 @@ suite("BigQueryDbAdapter", () => {
         {
           type: "TABLE",
           tableReference: { projectId, datasetId: schemaName, tableId: tableName },
-          schema: { fields: [{ name: "col1", type: "STRING", mode: "NULLABLE" }] },
+          schema: {
+            fields: [
+              { name: "col1", type: "STRING", mode: "NULLABLE" },
+              { name: "bn", type: "BIGNUMERIC" },
+              { name: "n", type: "NUMERIC" },
+              { name: "j", type: "JSON" },
+              { name: "iv", type: "INTERVAL" },
+            ],
+          },
           lastModifiedTime: "123456789",
         },
       ] as any),
@@ -220,8 +300,13 @@ suite("BigQueryDbAdapter", () => {
     expect(result[0].target.database).to.equal(projectId);
     expect(result[0].target.schema).to.equal(schemaName);
     expect(result[0].target.name).to.equal(tableName);
-    expect(result[0].fields.length).to.equal(1);
-    expect(result[0].fields[0].name).to.equal("col1");
+    expect(result[0].fields.map((field) => [field.name, field.primitive])).deep.equals([
+      ["col1", dataform.Field.Primitive.STRING],
+      ["bn", dataform.Field.Primitive.BIGNUMERIC],
+      ["n", dataform.Field.Primitive.NUMERIC],
+      ["j", dataform.Field.Primitive.JSON],
+      ["iv", dataform.Field.Primitive.INTERVAL],
+    ]);
   });
 
   test("tables() without schema lists all datasets and tables", async () => {
@@ -305,6 +390,67 @@ suite("BigQueryDbAdapter", () => {
       caughtError = e;
     }
     expect(caughtError?.message).to.equal("Access Denied: Dataset project1:restricted_schema");
+  });
+
+  test("table() returns null when table metadata is not found", async () => {
+    const mockBigQuery = mock<BigQuery>();
+    const mockDataset = mock<Dataset>();
+    const mockDeletedTable = mock<Table>();
+
+    when(mockBigQuery.dataset("schema1")).thenReturn(instance(mockDataset));
+    when(mockDataset.table("deleted_table")).thenReturn(instance(mockDeletedTable));
+    when(mockDeletedTable.getMetadata()).thenReject(
+      Object.assign(new Error("Not found"), { errors: [{ reason: "notFound" }] }),
+    );
+
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "project1", location: "US" }),
+      { clientProvider: () => instance(mockBigQuery) },
+    );
+
+    expect(
+      await adapter.table({ database: "project1", schema: "schema1", name: "deleted_table" }),
+    ).to.equal(null);
+  });
+
+  test("tables() omits concurrently deleted tables", async () => {
+    const mockBigQuery = mock<BigQuery>();
+    const mockDataset = mock<Dataset>();
+    const mockLiveTable = mock<Table>();
+    const mockDeletedTable = mock<Table>();
+
+    when(mockLiveTable.id).thenReturn("live_table");
+    when(mockDeletedTable.id).thenReturn("deleted_table");
+    when(mockBigQuery.dataset("schema1")).thenReturn(instance(mockDataset));
+    when(mockDataset.getTables(anything())).thenResolve([
+      [instance(mockLiveTable), instance(mockDeletedTable)],
+      {},
+      {},
+    ]);
+    when(mockDataset.table("live_table")).thenReturn(instance(mockLiveTable));
+    when(mockDataset.table("deleted_table")).thenReturn(instance(mockDeletedTable));
+    when(mockLiveTable.getMetadata()).thenResolve([
+      {
+        type: "TABLE",
+        tableReference: { projectId: "project1", datasetId: "schema1", tableId: "live_table" },
+        schema: { fields: [{ name: "col1", type: "STRING" }] },
+        lastModifiedTime: "123456789",
+      },
+      undefined,
+    ]);
+    when(mockDeletedTable.getMetadata()).thenReject(
+      Object.assign(new Error("Not found"), { errors: [{ reason: "notFound" }] }),
+    );
+
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "project1", location: "US" }),
+      { clientProvider: () => instance(mockBigQuery) },
+    );
+
+    const tables = await adapter.tables("project1", "schema1");
+    expect(tables.map((t) => t.target)).to.deep.equal([
+      { database: "project1", schema: "schema1", name: "live_table" },
+    ]);
   });
 
   test("setMetadata handles action without columns", async () => {
@@ -430,61 +576,334 @@ suite("BigQueryDbAdapter", () => {
     ).to.equal("catalog overview");
   });
 
-  test("search() filters out tables whose metadata is not found", async () => {
-    const projectId = "project1";
-    const liveSchema = "live_schema";
-    const deletedSchema = "deleted_schema";
-    const tableName = "table1";
+  test("setMetadata skips BigQuery table.setMetadata when only Knowledge Catalog metadata is set", async () => {
+    const capturedRequests: IUpdateEntryRequest[] = [];
+    let bigQuerySetMetadataCalled = false;
+    const mockCatalogClient: ICatalogClient = {
+      updateEntry: (async (req: IUpdateEntryRequest) => {
+        capturedRequests.push(req);
+        return [{}];
+      }) as ICatalogClient["updateEntry"],
+      getEntry: (async () => [{}]) as ICatalogClient["getEntry"],
+    };
 
     const mockBigQuery: any = {
-      createQueryStream: () => {
-        const stream = new EventEmitter();
-        process.nextTick(() => {
-          stream.emit("data", {
-            table_catalog: projectId,
-            table_schema: liveSchema,
-            table_name: tableName,
-          });
-          stream.emit("data", {
-            table_catalog: projectId,
-            table_schema: deletedSchema,
-            table_name: tableName,
-          });
-          stream.emit("end");
-        });
-        return stream;
-      },
-      dataset: (schema: string) => ({
-        table: (name: string) => ({
-          getMetadata: () => {
-            if (schema === deletedSchema) {
-              return Promise.reject({ errors: [{ reason: "notFound" }] });
-            }
-            return Promise.resolve([
+      dataset: () => ({
+        table: () => ({
+          getMetadata: () =>
+            Promise.resolve([
               {
-                type: "TABLE",
-                tableReference: { projectId, datasetId: schema, tableId: name },
-                schema: { fields: [{ name: "col1", type: "STRING" }] },
-                lastModifiedTime: "123456789",
+                location: "us-central1",
+                schema: { fields: [] },
               },
-            ]);
+            ]),
+          setMetadata: () => {
+            bigQuerySetMetadataCalled = true;
+            return Promise.resolve([]);
           },
         }),
       }),
     };
 
-    const credentials = dataform.BigQuery.create({ projectId, location: "US" });
+    const credentials = dataform.BigQuery.create({ projectId: "p", location: "US" });
     const adapter = new BigQueryDbAdapter(credentials, {
+      concurrencyLimit: 1,
       clientProvider: () => mockBigQuery,
+      knowledgeCatalogMetadataWriter: new KnowledgeCatalogMetadataWriter(credentials, {
+        clientProvider: () => mockCatalogClient,
+      }),
     });
 
-    const result = await adapter.search("schema");
+    await adapter.setMetadata(
+      dataform.ExecutionAction.create({
+        target: { database: "db", schema: "sch", name: "tab" },
+        actionDescriptor: {
+          metadata: {
+            overview: "catalog-only overview",
+          },
+        },
+      }),
+    );
+    await adapter.drainMetadataWrites();
 
-    expect(result.length).to.equal(1);
-    expect(result[0].target).to.eql({
-      database: projectId,
-      schema: liveSchema,
-      name: tableName,
+    expect(bigQuerySetMetadataCalled).to.equal(false);
+    expect(capturedRequests.length).to.equal(1);
+    expect(
+      capturedRequests[0].entry?.aspects?.[OVERVIEW_ASPECT_KEY]?.data?.fields?.content?.stringValue,
+    ).to.equal("catalog-only overview");
+  });
+
+  test("setMetadata distinguishes flat column from nested column when flat column is listed first", async () => {
+    const schema = await setMetadataAndCaptureSchema(
+      [
+        { name: "userssn", type: "STRING" },
+        { name: "user", type: "RECORD", fields: [{ name: "ssn", type: "STRING" }] },
+      ],
+      [
+        { path: ["userssn"], description: "flat column" },
+        { path: ["user"], description: "user record" },
+        {
+          path: ["user", "ssn"],
+          description: "nested column",
+          bigqueryPolicyTags: [TEST_POLICY_TAG],
+        },
+      ],
+    );
+
+    expect(schema).to.deep.equal([
+      { name: "userssn", type: "STRING", description: "flat column" },
+      {
+        name: "user",
+        type: "RECORD",
+        description: "user record",
+        fields: [
+          {
+            name: "ssn",
+            type: "STRING",
+            description: "nested column",
+            policyTags: { names: [TEST_POLICY_TAG] },
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("setMetadata distinguishes flat column from nested column when nested column is listed first", async () => {
+    const schema = await setMetadataAndCaptureSchema(
+      [
+        { name: "userssn", type: "STRING" },
+        { name: "user", type: "RECORD", fields: [{ name: "ssn", type: "STRING" }] },
+      ],
+      [
+        {
+          path: ["user", "ssn"],
+          description: "nested column",
+          bigqueryPolicyTags: [TEST_POLICY_TAG],
+        },
+        { path: ["userssn"], description: "flat column" },
+      ],
+    );
+
+    expect(schema).to.deep.equal([
+      { name: "userssn", type: "STRING", description: "flat column" },
+      {
+        name: "user",
+        type: "RECORD",
+        fields: [
+          {
+            name: "ssn",
+            type: "STRING",
+            description: "nested column",
+            policyTags: { names: [TEST_POLICY_TAG] },
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("setMetadata distinguishes nested columns with different segment boundaries", async () => {
+    const schema = await setMetadataAndCaptureSchema(
+      [
+        { name: "ab", type: "RECORD", fields: [{ name: "c", type: "STRING" }] },
+        { name: "a", type: "RECORD", fields: [{ name: "bc", type: "STRING" }] },
+      ],
+      [
+        { path: ["ab", "c"], description: "ab.c desc", bigqueryPolicyTags: [TEST_POLICY_TAG] },
+        { path: ["a", "bc"], description: "a.bc desc", bigqueryPolicyTags: [OTHER_POLICY_TAG] },
+      ],
+    );
+
+    expect(schema).to.deep.equal([
+      {
+        name: "ab",
+        type: "RECORD",
+        fields: [
+          {
+            name: "c",
+            type: "STRING",
+            description: "ab.c desc",
+            policyTags: { names: [TEST_POLICY_TAG] },
+          },
+        ],
+      },
+      {
+        name: "a",
+        type: "RECORD",
+        fields: [
+          {
+            name: "bc",
+            type: "STRING",
+            description: "a.bc desc",
+            policyTags: { names: [OTHER_POLICY_TAG] },
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("setMetadata applies a record description and nested field policy tags", async () => {
+    const schema = await setMetadataAndCaptureSchema(
+      [{ name: "user", type: "RECORD", fields: [{ name: "ssn", type: "STRING" }] }],
+      [
+        { path: ["user"], description: "user record" },
+        {
+          path: ["user", "ssn"],
+          description: "nested ssn",
+          bigqueryPolicyTags: [TEST_POLICY_TAG],
+        },
+      ],
+    );
+
+    expect(schema).to.deep.equal([
+      {
+        name: "user",
+        type: "RECORD",
+        description: "user record",
+        fields: [
+          {
+            name: "ssn",
+            type: "STRING",
+            description: "nested ssn",
+            policyTags: { names: [TEST_POLICY_TAG] },
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("setMetadata ignores a column descriptor without a path", async () => {
+    const schema = await setMetadataAndCaptureSchema(
+      [{ name: "id", type: "INTEGER" }],
+      [
+        { description: "missing path", bigqueryPolicyTags: [TEST_POLICY_TAG] },
+        { path: ["id"], description: "id desc" },
+      ],
+    );
+
+    expect(schema).to.deep.equal([{ name: "id", type: "INTEGER", description: "id desc" }]);
+  });
+
+  suite("executeRaw", () => {
+    interface IFakePage {
+      rows: any[];
+      apiResponse?: any;
+    }
+
+    /**
+     * A fake BigQuery client that answers a query with the first page and the requests for its
+     * next pages with the following ones. It records the arguments of every call.
+     */
+    function fakeBigQueryReturning(pages: IFakePage[]) {
+      const queryArguments: any[][] = [];
+      const nextPageOptions: any[] = [];
+      let pagesReturned = 0;
+      const job = {
+        getQueryResults: async (options: any): Promise<any[]> => {
+          nextPageOptions.push(options);
+          return nextAnswer();
+        },
+      };
+      function nextAnswer(): any[] {
+        const page = pages[pagesReturned++];
+        const nextPage =
+          pagesReturned < pages.length ? { job, pageToken: `page-${pagesReturned}` } : null;
+        return [page.rows, nextPage, page.apiResponse ?? {}];
+      }
+      const client: any = {
+        query: async (...args: any[]): Promise<any[]> => {
+          queryArguments.push(args);
+          return nextAnswer();
+        },
+      };
+      return { client, queryArguments, nextPageOptions };
+    }
+
+    function adapterFor(client: any) {
+      return new BigQueryDbAdapter(dataform.BigQuery.create({ projectId: "p", location: "US" }), {
+        clientProvider: () => client,
+      });
+    }
+
+    const row = (value: string) => ({ f: [{ v: value }] });
+
+    test("passes rowLimit to the query and asks the client for a single page", async () => {
+      const fake = fakeBigQueryReturning([{ rows: [row("1"), row("2")] }]);
+
+      const result = await adapterFor(fake.client).executeRaw("SELECT 1", { rowLimit: 2 });
+
+      expect(result.rows).to.deep.equal([row("1"), row("2")]);
+      const [query, queryOptions] = fake.queryArguments[0];
+      expect(query.maxResults).to.equal(2);
+      expect(queryOptions).to.deep.equal({ maxResults: 2 });
+      expect(fake.nextPageOptions).to.deep.equal([]);
     });
+
+    test("waits for a query that is still running when rowLimit is set", async () => {
+      const fake = fakeBigQueryReturning([
+        { rows: [], apiResponse: { jobComplete: false } },
+        {
+          rows: [row("1"), row("2")],
+          apiResponse: { jobComplete: true, schema: { fields: [{ name: "x", type: "INTEGER" }] } },
+        },
+      ]);
+
+      const result = await adapterFor(fake.client).executeRaw("SELECT 1", { rowLimit: 2 });
+
+      expect(result.rows).to.deep.equal([row("1"), row("2")]);
+      expect(result.schema.map((field) => field.name)).to.deep.equal(["x"]);
+    });
+
+    test("fetches the next pages until rowLimit is reached", async () => {
+      const fake = fakeBigQueryReturning([
+        { rows: [row("1")], apiResponse: { schema: { fields: [{ name: "x", type: "INTEGER" }] } } },
+        { rows: [row("2"), row("3")] },
+        { rows: [row("4"), row("5")] },
+        { rows: [row("6")] },
+      ]);
+
+      const result = await adapterFor(fake.client).executeRaw("SELECT 1", { rowLimit: 4 });
+
+      expect(result.rows).to.deep.equal([row("1"), row("2"), row("3"), row("4")]);
+      expect(result.schema.map((field) => field.name)).to.deep.equal(["x"]);
+      expect(
+        fake.nextPageOptions.map(({ pageToken, maxResults }) => ({ pageToken, maxResults })),
+      ).to.deep.equal([
+        { pageToken: "page-1", maxResults: 3 },
+        { pageToken: "page-2", maxResults: 1 },
+      ]);
+    });
+
+    test("returns fewer rows than rowLimit when the query has no more", async () => {
+      const fake = fakeBigQueryReturning([{ rows: [row("1")] }, { rows: [row("2")] }]);
+
+      const result = await adapterFor(fake.client).executeRaw("SELECT 1", { rowLimit: 5 });
+
+      expect(result.rows).to.deep.equal([row("1"), row("2")]);
+    });
+
+    test("passes maximumBytesBilled to the query as a string", async () => {
+      const fake = fakeBigQueryReturning([{ rows: [] }]);
+
+      await adapterFor(fake.client).executeRaw("SELECT 1", { maximumBytesBilled: 1048576 });
+
+      expect(fake.queryArguments[0][0].maximumBytesBilled).to.equal("1048576");
+    });
+
+    for (const [description, options] of [
+      ["no options are given", undefined],
+      ["the limits are unset", {}],
+      ["the query is a dry run", { rowLimit: 2, bigquery: { dryRun: true } }],
+    ] as const) {
+      test(`lets the client fetch every page when ${description}`, async () => {
+        const fake = fakeBigQueryReturning([{ rows: [row("1")] }]);
+
+        const result = await adapterFor(fake.client).executeRaw("SELECT 1", options);
+
+        expect(result.rows).to.deep.equal([row("1")]);
+        expect(fake.queryArguments[0]).to.have.lengthOf(1);
+        expect(fake.queryArguments[0][0].maximumBytesBilled).to.equal(undefined);
+        expect(fake.nextPageOptions).to.deep.equal([]);
+      });
+    }
   });
 });

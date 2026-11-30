@@ -16,6 +16,7 @@ export interface ICompileArgs
   extends IProjectDirArgs, IProjectConfigArgs, IJsonOutputArgs, ITimeoutArgs {
   watch: boolean;
   dot: boolean;
+  mermaid: boolean;
   quiet: boolean;
   outputActions?: string[];
   outputTags?: string[];
@@ -30,12 +31,10 @@ export interface ICompileArgs
 export const outputActionsOption: INamedOption<yargs.Options, ICompileArgs> = {
   name: "output-actions",
   option: {
-    // No wildcard support: prune()'s matchPatterns() does exact matching on the
-    // action name or its fully-qualified `database.schema.name`.
     describe:
       "Filters the printed output to these actions (comma-separated or repeatable). Each entry " +
-      "is an action name or a fully-qualified database.schema.name target. The whole project " +
-      "is still compiled.",
+      "is an action name or a fully-qualified database.schema.name target, and may include '*' " +
+      "wildcards. The whole project is still compiled.",
     type: "array",
     coerce: splitCommas,
   },
@@ -79,13 +78,29 @@ export const dotOutputOption: INamedOption<yargs.Options, ICompileArgs> = {
   option: {
     describe:
       "Outputs a Graphviz DOT representation of the compiled project. Mutually exclusive with " +
-      "--json.",
+      "--json and --mermaid.",
     type: "boolean",
     default: false,
   },
   check: (argv: yargs.Arguments<ICompileArgs>) => {
     if (argv.json && argv.dot) {
       throw new Error("Arguments --json and --dot are mutually exclusive.");
+    }
+  },
+};
+
+export const mermaidOutputOption: INamedOption<yargs.Options, ICompileArgs> = {
+  name: "mermaid",
+  option: {
+    describe:
+      "Outputs a Mermaid flowchart representation of the compiled project. Mutually exclusive " +
+      "with --json and --dot.",
+    type: "boolean",
+    default: false,
+  },
+  check: (argv: yargs.Arguments<ICompileArgs>) => {
+    if (argv.mermaid && (argv.json || argv.dot)) {
+      throw new Error("Argument --mermaid is mutually exclusive with --json and --dot.");
     }
   },
 };
@@ -125,6 +140,7 @@ export const verboseOption: INamedOption<yargs.Options, ICompileArgs> = {
 export const compileOptions: Array<INamedOption<yargs.Options, ICompileArgs>> = [
   jsonOutputOption,
   dotOutputOption,
+  mermaidOutputOption,
   verboseOption,
   quietCompileOption,
   watchOption,

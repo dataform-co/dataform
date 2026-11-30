@@ -9,12 +9,16 @@ import { createLineageEmitter as createLineageEmitterFromFactory } from "df/cli/
 import { prettyJsonStringify } from "df/cli/api/utils";
 import { buildDryRunValidationQueries } from "df/cli/api/utils/dry_run_validation";
 import {
+  buildOnlyOption,
   dryRunOption,
   executionTimeoutOption,
+  fullRefreshOption,
   IRunArgs,
+  overrideProtectedOption,
   runOptions,
+  runTestsOption,
 } from "df/cli/commands/run_options";
-import { assertProjectDirExists, jsonOutputOption, projectDirOption } from "df/cli/common_options";
+import { assertProjectDirExists, projectDirOption } from "df/cli/common_options";
 import {
   Logger,
   print,
@@ -27,9 +31,13 @@ import {
 } from "df/cli/console";
 import { ProjectConfigOptions } from "df/cli/project_config_options";
 import { setSignalHandler } from "df/cli/signals";
-import { actuallyResolve, compiledGraphHasErrors } from "df/cli/util";
+import {
+  actuallyResolve,
+  compiledGraphHasErrors,
+  warnAboutSetDatasetIdWithoutLocation,
+} from "df/cli/util";
 import { ICommand } from "df/cli/yargswrapper";
-import { targetAsReadableString } from "df/core/targets";
+import { targetAsReadableString, targetStringifier } from "df/core/targets";
 import { dataform } from "df/protos/ts";
 
 // Maximum time to wait for outstanding lineage emissions to complete before
@@ -37,6 +45,52 @@ import { dataform } from "df/protos/ts";
 // within this window, in-flight requests are abandoned and the run status is
 // unaffected.
 const LINEAGE_DRAIN_TIMEOUT_MS = 15_000;
+
+export function warnAboutOverrideProtectedFullRefresh(
+  executionGraph: dataform.IExecutionGraph,
+  compiledTables: dataform.ITable[] = [],
+) {
+  const existingTableTargets = new Set(
+    (executionGraph.warehouseState?.tables ?? [])
+      .filter((table) => table.target && table.type !== dataform.TableMetadata.Type.VIEW)
+      .map((table) => targetStringifier.stringify(table.target!)),
+  );
+
+  const incrementalActions = (executionGraph.actions ?? []).filter(
+    (action) =>
+      action.type === "table" &&
+      action.tableType === "incremental" &&
+      ((action.tasks?.length ?? 0) > 0 || !!action.jitCode) &&
+      !!action.target &&
+      existingTableTargets.has(targetStringifier.stringify(action.target)),
+  );
+  if (incrementalActions.length === 0) {
+    return;
+  }
+
+  const protectedTargets = new Set(
+    compiledTables
+      .filter((table) => table.protected && table.target)
+      .map((table) => targetStringifier.stringify(table.target!)),
+  );
+
+  const affectedTables = incrementalActions
+    .filter(
+      (action) => action.target && protectedTargets.has(targetStringifier.stringify(action.target)),
+    )
+    .map((action) => {
+      const name = targetAsReadableString(action.target!);
+      return `  ${name}`;
+    });
+  if (affectedTables.length === 0) {
+    return;
+  }
+
+  printWarning(
+    `Warning: --${fullRefreshOption.name} and --${overrideProtectedOption.name} are both set. ` +
+      `The following protected incremental tables will be dropped and recreated: \n${affectedTables.join("\n")}`,
+  );
+}
 
 function createLineageEmitter(
   argv: yargs.Arguments<IRunArgs>,
@@ -54,6 +108,29 @@ function createLineageEmitter(
   });
 }
 
+export function createExecutedGraphPrinter(
+  actionsByTarget: ReadonlyMap<string, dataform.IExecutionAction>,
+  dryRun?: boolean,
+): (executedGraph: dataform.IRunResult) => void {
+  const alreadyPrintedActions = new Set<string>();
+  return (executedGraph: dataform.IRunResult) => {
+    for (const executedAction of executedGraph.actions || []) {
+      if (
+        executedAction.status === dataform.ActionResult.ExecutionStatus.RUNNING ||
+        !executedAction.target
+      ) {
+        continue;
+      }
+      const targetKey = targetStringifier.stringify(executedAction.target);
+      if (alreadyPrintedActions.has(targetKey)) {
+        continue;
+      }
+      printExecutedAction(executedAction, actionsByTarget.get(targetKey), dryRun);
+      alreadyPrintedActions.add(targetKey);
+    }
+  };
+}
+
 export const runCommand: ICommand<IRunArgs> = {
   format: `run [${projectDirOption.name}]`,
   description: "Run the dataform project.",
@@ -61,17 +138,21 @@ export const runCommand: ICommand<IRunArgs> = {
   check: [assertProjectDirExists],
   options: runOptions,
   processFn: async (argv) => {
-    const isJsonOutput = argv.json;
-    const logger = new Logger(!isJsonOutput);
+    const logger = new Logger(!argv.json);
 
-    if (isJsonOutput && !argv.dryRun) {
-      printError(
-        `For execution, the --${jsonOutputOption.name} option is only supported if the ` +
-          `--${dryRunOption.name} option is enabled`,
+    if (argv.buildOnly && argv.dryRun) {
+      printWarning(
+        `Note: --${dryRunOption.name} is ignored because --${buildOnlyOption.name} is set`,
       );
-      return 1;
     }
-    if (!isJsonOutput && argv.timeout != null && argv.executionTimeout == null) {
+
+    if (argv.buildOnly && argv.runTests) {
+      printWarning(
+        `Note: --${runTestsOption.name} is ignored because --${buildOnlyOption.name} is set`,
+      );
+    }
+
+    if (argv.timeout != null && argv.executionTimeout == null) {
       printWarning(
         "Note: --timeout only bounds project compilation. " +
           "For a whole-run wall-clock deadline, use --execution-timeout.\n",
@@ -94,7 +175,6 @@ export const runCommand: ICommand<IRunArgs> = {
     const readCredentials = credentials.read(actuallyResolve(argv.projectDir, argv.credentials));
     const defaultLocation = compiledGraph.projectConfig?.defaultLocation ?? undefined;
     if (
-      !isJsonOutput &&
       defaultLocation &&
       readCredentials.location &&
       defaultLocation.toLowerCase() !== readCredentials.location.toLowerCase()
@@ -105,12 +185,14 @@ export const runCommand: ICommand<IRunArgs> = {
           `new datasets will use "${defaultLocation}".\n`,
       );
     }
+    const location = defaultLocation || readCredentials.location || undefined;
 
     const dbadapter = new BigQueryDbAdapter(readCredentials);
     const executionGraph = await build(
       compiledGraph,
       {
         fullRefresh: argv.fullRefresh,
+        overrideProtected: argv.overrideProtected,
         actions: argv.actions,
         includeDependencies: argv.includeDeps,
         includeDependents: argv.includeDependents,
@@ -132,23 +214,31 @@ export const runCommand: ICommand<IRunArgs> = {
       return 1;
     }
 
-    if (
-      argv.dryRun &&
-      isJsonOutput &&
-      // Skip the early graph print when JiT actions are present: their compiled
-      // SQL is only produced once the Runner triggers JiT compilation, so falling
-      // through ensures the JSON dry-run output includes the generated SQL rather
-      // than the raw jitCode.
-      !executionGraph.actions.some((action) => !!action.jitCode)
-    ) {
-      printExecutionGraph(executionGraph, isJsonOutput);
+    if (argv.fullRefresh && argv.overrideProtected) {
+      warnAboutOverrideProtectedFullRefresh(executionGraph, compiledGraph.tables);
+    }
+
+    if (argv.buildOnly) {
+      if (executionGraph.actions.some((action) => !!action.jitCode)) {
+        printWarning(`Note: with --${buildOnlyOption.name}, JiT actions are not compiled`);
+      }
+      printExecutionGraph(executionGraph, argv.json);
       return 0;
     }
 
     if (argv.runTests) {
       logger.log(`Running ${compiledGraph.tests.length} unit tests...\n`);
       const testResults = await test(dbadapter, compiledGraph.tests, argv.jobLabels);
-      testResults.forEach((testResult) => printTestResult(testResult));
+      if (!argv.json) {
+        testResults.forEach((testResult) => printTestResult(testResult));
+      } else {
+        testResults
+          .filter((testResult) => !testResult.successful)
+          .forEach((testResult) => {
+            printError(`${testResult.name}: failed`);
+            testResult.messages?.forEach((message) => printError(message, 1));
+          });
+      }
       if (testResults.some((testResult) => !testResult.successful)) {
         printError("\nUnit tests did not pass; aborting run.");
         return 1;
@@ -169,13 +259,24 @@ export const runCommand: ICommand<IRunArgs> = {
       bigqueryOptions = { ...bigqueryOptions, labels: argv.jobLabels };
     }
 
-    const actionsByName = new Map<string, dataform.IExecutionAction>();
+    const actionsByTarget = new Map<string, dataform.IExecutionAction>();
     executionGraph.actions.forEach((action) => {
-      actionsByName.set(targetAsReadableString(action.target), action);
+      if (action.target) {
+        actionsByTarget.set(targetStringifier.stringify(action.target), action);
+      }
     });
 
-    if (actionsByName.size === 0) {
-      logger.log("No actions to run.\n");
+    if (actionsByTarget.size === 0) {
+      if (argv.json) {
+        print(
+          prettyJsonStringify({
+            status: dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+            actions: [],
+          }),
+        );
+      } else {
+        logger.log("No actions to run.\n");
+      }
       return 0;
     }
 
@@ -204,50 +305,29 @@ export const runCommand: ICommand<IRunArgs> = {
     // The first Ctrl+C cancels the run gracefully; a second one exits immediately.
     setSignalHandler("SIGINT", () => runner.cancel());
 
-    const alreadyPrintedActions = new Set<string>();
+    const printExecutedGraph = createExecutedGraphPrinter(actionsByTarget, argv.dryRun);
 
-    const printExecutedGraph = (executedGraph: dataform.IRunResult) => {
-      executedGraph.actions
-        .filter(
-          (actionResult) => actionResult.status !== dataform.ActionResult.ExecutionStatus.RUNNING,
-        )
-        .filter(
-          (executedAction) =>
-            !alreadyPrintedActions.has(targetAsReadableString(executedAction.target)),
-        )
-        .forEach((executedAction) => {
-          printExecutedAction(
-            executedAction,
-            actionsByName.get(targetAsReadableString(executedAction.target)),
-            argv.dryRun,
-          );
-          alreadyPrintedActions.add(targetAsReadableString(executedAction.target));
-        });
-    };
-
-    if (!isJsonOutput) {
+    if (!argv.json) {
       runner.onChange(printExecutedGraph);
     }
     const runResult = await runner.result();
     if (lineageEmitter) {
       await lineageEmitter.drain(LINEAGE_DRAIN_TIMEOUT_MS);
     }
-    if (!isJsonOutput) {
+    if (argv.json) {
+      print(prettyJsonStringify(runResult));
+    } else {
       printExecutedGraph(runResult);
     }
-    if (isJsonOutput) {
-      print(prettyJsonStringify(runResult));
-    }
-    if (!isJsonOutput) {
-      if (runResult.status === dataform.RunResult.ExecutionStatus.TIMED_OUT) {
-        const executionTimeoutMillis = argv.executionTimeout;
-        const suffix = executionTimeoutMillis
-          ? ` after ${executionTimeoutMillis / 1000} seconds (--${executionTimeoutOption.name})`
-          : "";
-        printError(`Run timed out${suffix}.`);
-      } else if (runResult.status === dataform.RunResult.ExecutionStatus.CANCELLED) {
-        printError("Run cancelled.");
-      }
+    warnAboutSetDatasetIdWithoutLocation(executionGraph.actions, location);
+    if (runResult.status === dataform.RunResult.ExecutionStatus.TIMED_OUT) {
+      const executionTimeoutMillis = argv.executionTimeout;
+      const suffix = executionTimeoutMillis
+        ? ` after ${executionTimeoutMillis / 1000} seconds (--${executionTimeoutOption.name})`
+        : "";
+      printError(`Run timed out${suffix}.`);
+    } else if (runResult.status === dataform.RunResult.ExecutionStatus.CANCELLED) {
+      printError("Run cancelled.");
     }
     return runResult.status === dataform.RunResult.ExecutionStatus.SUCCESSFUL ? 0 : 1;
   },

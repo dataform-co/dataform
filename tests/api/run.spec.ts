@@ -938,6 +938,55 @@ suite("@dataform/api/run", () => {
       status: "FAILED",
     });
   });
+
+  test("calls setMetadata for a table with only Knowledge Catalog metadata and drains writes after status", async () => {
+    const METADATA_ONLY_GRAPH = dataform.ExecutionGraph.create({
+      projectConfig: {
+        warehouse: "bigquery",
+        defaultDatabase: "database",
+        defaultSchema: "foo",
+        assertionSchema: "bar",
+        defaultLocation: "US",
+      },
+      runConfig: {
+        timeoutMillis: 100,
+      },
+      warehouseState: {
+        tables: [],
+      },
+      actions: [
+        {
+          tasks: [{ type: "statement", statement: "some statement" }],
+          type: "table",
+          target: { schema: "schema1", name: "target1" },
+          actionDescriptor: {
+            metadata: { overview: "catalog overview" },
+          },
+          tableType: "table",
+          dependencyTargets: [],
+        },
+      ],
+    });
+    const mockedDbAdapter = mock(BigQueryDbAdapter);
+    when(mockedDbAdapter.schemas(anything())).thenResolve(["schema1"]);
+    when(mockedDbAdapter.execute(anything(), anything())).thenResolve({
+      rows: [],
+      metadata: {},
+    });
+    when(mockedDbAdapter.setMetadata(anything())).thenResolve();
+    when(mockedDbAdapter.drainMetadataWrites()).thenCall(async () => {
+      // Wait longer than timeoutMillis to verify the execution timer was already cleared.
+      await sleep(150);
+    });
+
+    const result = await new Runner(instance(mockedDbAdapter), METADATA_ONLY_GRAPH)
+      .execute()
+      .result();
+
+    expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    verify(mockedDbAdapter.setMetadata(anything())).once();
+    verify(mockedDbAdapter.drainMetadataWrites()).once();
+  });
 });
 
 function cleanTiming(runResult: dataform.IRunResult) {

@@ -6,7 +6,7 @@ import {
   verifyObjectMatchesProto,
   VerifyProtoErrorBehaviour,
 } from "df/common/protos";
-import { Action, ActionProto, ILegacyTableConfig, TableType } from "df/core/actions";
+import { Action, ActionProto, ILegacyTableConfig } from "df/core/actions";
 import { AContextable, Assertion, AssertionContext } from "df/core/actions/assertion";
 import { DataPreparation, DataPreparationContext } from "df/core/actions/data_preparation";
 import { Declaration } from "df/core/actions/declaration";
@@ -32,6 +32,18 @@ const DEFAULT_CONFIG = {
   assertionSchema: "dataform_assertions",
 };
 
+/** @internal Exported only for `core/main.ts` and repository documentation tooling. */
+export const SESSION_GLOBAL_METHODS = [
+  "publish",
+  "operate",
+  "assert",
+  "declare",
+  "test",
+  "notebook",
+  "getContents",
+  "jitData",
+] as const;
+
 /**
  * Contains methods that are published globally, so can be invoked anywhere in the `/definitions`
  * folder of a Dataform project.
@@ -40,8 +52,7 @@ export class Session {
   public rootDir: string;
 
   /**
-   * Stores the Dataform project configuration of the current Dataform project. Can be accessed via
-   * the `dataform` global variable.
+   * Read-only access to the resolved project configuration, including custom variables (`dataform.projectConfig.vars`).
    *
    * Example:
    *
@@ -102,7 +113,10 @@ export class Session {
     return new CompilationSql(this.projectConfig, dataformCoreVersion);
   }
 
-  public getContents(filePath: string): string {
+  /**
+   * Reads a `.md` file inside the project directory (resolved relative to the caller file) and returns its contents as a string for `description` fields.
+   */
+  public getContents(relativeMdPath: string): string {
     const callerFile = utils.getCallerFile(this.rootDir);
     const callerDir = Path.dirName(callerFile);
     const rootDir = Path.toPosixPath(this.rootDir);
@@ -110,21 +124,24 @@ export class Session {
     // none for drive-letter paths (C:/...). Path.join and Path.normalize strip them.
     const rootPrefix = /^\/*/.exec(rootDir)[0];
     const absolutePath =
-      rootPrefix + Path.normalize(Path.join(rootDir.slice(rootPrefix.length), callerDir, filePath));
+      rootPrefix +
+      Path.normalize(Path.join(rootDir.slice(rootPrefix.length), callerDir, relativeMdPath));
 
     if (!Path.startsWithPath(absolutePath, rootDir)) {
-      throw new Error(`Cannot read "${filePath}": path resolves outside the project directory.`);
+      throw new Error(
+        `Cannot read "${relativeMdPath}": path resolves outside the project directory.`,
+      );
     }
 
     let module: any;
     try {
       module = utils.nativeRequire(absolutePath);
     } catch {
-      throw new Error(`Cannot read "${filePath}": file not found.`);
+      throw new Error(`Cannot read "${relativeMdPath}": file not found.`);
     }
 
     if (!module || typeof module.contents !== "string") {
-      throw new Error(`Cannot read "${filePath}": only .md files are supported.`);
+      throw new Error(`Cannot read "${relativeMdPath}": only .md files are supported.`);
     }
     return module.contents;
   }
@@ -153,7 +170,7 @@ export class Session {
     ];
   }) {
     const { sqlxConfig } = actionOptions;
-    if (!sqlxConfig.filename) {
+    if (!sqlxConfig.filename && !sqlxConfig.fileName) {
       sqlxConfig.filename = utils.getCallerFile(this.rootDir);
     }
     const actionType = this.processSqlxConfig(actionOptions);
@@ -259,7 +276,7 @@ export class Session {
     hasPostOperations?: boolean;
   }) {
     const { sqlxConfig } = actionOptions;
-    if (!sqlxConfig.filename) {
+    if (!sqlxConfig.filename && !sqlxConfig.fileName) {
       sqlxConfig.filename = utils.getCallerFile(this.rootDir);
     }
     const actionType = this.processSqlxConfig(actionOptions);
@@ -356,17 +373,11 @@ export class Session {
     if (resolved instanceof Declaration) {
       return resolved.getTarget();
     }
-    const target = resolved.getTarget();
-    return {
-      ...target,
-      database: target.database && this.finalizeDatabase(target.database),
-      schema: this.finalizeSchema(target.schema),
-      name: this.finalizeName(target.name),
-    };
+    return this.finalizeTarget(resolved.getTarget());
   }
 
   /**
-   * Defines a SQL operation.
+   * Creates an `operations` action. Returns an `Operation` builder (`.queries(ctx => ...)`).
    *
    * Available only in the `/definitions` directory.
    *
@@ -374,17 +385,21 @@ export class Session {
    */
   public operate(
     name: string,
-    queryOrConfig?:
+    queriesOrConfig?:
       Contextable<IActionContext, string | string[]> | dataform.ActionConfig.OperationConfig,
   ): Operation {
     const filename = utils.getCallerFile(this.rootDir);
     let operation: Operation;
-    if (!!queryOrConfig && typeof queryOrConfig === "object") {
-      operation = new Operation(this, { name, filename, ...queryOrConfig });
+    if (!!queriesOrConfig && typeof queriesOrConfig === "object") {
+      operation = new Operation(this, {
+        name,
+        ...(!(queriesOrConfig as any).fileName ? { filename } : {}),
+        ...queriesOrConfig,
+      });
     } else {
       operation = new Operation(this, { name, filename });
-      if (queryOrConfig) {
-        operation.queries(queryOrConfig as AContextable<string>);
+      if (queriesOrConfig) {
+        operation.queries(queriesOrConfig as AContextable<string>);
       }
     }
     this.actions.push(operation);
@@ -392,11 +407,11 @@ export class Session {
   }
 
   /**
-   * Creates a table, view, or incremental table.
+   * Creates a `table`, `view` (default if `type` is omitted), or `incremental` action. Returns a `Table`, `View`, or `IncrementalTable` builder (`.query(ctx => ...)`).
    *
    * Available only in the `/definitions` directory.
    *
-   * @see [Operation](Operation) for examples on how to make tables.
+   * @see [Table](Table) for examples on how to make tables.
    * @see [View](View) for examples on how to make views.
    * @see [IncrementalTable](IncrementalTable) for examples on how to make incremental tables.
    */
@@ -421,17 +436,23 @@ export class Session {
     });
     if (!!queryOrConfig) {
       if (typeof queryOrConfig === "object") {
+        const defaultFilename = !queryOrConfig.fileName ? { filename } : {};
         if (queryOrConfig?.type === "view" || queryOrConfig.type === undefined) {
-          newTable = new View(this, { type: "view", name, filename, ...queryOrConfig });
+          newTable = new View(this, { type: "view", name, ...defaultFilename, ...queryOrConfig });
         } else if (queryOrConfig?.type === "incremental") {
           newTable = new IncrementalTable(this, {
             type: "incremental",
             name,
-            filename,
+            ...defaultFilename,
             ...queryOrConfig,
           });
         } else if (queryOrConfig?.type === "table") {
-          newTable = new Table(this, { type: "table", name, filename, ...queryOrConfig });
+          newTable = new Table(this, {
+            type: "table",
+            name,
+            ...defaultFilename,
+            ...queryOrConfig,
+          });
         } else {
           throw Error(`Unrecognized table type: ${queryOrConfig.type}`);
         }
@@ -445,7 +466,7 @@ export class Session {
   }
 
   /**
-   * Adds a Dataform assertion the compiled graph.
+   * Creates an `assertion` action. Returns an `Assertion` builder (`.query(ctx => ...)`).
    *
    * Available only in the `/definitions` directory.
    *
@@ -461,7 +482,11 @@ export class Session {
     const filename = utils.getCallerFile(this.rootDir);
     let assertion: Assertion;
     if (!!queryOrConfig && typeof queryOrConfig === "object") {
-      assertion = new Assertion(this, { name, filename, ...queryOrConfig });
+      assertion = new Assertion(this, {
+        name,
+        ...(!(queryOrConfig as any).fileName ? { filename } : {}),
+        ...queryOrConfig,
+      });
     } else {
       assertion = new Assertion(this, { name, filename });
       if (queryOrConfig) {
@@ -473,7 +498,7 @@ export class Session {
   }
 
   /**
-   * Declares the dataset as a Dataform data source.
+   * Declares an external data source (`{ database?, schema?, name, description?, columns? }`).
    *
    * Available only in the `/definitions` directory.
    *
@@ -498,7 +523,7 @@ export class Session {
   }
 
   /**
-   * Creates a Test action.
+   * Creates a unit test action (`.dataset(target).input(refName, sql).expect(sql)`).
    *
    * Available only in the `/definitions` directory.
    *
@@ -518,7 +543,7 @@ export class Session {
   }
 
   /**
-   * Creates a Notebook action.
+   * Creates a `Notebook` action (`{ name?, filename, location?, project?, dependencyTargets?, tags?, disabled?, description? }`).
    *
    * Available only in the `/definitions` directory.
    *
@@ -531,12 +556,15 @@ export class Session {
     return notebook;
   }
 
-  public jitData(key: string, data: unknown): void {
+  /**
+   * Registers structured data in `CompiledGraph.jitData` for Just-in-Time (JiT) compilation workflows.
+   */
+  public jitData(key: string, value: unknown): void {
     if (this.jitContextData.fields[key] !== undefined) {
       throw new Error(`JiT context data with key ${key} already exists.`);
     }
 
-    this.jitContextData.fields[key] = unknownToValue(data);
+    this.jitContextData.fields[key] = unknownToValue(value);
   }
   public compileError(err: Error | string, path?: string, actionTarget?: dataform.ITarget) {
     const fileName =
@@ -599,13 +627,14 @@ export class Session {
       ),
       graphErrors: this.graphErrors,
       dataformCoreVersion,
-      targets: this.actions.map((action) => action.getTarget()),
       jitData: this.jitContextData,
     });
 
     if (this.projectConfig.includeTestsInCompiledGraph) {
       this.addTestsToCompiledGraph(this.actions);
     }
+
+    this.checkPropertyGraphTargetsHaveDataset(compiledGraph.propertyGraphs);
 
     this.fullyQualifyDependencies(
       [].concat(
@@ -633,6 +662,19 @@ export class Session {
     );
 
     this.removeNonUniqueActionsFromCompiledGraph(compiledGraph);
+
+    compiledGraph.targets = []
+      .concat(
+        compiledGraph.tables,
+        compiledGraph.assertions,
+        compiledGraph.operations,
+        compiledGraph.declarations,
+        compiledGraph.notebooks,
+        compiledGraph.dataPreparations,
+        compiledGraph.propertyGraphs,
+        compiledGraph.tests,
+      )
+      .map((action) => action.target);
 
     this.finalizePropertyGraphs();
 
@@ -678,6 +720,15 @@ export class Session {
     return `${this.getTablePrefixWithUnderscore()}${name}`;
   }
 
+  public finalizeTarget(target: dataform.ITarget): dataform.Target {
+    return dataform.Target.create({
+      ...target,
+      database: target.database ? this.finalizeDatabase(target.database) : undefined,
+      schema: target.schema ? this.finalizeSchema(target.schema) : undefined,
+      name: target.name ? this.finalizeName(target.name) : undefined,
+    });
+  }
+
   private getDatabaseSuffixWithUnderscore() {
     return !!this.projectConfig.databaseSuffix ? `_${this.projectConfig.databaseSuffix}` : "";
   }
@@ -709,6 +760,22 @@ export class Session {
     });
 
     return compiledChunks;
+  }
+
+  // Unlike other actions, property graphs have no fallback for a missing dataset: without one the
+  // generated `CREATE PROPERTY GRAPH` DDL is invalid.
+  private checkPropertyGraphTargetsHaveDataset(propertyGraphs: dataform.IPropertyGraph[]) {
+    propertyGraphs.forEach((propertyGraph) => {
+      if (!propertyGraph.target?.schema) {
+        this.compileError(
+          new Error(
+            "Property graph targets must have a dataset. Set defaultDataset in workflow_settings.yaml or a deployment target in the graph definition.",
+          ),
+          propertyGraph.fileName,
+          propertyGraph.target,
+        );
+      }
+    });
   }
 
   private fullyQualifyDependencies(actions: ActionProto[]) {
@@ -797,15 +864,10 @@ export class Session {
     );
 
     actions.forEach((action) => {
-      newTargetByOriginalTarget.set(targetStringifier.stringify(action.target), {
-        ...action.target,
-        database:
-          action.target.database &&
-          `${action.target.database}${this.getDatabaseSuffixWithUnderscore()}`,
-        schema: this.finalizeSchema(action.target.schema),
-        name: `${this.getTablePrefixWithUnderscore()}${action.target.name}`,
-      });
-      action.target = newTargetByOriginalTarget.get(targetStringifier.stringify(action.target));
+      const originalTargetKey = targetStringifier.stringify(action.target);
+      const updatedTarget = this.finalizeTarget(action.target);
+      newTargetByOriginalTarget.set(originalTargetKey, updatedTarget);
+      action.target = updatedTarget;
     });
 
     // Fix up dependencies in case those dependencies' names have changed.

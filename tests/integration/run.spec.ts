@@ -280,6 +280,8 @@ integrationSuite("@dataform/integration/run", { parallel: true }, ({ before, aft
         expect(genericAspect?.data?.fields?.type?.stringValue).to.equal(
           expectedMetadata.expectedCatalogGeneric.type,
         );
+      } else {
+        expect(genericAspect).to.equal(undefined);
       }
     }
   });

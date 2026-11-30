@@ -1,12 +1,17 @@
 import { expect } from "chai";
+import Long from "long";
 
 import {
   formatBytesInHumanReadableFormat,
+  formatDatasetWarehouseState,
   formatExecutionSuffix,
   validateIcebergConfigBucketName,
   validateIcebergConfigTableFolderRoot,
   validateIcebergConfigTableFolderSubpath,
+  validateLakehouseConfigField,
+  warnAboutSetDatasetIdWithoutLocation,
 } from "df/cli/util";
+import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
 
 suite("format execution suffix", () => {
@@ -166,5 +171,172 @@ suite("Iceberg Config Validation", () => {
     test('invalidates subpaths containing ".."', () => {
       expect(() => validateIcebergConfigTableFolderSubpath("subp..ath")).to.throw("Invalid input.");
     });
+  });
+});
+
+suite("Lakehouse Config Validation", () => {
+  suite("validateLakehouseConfigField", () => {
+    test("valid catalog and namespace values do not throw errors", () => {
+      expect(() => validateLakehouseConfigField("my_catalog", "catalog")).to.not.throw();
+      expect(() => validateLakehouseConfigField("my-rest-catalog-1", "catalog")).to.not.throw();
+      expect(() => validateLakehouseConfigField("MyNamespace_123", "namespace")).to.not.throw();
+      expect(() => validateLakehouseConfigField("  my_catalog  ", "catalog")).to.not.throw();
+      expect(() => validateLakehouseConfigField("a", "namespace")).to.not.throw();
+    });
+
+    test("rejects empty and whitespace-only values", () => {
+      expect(() => validateLakehouseConfigField("", "catalog")).to.throw(
+        "Lakehouse catalog cannot be empty.",
+      );
+      expect(() => validateLakehouseConfigField("   ", "catalog")).to.throw(
+        "Lakehouse catalog cannot be empty.",
+      );
+      expect(() => validateLakehouseConfigField("\t\n", "namespace")).to.throw(
+        "Lakehouse namespace cannot be empty.",
+      );
+    });
+
+    test("rejects values containing periods", () => {
+      expect(() => validateLakehouseConfigField("my.catalog", "catalog")).to.throw(
+        "Lakehouse catalog cannot contain '.'.",
+      );
+      expect(() => validateLakehouseConfigField(".catalog", "catalog")).to.throw(
+        "Lakehouse catalog cannot contain '.'.",
+      );
+      expect(() => validateLakehouseConfigField("namespace.", "namespace")).to.throw(
+        "Lakehouse namespace cannot contain '.'.",
+      );
+      expect(() => validateLakehouseConfigField("a.b.c", "namespace")).to.throw(
+        "Lakehouse namespace cannot contain '.'.",
+      );
+    });
+  });
+});
+
+suite("formatDatasetWarehouseState", () => {
+  const timestampMillis = Long.fromNumber(Date.UTC(2026, 10, 4, 14, 8, 23));
+
+  test("returns does not exist when metadata is missing", () => {
+    expect(formatDatasetWarehouseState("table", undefined)).equals("(does not exist)");
+  });
+
+  test("formats last modified date when types match", () => {
+    expect(
+      formatDatasetWarehouseState("table", {
+        type: dataform.TableMetadata.Type.TABLE,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("incremental", {
+        type: dataform.TableMetadata.Type.TABLE,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("view", {
+        type: dataform.TableMetadata.Type.VIEW,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(last modified: 2026-11-04 14:08:23 UTC)");
+  });
+
+  test("includes old and new types when warehouse type differs from action type", () => {
+    expect(
+      formatDatasetWarehouseState("view", {
+        type: dataform.TableMetadata.Type.TABLE,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(type: table -> view, last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("table", {
+        type: dataform.TableMetadata.Type.VIEW,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(type: view -> table, last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("incremental", {
+        type: dataform.TableMetadata.Type.VIEW,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(type: view -> table, last modified: 2026-11-04 14:08:23 UTC)");
+  });
+});
+
+suite("warnAboutSetDatasetIdWithoutLocation", ({ beforeEach, afterEach }) => {
+  const originalStderrWrite = process.stderr.write;
+  let stderrOutput: string[];
+
+  beforeEach("capture stderr", () => {
+    stderrOutput = [];
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      stderrOutput.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+  });
+
+  afterEach("restore stderr", () => {
+    process.stderr.write = originalStderrWrite;
+  });
+
+  test("warns once when SET @@dataset_id is used without any location", () => {
+    warnAboutSetDatasetIdWithoutLocation(
+      [
+        {
+          target: { database: "db", schema: "schema", name: "first" },
+          tasks: [{ statement: "SET @@dataset_id = 'some_dataset';\nSELECT 1 AS id" }],
+        },
+        {
+          target: { database: "db", schema: "schema", name: "unaffected" },
+          tasks: [{ statement: "SELECT 1 AS id" }],
+        },
+        {
+          target: { database: "db", schema: "schema", name: "second" },
+          tasks: [{ statement: "SET @@dataset_id = 'some_dataset';\nSELECT 2 AS id" }],
+        },
+      ],
+      undefined,
+    );
+
+    expect(stderrOutput).to.have.length(1);
+    expect(stderrOutput[0]).to.include(
+      "Warning: SET @@dataset_id is used without a configured location.",
+    );
+    expect(stderrOutput[0]).to.include("Affected actions: db.schema.first, db.schema.second\n");
+  });
+
+  test("truncates affected actions list when more than 5 actions are affected", () => {
+    warnAboutSetDatasetIdWithoutLocation(
+      [1, 2, 3, 4, 5, 6, 7].map((i) => ({
+        target: { schema: "schema", name: `action_${i}` },
+        tasks: [{ statement: "SET @@dataset_id = 'some_dataset';\nSELECT 1 AS id" }],
+      })),
+      undefined,
+    );
+
+    expect(stderrOutput).to.have.length(1);
+    expect(stderrOutput[0]).to.include(
+      "Affected actions: schema.action_1, schema.action_2, schema.action_3, schema.action_4, " +
+        "schema.action_5 (...2 actions truncated)\n",
+    );
+  });
+
+  test("does not warn when location is set", () => {
+    warnAboutSetDatasetIdWithoutLocation(
+      [{ tasks: [{ statement: "SET @@dataset_id = 'some_dataset';\nSELECT 1 AS id" }] }],
+      "EU",
+    );
+
+    expect(stderrOutput).deep.equals([]);
+  });
+
+  test("does not warn when location is unset and SET @@dataset_id is not present in actions", () => {
+    warnAboutSetDatasetIdWithoutLocation([{ tasks: [{ statement: "SELECT 1 AS id" }] }], undefined);
+
+    expect(stderrOutput).deep.equals([]);
   });
 });
