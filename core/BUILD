@@ -128,6 +128,7 @@ ts_test_suite(
         "//testing",
         "//testing:run_core",
         "//tools/docs:core_readme_generator",
+        "//tools/docs:proto_extractor",
     ],
 )
 
@@ -160,6 +161,7 @@ ts_test_suite(
         "//:node_modules/chai",
         "//testing",
         "//tools/docs:core_readme_generator",
+        "//tools/docs:proto_extractor",
     ],
 )
 
