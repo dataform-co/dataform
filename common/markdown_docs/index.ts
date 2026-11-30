@@ -283,7 +283,8 @@ export function markdownCell(markdown: string, filePath: string, source: string)
 
 // Markdown written in a source comment is used as is, so it's checked for mistakes that markdown
 // renderers silently accept, but that change what is shown:
-// - an unpaired backtick, which turns the text up to the next backtick into code,
+// - an unpaired backtick, which turns the text up to the next backtick into code (backticks are
+//   only counted, so a double-backtick span that contains a single backtick is rejected too),
 // - an HTML-like tag outside a code span (e.g. "<job-prefix>"), which is dropped.
 export function checkInlineMarkdown(markdown: string, filePath: string, source: string): string {
   if ((markdown.match(/`/g) || []).length % 2 !== 0) {

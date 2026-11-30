@@ -19,9 +19,7 @@ ts_test_suite(
         "reference_generated_test.ts",
         "reference_links_test.ts",
     ],
-    data = [
-        "lineage.md",
-        "property_graphs.md",
+    data = glob(["*.md"]) + [
         ":reference_files",
         "//core:README.md",
         "//protos:proto_files",

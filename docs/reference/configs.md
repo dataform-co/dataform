@@ -154,8 +154,8 @@ Action config defines the contents of `actions.yaml` configuration files.
 | tags              | [string](#string)                                                                                                    | repeated | A list of user-defined tags with which the action should be labeled.                                                                                                                                                                                      |
 | disabled          | [bool](#bool)                                                                                                        |          | If set to true, this action will not be executed. However, the action can still be depended upon. Useful for temporarily turning off broken actions.                                                                                                      |
 | description       | [string](#string)                                                                                                    |          | Description of the data preparation.                                                                                                                                                                                                                      |
-| errorTable        | [ActionConfig.DataPreparationConfig.ErrorTableConfig](#dataform-ActionConfig-DataPreparationConfig-ErrorTableConfig) |          |                                                                                                                                                                                                                                                           |
-| loadMode          | [ActionConfig.LoadModeConfig](#dataform-ActionConfig-LoadModeConfig)                                                 |          |                                                                                                                                                                                                                                                           |
+| errorTable        | [ActionConfig.DataPreparationConfig.ErrorTableConfig](#dataform-ActionConfig-DataPreparationConfig-ErrorTableConfig) |          | Optional. The error table of the data preparation.                                                                                                                                                                                                        |
+| loadMode          | [ActionConfig.LoadModeConfig](#dataform-ActionConfig-LoadModeConfig)                                                 |          | Optional. How rows are loaded into the destination table. Defaults to replacing the table.                                                                                                                                                                |
 | jobLabels         | [ActionConfig.DataPreparationConfig.JobLabelsEntry](#dataform-ActionConfig-DataPreparationConfig-JobLabelsEntry)     | repeated | Optional. Key-value pairs for BigQuery job labels applied to the BigQuery job(s) executed for this data preparation. Overrides matching keys from `defaultJobLabels` in `workflow_settings.yaml`. See `defaultJobLabels` for the allowed keys and values. |
 
 <a name="dataform-ActionConfig-DataPreparationConfig-ErrorTableConfig"></a>
@@ -167,7 +167,7 @@ Action config defines the contents of `actions.yaml` configuration files.
 | name          | [string](#string) |       | The name of the error table.                            |
 | dataset       | [string](#string) |       | The dataset (schema) of the error table.                |
 | project       | [string](#string) |       | The Google Cloud project (database) of the error table. |
-| retentionDays | [int32](#int32)   |       |                                                         |
+| retentionDays | [int32](#int32)   |       | Retention of the error table, in days.                  |
 
 <a name="dataform-ActionConfig-DataPreparationConfig-JobLabelsEntry"></a>
 
@@ -317,11 +317,11 @@ Supported file formats for BigQuery tables.
 
 ### ActionConfig.LoadModeConfig
 
-| Field             | Type                                                     | Label    | Description                             |
-| ----------------- | -------------------------------------------------------- | -------- | --------------------------------------- |
-| mode              | [ActionConfig.LoadMode](#dataform-ActionConfig-LoadMode) |          |                                         |
-| incrementalColumn | [string](#string)                                        |          | Required when mode is MAXIMUM or UNIQUE |
-| uniqueKey         | [string](#string)                                        | repeated | required when mode is MERGE             |
+| Field             | Type                                                     | Label    | Description                                 |
+| ----------------- | -------------------------------------------------------- | -------- | ------------------------------------------- |
+| mode              | [ActionConfig.LoadMode](#dataform-ActionConfig-LoadMode) |          | The load mode. Defaults to `REPLACE_TABLE`. |
+| incrementalColumn | [string](#string)                                        |          | Required when mode is MAXIMUM or UNIQUE     |
+| uniqueKey         | [string](#string)                                        | repeated | required when mode is MERGE                 |
 
 <a name="dataform-ActionConfig-Metadata"></a>
 
@@ -329,10 +329,10 @@ Supported file formats for BigQuery tables.
 
 Knowledge Catalog (Dataplex) metadata for a data object. During execution, the CLI writes this metadata for tables, views, and incremental tables.
 
-| Field           | Type                                                                                      | Label | Description                                                                                                                                          |
-| --------------- | ----------------------------------------------------------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| overview        | [string](#string)                                                                         |       | A detailed description of the data object, written to Knowledge Catalog (Dataplex) (`dataplex-types.global.overview`).                               |
-| extraProperties | [google.protobuf.Struct](https://protobuf.dev/reference/protobuf/google.protobuf/#struct) |       | Extra properties of the data object, such as `generic` (`system`, `type`) written to Knowledge Catalog (Dataplex) (`dataplex-types.global.generic`). |
+| Field           | Type                                                                                      | Label | Description                                                                                                                                                 |
+| --------------- | ----------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| overview        | [string](#string)                                                                         |       | A detailed description of the data object, written to Knowledge Catalog (Dataplex) (`dataplex-types.global.overview` aspect).                               |
+| extraProperties | [google.protobuf.Struct](https://protobuf.dev/reference/protobuf/google.protobuf/#struct) |       | Extra properties of the data object, such as `generic` (`system`, `type`) written to Knowledge Catalog (Dataplex) (`dataplex-types.global.generic` aspect). |
 
 <a name="dataform-ActionConfig-NotebookConfig"></a>
 
@@ -401,7 +401,7 @@ Options for shorthand specifying assertions, useable for some table-based action
 | Field         | Type                                                                                                   | Label    | Description                                                                                                                                                                                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | uniqueKey     | [string](#string)                                                                                      | repeated | Column(s) which constitute the dataset's unique key index. If set, the resulting assertion will fail if there is more than one row in the dataset with the same values for all of these column(s).                                                                |
-| uniqueKeys    | [ActionConfig.TableAssertionsConfig.UniqueKey](#dataform-ActionConfig-TableAssertionsConfig-UniqueKey) | repeated |                                                                                                                                                                                                                                                                   |
+| uniqueKeys    | [ActionConfig.TableAssertionsConfig.UniqueKey](#dataform-ActionConfig-TableAssertionsConfig-UniqueKey) | repeated | Combinations of column(s) to assert as unique keys. Can't be set together with `uniqueKey`.                                                                                                                                                                       |
 | nonNull       | [string](#string)                                                                                      | repeated | Column(s) which may never be `NULL`. If set, the resulting assertion will fail if any row contains `NULL` values for these column(s).                                                                                                                             |
 | rowConditions | [string](#string)                                                                                      | repeated | General condition(s) which should hold true for all rows in the dataset. If set, the resulting assertion will fail if any row violates any of these condition(s).                                                                                                 |
 | dataset       | [string](#string)                                                                                      |          | Optional. The dataset (schema) in which to create the resulting assertion(s). Takes precedence over `defaultAssertionDataset` in `workflow_settings.yaml`. If neither is set, the assertion(s) are created in the same dataset as the action they are defined on. |

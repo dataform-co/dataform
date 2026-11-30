@@ -4,11 +4,19 @@ import * as fs from "fs";
 import { IProtoClass, verifyObjectMatchesProto, VerifyProtoErrorBehaviour } from "df/common/protos";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
+import { CONFIGS_REFERENCE_PATH } from "df/tools/docs/configs_reference_generator";
 
-const CONFIGS_REFERENCE_PATH = "docs/reference/configs.md";
+const DOCS_DIR = "docs";
 
-// Markdown files, other than the page itself, that link to anchors of the configs reference.
-const LINKING_DOCS = ["core/README.md", "docs/lineage.md", "docs/property_graphs.md"];
+// Markdown files, other than the pages of docs/reference, that can link to anchors of the configs
+// reference. Docs are listed at runtime, so that new ones are checked too.
+function listLinkingDocs(): string[] {
+  const docs = fs
+    .readdirSync(DOCS_DIR)
+    .filter((fileName) => fileName.endsWith(".md"))
+    .map((fileName) => `${DOCS_DIR}/${fileName}`);
+  return ["core/README.md", ...docs.sort()];
+}
 
 // Config types whose validation errors link to their section of the configs reference.
 const CONFIG_TYPES_WITH_DOCS_LINK: Array<IProtoClass<any, any>> = [
@@ -65,16 +73,25 @@ suite("docs/reference/configs.md links", () => {
     expect(linkedAnchors.filter((anchor) => !anchors.has(anchor))).to.deep.equal([]);
   });
 
-  for (const docPath of LINKING_DOCS) {
-    test(`links from ${docPath} point to existing anchors`, () => {
-      const linkedAnchors = [
-        ...fs.readFileSync(docPath, "utf8").matchAll(/reference\/configs(?:\.md)?#([\w-]+)/g),
-      ].map((match) => match[1]);
+  test("links from core/README.md and docs/*.md point to existing anchors", () => {
+    const links = listLinkingDocs().flatMap((docPath) =>
+      [...fs.readFileSync(docPath, "utf8").matchAll(/reference\/configs(?:\.md)?#([\w-]+)/g)].map(
+        (match) => ({ docPath, anchor: match[1] }),
+      ),
+    );
 
-      expect(linkedAnchors.length).to.be.greaterThan(0);
-      expect(linkedAnchors.filter((anchor) => !anchors.has(anchor))).to.deep.equal([]);
-    });
-  }
+    const linkingDocs = new Set(links.map(({ docPath }) => docPath));
+    expect([...linkingDocs]).to.include.members([
+      "core/README.md",
+      "docs/lineage.md",
+      "docs/property_graphs.md",
+    ]);
+    expect(
+      links
+        .filter(({ anchor }) => !anchors.has(anchor))
+        .map(({ docPath, anchor }) => `${docPath} -> #${anchor}`),
+    ).to.deep.equal([]);
+  });
 
   for (const configType of CONFIG_TYPES_WITH_DOCS_LINK) {
     const typeName = configType.getTypeUrl("").replace("/", "");

@@ -201,6 +201,8 @@ message ActionConfig {
     message UniqueKey {
       repeated string unique_key = 1;
     }
+    // Combinations of column(s) to assert as unique keys. Can't be set together
+    // with `uniqueKey`.
     repeated UniqueKey unique_keys = 2;
 
     // Column(s) which may never be `NULL`.
@@ -383,10 +385,11 @@ message ActionConfig {
   // the CLI writes this metadata for tables, views, and incremental tables.
   message Metadata {
     // A detailed description of the data object, written to Knowledge Catalog
-    // (Dataplex) (`dataplex-types.global.overview`).
+    // (Dataplex) (`dataplex-types.global.overview` aspect).
     string overview = 1;
     // Extra properties of the data object, such as `generic` (`system`, `type`)
-    // written to Knowledge Catalog (Dataplex) (`dataplex-types.global.generic`).
+    // written to Knowledge Catalog (Dataplex) (`dataplex-types.global.generic`
+    // aspect).
     google.protobuf.Struct extra_properties = 2;
   }
 
@@ -837,8 +840,11 @@ message ActionConfig {
     // Description of the data preparation.
     string description = 8;
 
+    // Optional. The error table of the data preparation.
     ErrorTableConfig error_table = 11;
 
+    // Optional. How rows are loaded into the destination table. Defaults to
+    // replacing the table.
     LoadModeConfig load_mode = 12;
 
     // Optional. Key-value pairs for BigQuery job labels applied to the BigQuery
@@ -857,6 +863,7 @@ message ActionConfig {
       // The Google Cloud project (database) of the error table.
       string project = 3;
 
+      // Retention of the error table, in days.
       int32 retention_days = 4;
     }
   }
@@ -875,6 +882,7 @@ message ActionConfig {
   }
 
   message LoadModeConfig {
+    // The load mode. Defaults to `REPLACE_TABLE`.
     LoadMode mode = 1;
     // Required when mode is MAXIMUM or UNIQUE
     string incremental_column = 2;

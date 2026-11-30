@@ -278,6 +278,9 @@ function extractMessageDocs(type: protobuf.Type): IProtoMessageDoc[] {
   const fields = type.fieldsArray.map((field): IProtoFieldDoc => {
     const descriptionParagraphs = splitProtoParagraphs(field.comment || "");
     if (field instanceof protobuf.MapField) {
+      // protoc names the entry after the snake_case field name. Deriving it from the camelCase
+      // name gives the same result, unless an underscore isn't followed by a lowercase letter
+      // (e.g. `a_1b`).
       const entryName = `${name}.${field.name.charAt(0).toUpperCase()}${field.name.slice(1)}Entry`;
       mapEntries.push({
         kind: "message",

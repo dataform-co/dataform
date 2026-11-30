@@ -13,27 +13,27 @@ export interface IReferencePage {
   path: string;
   // What the page is generated from, for messages.
   sources: string;
-  content: string;
+  // Generates the content of the page from its sources in the given workspace.
+  generate: (workspaceRoot?: string) => string;
 }
 
-// Generates all the pages of docs/reference that are fully generated.
-export function generateReferencePages(workspaceRoot = "."): IReferencePage[] {
-  return [
-    {
-      path: CONFIGS_REFERENCE_PATH,
-      sources: "protos/*.proto",
-      content: generateConfigsReference(path.join(workspaceRoot, "protos")),
-    },
-  ];
-}
+// The pages of docs/reference that are fully generated.
+export const REFERENCE_PAGES: IReferencePage[] = [
+  {
+    path: CONFIGS_REFERENCE_PATH,
+    sources: "protos/*.proto",
+    generate: (workspaceRoot = ".") => generateConfigsReference(path.join(workspaceRoot, "protos")),
+  },
+];
 
 // Describes how the page on disk differs from the generated one, or returns undefined if it's up to
 // date.
 export function formatStaleReferencePage(
   page: IReferencePage,
   currentContent: string,
+  generatedContent: string,
 ): string | undefined {
-  return formatStaleFile(currentContent, page.content, {
+  return formatStaleFile(currentContent, generatedContent, {
     filePath: page.path,
     expectedLabel: `expected from ${page.sources}:`,
     summaryLine: `${page.path} is out of date with ${page.sources}.`,
