@@ -172,7 +172,7 @@ For full protocol message tables, see [`property_graph_config.proto` in the Conf
 | `semantic_model` | Yes | List of semantic models (must contain 1 model). |
 | `disabled` | No | If `true`, skips executing the property graph action while keeping it referenceable via `ref()`. |
 | `depend_on_dependency_assertions` | No | If `true`, adds assertions attached to referenced dependencies as dependencies of this graph action. |
-| `tags` | No | User-defined action tags for selective execution (`dataform run --tags ...`). |
+| `tags` | No | User-defined action tags for selective execution (`dataform run --tags ...` or `--filter ...`). |
 | `job_labels` | No | Key-value pairs of BigQuery job labels applied to the graph creation job (merged with `defaultJobLabels` from `workflow_settings.yaml`, with keys defined here taking precedence). |
 
 Model-level `description` and `ai_context` (`instructions` and `examples`) on `semantic_model[0]` populate Dataform's action metadata (`PropertyGraph.description`) only and are not emitted in the BigQuery DDL because `CREATE PROPERTY GRAPH` does not support graph-level `OPTIONS`.

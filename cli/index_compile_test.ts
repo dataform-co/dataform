@@ -848,6 +848,69 @@ SELECT 1 as id
       expect(tableNames(result.stdout)).deep.equals([]);
     });
 
+    test("--output-filter filters output with a tag filter", async () => {
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-filter",
+        "tags:daily",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).equals(0);
+      expect(tableNames(result.stdout)).deep.equals(["upstream"]);
+    });
+
+    test("--output-filter supports negation, including a leading '-' with '='", async () => {
+      for (const args of [["--output-filter", "NOT tags:daily"], ["--output-filter=-tags:daily"]]) {
+        const result = await runCli("compile", [projectDir, ...args, "--json"]);
+        expect(result.exitCode, result.stderr).equals(0);
+        expect(tableNames(result.stdout)).deep.equals(["downstream", "midstream"]);
+      }
+    });
+
+    test("--output-filter --output-include-dependents expands the filtered selection", async () => {
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-filter",
+        "tags:daily",
+        "--output-include-dependents",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).equals(0);
+      expect(tableNames(result.stdout)).deep.equals(["downstream", "midstream", "upstream"]);
+    });
+
+    test("--output-filter matching nothing emits an empty graph", async () => {
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-filter",
+        "tags:nope",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).equals(0);
+      expect(tableNames(result.stdout)).deep.equals([]);
+    });
+
+    for (const [label, args, message] of [
+      ["an invalid filter", ["--output-filter", "tags:daily-run"], "must be double-quoted"],
+      ["an empty filter", ["--output-filter", ""], "--output-filter needs a filter expression"],
+      [
+        "a repeated filter",
+        ["--output-filter", "tags:a", "--output-filter", "tags:b"],
+        "--output-filter can only be given once",
+      ],
+      [
+        "a filter combined with --output-tags",
+        ["--output-filter", "tags:a", "--output-tags", "b"],
+        "--output-filter cannot be combined with --output-tags",
+      ],
+    ] as Array<[string, string[], string]>) {
+      test(`--output-filter rejects ${label}`, async () => {
+        const result = await runCli("compile", [projectDir, ...args, "--json"]);
+        expect(result.exitCode).not.equals(0);
+        expect(result.stderr).contains(message);
+      });
+    }
+
     test("--output-include-deps without a selector is rejected", async () => {
       const result = await runCli("compile", [projectDir, "--output-include-deps", "--json"]);
       expect(result.exitCode).not.equals(0);

@@ -51,6 +51,7 @@ ts_test_suite(
         "utils_test.ts",
         "commands/compile_copy_filter_test.ts",
         "commands/jit/rpc_test.ts",
+        "commands/filter_test.ts",
         "commands/prune_test.ts",
         "commands/run_test.ts",
         "dbadapters/bigquery_test.ts",
