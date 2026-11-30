@@ -1,21 +1,56 @@
 load("@aspect_rules_js//js:defs.bzl", "js_binary")
+load("//testing:index.bzl", "ts_test_suite")
 load("//tools:ts_library.bzl", "ts_library")
 
 package(default_visibility = ["//visibility:public"])
 
 ts_library(
-    name = "core_readme_generator",
-    srcs = [
-        "core_readme_generator.ts",
-        "proto_extractor.ts",
-        "ts_extractor.ts",
-    ],
+    name = "proto_extractor",
+    srcs = ["proto_extractor.ts"],
     deps = [
         "//:node_modules/@types/node",
         "//:node_modules/protobufjs",
+    ],
+)
+
+ts_library(
+    name = "core_readme_generator",
+    srcs = [
+        "core_readme_generator.ts",
+        "ts_extractor.ts",
+    ],
+    deps = [
+        ":proto_extractor",
+        "//:node_modules/@types/node",
         "//:node_modules/typescript",
         "//common/markdown_docs",
         "//core",
+    ],
+)
+
+ts_library(
+    name = "reference_generator",
+    srcs = [
+        "configs_reference_generator.ts",
+        "reference_pages.ts",
+    ],
+    deps = [
+        ":proto_extractor",
+        "//:node_modules/@types/node",
+        "//common/markdown_docs",
+    ],
+)
+
+ts_test_suite(
+    name = "tests",
+    srcs = ["configs_reference_generator_test.ts"],
+    deps = [
+        ":proto_extractor",
+        ":reference_generator",
+        "//:node_modules/@types/chai",
+        "//:node_modules/@types/node",
+        "//:node_modules/chai",
+        "//testing",
     ],
 )
 
@@ -37,6 +72,30 @@ js_binary(
         "//testing:resolver-patch",
     ],
     entry_point = ":update_core_readme.js",
+    node_options = [
+        "--require=./testing/resolver-patch.js",
+        "--require=source-map-support/register",
+    ],
+)
+
+ts_library(
+    name = "update_reference_bin",
+    srcs = ["update_reference.ts"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":reference_generator",
+        "//:node_modules/@types/node",
+    ],
+)
+
+js_binary(
+    name = "update_reference",
+    data = [
+        ":update_reference_bin",
+        "//:node_modules/source-map-support",
+        "//testing:resolver-patch",
+    ],
+    entry_point = ":update_reference.js",
     node_options = [
         "--require=./testing/resolver-patch.js",
         "--require=source-map-support/register",

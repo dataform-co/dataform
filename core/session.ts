@@ -20,7 +20,7 @@ import { View } from "df/core/actions/view";
 import { CompilationSql } from "df/core/compilation_sql";
 import { validateSqlxActionBlocks } from "df/core/compilers";
 import { Contextable, IActionContext, ITableContext, Resolvable } from "df/core/contextables";
-import * as Path from "df/core/path";
+import { requireProjectMarkdownFile } from "df/core/project_files";
 import { targetAsReadableString, targetStringifier } from "df/core/targets";
 import * as utils from "df/core/utils";
 import { ResolvableMap, toResolvable } from "df/core/utils";
@@ -117,33 +117,11 @@ export class Session {
    * Reads a `.md` file inside the project directory (resolved relative to the caller file) and returns its contents as a string for `description` fields.
    */
   public getContents(relativeMdPath: string): string {
-    const callerFile = utils.getCallerFile(this.rootDir);
-    const callerDir = Path.dirName(callerFile);
-    const rootDir = Path.toPosixPath(this.rootDir);
-    // Keep the root's leading slashes verbatim: "/" for POSIX, "//" for UNC (\\server\share) and
-    // none for drive-letter paths (C:/...). Path.join and Path.normalize strip them.
-    const rootPrefix = /^\/*/.exec(rootDir)[0];
-    const absolutePath =
-      rootPrefix +
-      Path.normalize(Path.join(rootDir.slice(rootPrefix.length), callerDir, relativeMdPath));
-
-    if (!Path.startsWithPath(absolutePath, rootDir)) {
-      throw new Error(
-        `Cannot read "${relativeMdPath}": path resolves outside the project directory.`,
-      );
-    }
-
-    let module: any;
-    try {
-      module = utils.nativeRequire(absolutePath);
-    } catch {
-      throw new Error(`Cannot read "${relativeMdPath}": file not found.`);
-    }
-
-    if (!module || typeof module.contents !== "string") {
-      throw new Error(`Cannot read "${relativeMdPath}": only .md files are supported.`);
-    }
-    return module.contents;
+    return requireProjectMarkdownFile(
+      utils.getCallerFile(this.rootDir),
+      relativeMdPath,
+      this.rootDir,
+    );
   }
 
   public sqlxAction(actionOptions: {
