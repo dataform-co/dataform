@@ -170,7 +170,7 @@ export class Session {
     ];
   }) {
     const { sqlxConfig } = actionOptions;
-    if (!sqlxConfig.filename) {
+    if (!sqlxConfig.filename && !sqlxConfig.fileName) {
       sqlxConfig.filename = utils.getCallerFile(this.rootDir);
     }
     const actionType = this.processSqlxConfig(actionOptions);
@@ -276,7 +276,7 @@ export class Session {
     hasPostOperations?: boolean;
   }) {
     const { sqlxConfig } = actionOptions;
-    if (!sqlxConfig.filename) {
+    if (!sqlxConfig.filename && !sqlxConfig.fileName) {
       sqlxConfig.filename = utils.getCallerFile(this.rootDir);
     }
     const actionType = this.processSqlxConfig(actionOptions);
@@ -373,13 +373,7 @@ export class Session {
     if (resolved instanceof Declaration) {
       return resolved.getTarget();
     }
-    const target = resolved.getTarget();
-    return {
-      ...target,
-      database: target.database && this.finalizeDatabase(target.database),
-      schema: target.schema && this.finalizeSchema(target.schema),
-      name: this.finalizeName(target.name),
-    };
+    return this.finalizeTarget(resolved.getTarget());
   }
 
   /**
@@ -397,7 +391,11 @@ export class Session {
     const filename = utils.getCallerFile(this.rootDir);
     let operation: Operation;
     if (!!queriesOrConfig && typeof queriesOrConfig === "object") {
-      operation = new Operation(this, { name, filename, ...queriesOrConfig });
+      operation = new Operation(this, {
+        name,
+        ...(!(queriesOrConfig as any).fileName ? { filename } : {}),
+        ...queriesOrConfig,
+      });
     } else {
       operation = new Operation(this, { name, filename });
       if (queriesOrConfig) {
@@ -438,17 +436,23 @@ export class Session {
     });
     if (!!queryOrConfig) {
       if (typeof queryOrConfig === "object") {
+        const defaultFilename = !queryOrConfig.fileName ? { filename } : {};
         if (queryOrConfig?.type === "view" || queryOrConfig.type === undefined) {
-          newTable = new View(this, { type: "view", name, filename, ...queryOrConfig });
+          newTable = new View(this, { type: "view", name, ...defaultFilename, ...queryOrConfig });
         } else if (queryOrConfig?.type === "incremental") {
           newTable = new IncrementalTable(this, {
             type: "incremental",
             name,
-            filename,
+            ...defaultFilename,
             ...queryOrConfig,
           });
         } else if (queryOrConfig?.type === "table") {
-          newTable = new Table(this, { type: "table", name, filename, ...queryOrConfig });
+          newTable = new Table(this, {
+            type: "table",
+            name,
+            ...defaultFilename,
+            ...queryOrConfig,
+          });
         } else {
           throw Error(`Unrecognized table type: ${queryOrConfig.type}`);
         }
@@ -478,7 +482,11 @@ export class Session {
     const filename = utils.getCallerFile(this.rootDir);
     let assertion: Assertion;
     if (!!queryOrConfig && typeof queryOrConfig === "object") {
-      assertion = new Assertion(this, { name, filename, ...queryOrConfig });
+      assertion = new Assertion(this, {
+        name,
+        ...(!(queryOrConfig as any).fileName ? { filename } : {}),
+        ...queryOrConfig,
+      });
     } else {
       assertion = new Assertion(this, { name, filename });
       if (queryOrConfig) {
@@ -619,7 +627,6 @@ export class Session {
       ),
       graphErrors: this.graphErrors,
       dataformCoreVersion,
-      targets: this.actions.map((action) => action.getTarget()),
       jitData: this.jitContextData,
     });
 
@@ -627,17 +634,7 @@ export class Session {
       this.addTestsToCompiledGraph(this.actions);
     }
 
-    // Notebooks and non-output operations are not checked: notebooks cannot set a dataset in their
-    // config, and operations without `hasOutput: true` do not materialize a target in a dataset.
-    this.checkActionTargetsHaveDataset(
-      [].concat(
-        compiledGraph.tables,
-        compiledGraph.assertions,
-        compiledGraph.operations.filter((operation) => operation.hasOutput),
-        compiledGraph.dataPreparations,
-        compiledGraph.propertyGraphs,
-      ),
-    );
+    this.checkPropertyGraphTargetsHaveDataset(compiledGraph.propertyGraphs);
 
     this.fullyQualifyDependencies(
       [].concat(
@@ -665,6 +662,19 @@ export class Session {
     );
 
     this.removeNonUniqueActionsFromCompiledGraph(compiledGraph);
+
+    compiledGraph.targets = []
+      .concat(
+        compiledGraph.tables,
+        compiledGraph.assertions,
+        compiledGraph.operations,
+        compiledGraph.declarations,
+        compiledGraph.notebooks,
+        compiledGraph.dataPreparations,
+        compiledGraph.propertyGraphs,
+        compiledGraph.tests,
+      )
+      .map((action) => action.target);
 
     this.finalizePropertyGraphs();
 
@@ -710,6 +720,15 @@ export class Session {
     return `${this.getTablePrefixWithUnderscore()}${name}`;
   }
 
+  public finalizeTarget(target: dataform.ITarget): dataform.Target {
+    return dataform.Target.create({
+      ...target,
+      database: target.database ? this.finalizeDatabase(target.database) : undefined,
+      schema: target.schema ? this.finalizeSchema(target.schema) : undefined,
+      name: target.name ? this.finalizeName(target.name) : undefined,
+    });
+  }
+
   private getDatabaseSuffixWithUnderscore() {
     return !!this.projectConfig.databaseSuffix ? `_${this.projectConfig.databaseSuffix}` : "";
   }
@@ -743,22 +762,19 @@ export class Session {
     return compiledChunks;
   }
 
-  private checkActionTargetsHaveDataset(actions: ActionProto[]) {
-    actions.forEach((action) => {
-      // Data preparations can have multiple outputs, all of which are listed in `targets`.
-      const dataPreparationTargets = (action as dataform.IDataPreparation).targets;
-      const targets = dataPreparationTargets?.length ? dataPreparationTargets : [action.target];
-      targets.forEach((target) => {
-        if (!target?.schema) {
-          this.compileError(
-            new Error(
-              "Action targets must have a dataset. Set defaultDataset in workflow_settings.yaml or dataset in the action config.",
-            ),
-            action.fileName,
-            target,
-          );
-        }
-      });
+  // Unlike other actions, property graphs have no fallback for a missing dataset: without one the
+  // generated `CREATE PROPERTY GRAPH` DDL is invalid.
+  private checkPropertyGraphTargetsHaveDataset(propertyGraphs: dataform.IPropertyGraph[]) {
+    propertyGraphs.forEach((propertyGraph) => {
+      if (!propertyGraph.target?.schema) {
+        this.compileError(
+          new Error(
+            "Property graph targets must have a dataset. Set defaultDataset in workflow_settings.yaml or a deployment target in the graph definition.",
+          ),
+          propertyGraph.fileName,
+          propertyGraph.target,
+        );
+      }
     });
   }
 
@@ -849,14 +865,7 @@ export class Session {
 
     actions.forEach((action) => {
       const originalTargetKey = targetStringifier.stringify(action.target);
-      const updatedTarget = dataform.Target.create({
-        ...action.target,
-        database: action.target.database
-          ? this.finalizeDatabase(action.target.database)
-          : undefined,
-        schema: action.target.schema ? this.finalizeSchema(action.target.schema) : undefined,
-        name: this.finalizeName(action.target.name),
-      });
+      const updatedTarget = this.finalizeTarget(action.target);
       newTargetByOriginalTarget.set(originalTargetKey, updatedTarget);
       action.target = updatedTarget;
     });

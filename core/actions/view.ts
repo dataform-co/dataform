@@ -17,7 +17,6 @@ import {
   checkExcessProperties,
   configTargetToCompiledGraphTarget,
   nativeRequire,
-  resolvableAsActionConfigTarget,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -138,6 +137,8 @@ export class View extends ActionBuilder<dataform.Table> {
     const target = actionConfigToCompiledGraphTarget(config);
     this.proto.target = this.applySessionToTarget(target, session.projectConfig, config.filename, {
       validateTarget: true,
+      // `project` and `dataset` are validated by `.database()` and `.schema()` below.
+      validateFields: ["name"],
     });
     this.proto.canonicalTarget = this.applySessionToTarget(target, session.canonicalProjectConfig);
 
@@ -446,7 +447,7 @@ export class View extends ActionBuilder<dataform.Table> {
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["database"] },
     );
     this.updateInlineAssertionsDatabase(database, this.proto.target);
     return this;
@@ -468,7 +469,7 @@ export class View extends ActionBuilder<dataform.Table> {
       dataform.Target.create({ ...this.proto.target, schema }),
       this.session.projectConfig,
       this.proto.fileName,
-      { validateTarget: true },
+      { validateTarget: true, validateFields: ["schema"] },
     );
     this.updateInlineAssertionsSchema(schema, this.proto.target);
     return this;
@@ -614,66 +615,54 @@ export class View extends ActionBuilder<dataform.Table> {
     // different to the new structure.
     unverifiedConfig: dataform.ActionConfig.ViewConfig | ILegacyBigQueryOptions | any,
   ): dataform.ActionConfig.ViewConfig {
-    // The "type" field only exists on legacy view configs. Here we convert them to the new format.
+    // The "type" field only exists on legacy view configs.
     if (unverifiedConfig.type) {
       delete unverifiedConfig.type;
-      if (unverifiedConfig.dependencies) {
-        unverifiedConfig.dependencyTargets = unverifiedConfig.dependencies.map(
-          (dependency: string | object) => resolvableAsActionConfigTarget(dependency),
-        );
-        delete unverifiedConfig.dependencies;
+    }
+    // Legacy fields are converted to the new format whether or not "type" is set. These are no-ops
+    // for configs already in the new format.
+    this.normalizeLegacyConfigDependencies(unverifiedConfig);
+    this.normalizeLegacyConfigAliases(unverifiedConfig);
+    this.normalizeLegacyConfigInlineAssertions(unverifiedConfig);
+    if (unverifiedConfig.columns) {
+      unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(unverifiedConfig.columns);
+    }
+    unverifiedConfig =
+      LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
+    if (unverifiedConfig?.bigquery) {
+      checkExcessProperties(
+        (e: Error) => {
+          throw e;
+        },
+        unverifiedConfig.bigquery,
+        strictKeysOf<ILegacyViewBigqueryConfig>()([
+          "labels",
+          "additionalOptions",
+          "partitionBy",
+          "clusterBy",
+        ]),
+        "BigQuery view config",
+      );
+      // Shallow-clone before the delete-loop below so we don't mutate a caller-shared object.
+      unverifiedConfig.bigquery = { ...unverifiedConfig.bigquery };
+      if (!!unverifiedConfig.bigquery.labels) {
+        unverifiedConfig.labels = unverifiedConfig.bigquery.labels;
+        delete unverifiedConfig.bigquery.labels;
       }
-      if (unverifiedConfig.database) {
-        unverifiedConfig.project = unverifiedConfig.database;
-        delete unverifiedConfig.database;
+      if (!!unverifiedConfig.bigquery.additionalOptions) {
+        unverifiedConfig.additionalOptions = unverifiedConfig.bigquery.additionalOptions;
+        delete unverifiedConfig.bigquery.additionalOptions;
       }
-      if (unverifiedConfig.schema) {
-        unverifiedConfig.dataset = unverifiedConfig.schema;
-        delete unverifiedConfig.schema;
+      if (!!unverifiedConfig.bigquery.partitionBy) {
+        unverifiedConfig.partitionBy = unverifiedConfig.bigquery.partitionBy;
+        delete unverifiedConfig.bigquery.partitionBy;
       }
-      if (unverifiedConfig.fileName) {
-        unverifiedConfig.filename = unverifiedConfig.fileName;
-        delete unverifiedConfig.fileName;
+      if (!!unverifiedConfig.bigquery.clusterBy) {
+        unverifiedConfig.clusterBy = unverifiedConfig.bigquery.clusterBy;
+        delete unverifiedConfig.bigquery.clusterBy;
       }
-      if (unverifiedConfig.columns) {
-        unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(
-          unverifiedConfig.columns,
-        );
-      }
-      unverifiedConfig =
-        LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
-      if (unverifiedConfig?.bigquery) {
-        checkExcessProperties(
-          (e: Error) => {
-            throw e;
-          },
-          unverifiedConfig.bigquery,
-          strictKeysOf<ILegacyViewBigqueryConfig>()([
-            "labels",
-            "additionalOptions",
-            "partitionBy",
-            "clusterBy",
-          ]),
-          "BigQuery view config",
-        );
-        // Shallow-clone before the delete-loop below so we don't mutate a caller-shared object.
-        unverifiedConfig.bigquery = { ...unverifiedConfig.bigquery };
-        if (!!unverifiedConfig.bigquery.labels) {
-          unverifiedConfig.labels = unverifiedConfig.bigquery.labels;
-          delete unverifiedConfig.bigquery.labels;
-        }
-        if (!!unverifiedConfig.bigquery.additionalOptions) {
-          unverifiedConfig.additionalOptions = unverifiedConfig.bigquery.additionalOptions;
-          delete unverifiedConfig.bigquery.additionalOptions;
-        }
-        if (!!unverifiedConfig.bigquery.partitionBy) {
-          unverifiedConfig.partitionBy = unverifiedConfig.bigquery.partitionBy;
-          delete unverifiedConfig.bigquery.partitionBy;
-        }
-        if (!!unverifiedConfig.bigquery.clusterBy) {
-          unverifiedConfig.clusterBy = unverifiedConfig.bigquery.clusterBy;
-          delete unverifiedConfig.bigquery.clusterBy;
-        }
+      if (Object.keys(unverifiedConfig.bigquery).length === 0) {
+        delete unverifiedConfig.bigquery;
       }
     }
 
