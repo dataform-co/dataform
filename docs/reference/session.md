@@ -50,10 +50,10 @@ Available only in the `/definitions` directory.
 
 **Parameters:**
 
-| Name             | Type                                                            |
-| ---------------- | --------------------------------------------------------------- |
-| `name`           | `string`                                                        |
-| `queryOrConfig?` | `AContextable<string> \| dataform.ActionConfig.AssertionConfig` |
+| Name             | Type                                                              |
+| ---------------- | ----------------------------------------------------------------- |
+| `name`           | `string`                                                          |
+| `queryOrConfig?` | `AContextable<string>` \| `dataform.ActionConfig.AssertionConfig` |
 
 **Returns:** [Assertion](assertion.md)
 
@@ -71,9 +71,9 @@ Available only in the `/definitions` directory.
 
 **Parameters:**
 
-| Name     | Type                                             |
-| -------- | ------------------------------------------------ |
-| `config` | `dataform.ActionConfig.DeclarationConfig \| any` |
+| Name     | Type                                               |
+| -------- | -------------------------------------------------- |
+| `config` | `dataform.ActionConfig.DeclarationConfig` \| `any` |
 
 **Returns:** [Declaration](declaration.md)
 
@@ -144,10 +144,10 @@ Available only in the `/definitions` directory.
 
 **Parameters:**
 
-| Name               | Type                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------ |
-| `name`             | `string`                                                                                   |
-| `queriesOrConfig?` | `Contextable<IActionContext, string \| string[]> \| dataform.ActionConfig.OperationConfig` |
+| Name               | Type                                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------------------- |
+| `name`             | `string`                                                                                       |
+| `queriesOrConfig?` | `Contextable<IActionContext, string` \| `string[]>` \| `dataform.ActionConfig.OperationConfig` |
 
 **Returns:** [Operation](operation.md)
 
@@ -169,10 +169,10 @@ Available only in the `/definitions` directory.
 
 **Parameters:**
 
-| Name             | Type                                                                                                                                                                                       |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`           | `string`                                                                                                                                                                                   |
-| `queryOrConfig?` | `Contextable<ITableContext, string> \| dataform.ActionConfig.TableConfig \| dataform.ActionConfig.ViewConfig \| dataform.ActionConfig.IncrementalTableConfig \| ILegacyTableConfig \| any` |
+| Name             | Type                                                                                                                                                                                                 |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | `string`                                                                                                                                                                                             |
+| `queryOrConfig?` | `Contextable<ITableContext, string>` \| `dataform.ActionConfig.TableConfig` \| `dataform.ActionConfig.ViewConfig` \| `dataform.ActionConfig.IncrementalTableConfig` \| `ILegacyTableConfig` \| `any` |
 
 **Returns:** [Table](table.md) | [IncrementalTable](incrementaltable.md) | [View](view.md)
 

@@ -88,7 +88,7 @@ Sets the input query to unit test against.
 
 | Name               | Type                                  |
 | ------------------ | ------------------------------------- |
-| `refName`          | `string \| string[]`                  |
+| `refName`          | `string` \| `string[]`                |
 | `contextableQuery` | `Contextable<IActionContext, string>` |
 
 **Returns:** `this`

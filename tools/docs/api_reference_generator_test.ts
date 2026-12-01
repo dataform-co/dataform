@@ -112,10 +112,10 @@ Sets the query to run.
 
 **Parameters:**
 
-| Name      | Type                       |
-| --------- | -------------------------- |
-| \`sql\`     | \`string \\| (() => string)\` |
-| \`dryRun?\` | \`boolean\`                  |
+| Name      | Type                         |
+| --------- | ---------------------------- |
+| \`sql\`     | \`string\` \\| \`(() => string)\` |
+| \`dryRun?\` | \`boolean\`                    |
 
 **Returns:** \`this\`
 `;

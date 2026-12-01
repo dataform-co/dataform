@@ -114,9 +114,9 @@ Sets dependencies of the table.
 
 **Parameters:**
 
-| Name    | Type                         |
-| ------- | ---------------------------- |
-| `value` | `Resolvable \| Resolvable[]` |
+| Name    | Type                           |
+| ------- | ------------------------------ |
+| `value` | `Resolvable` \| `Resolvable[]` |
 
 **Returns:** `this`
 
@@ -213,9 +213,9 @@ Sets the query/queries to generate the operation from.
 
 **Parameters:**
 
-| Name      | Type                                              |
-| --------- | ------------------------------------------------- |
-| `queries` | `Contextable<IActionContext, string \| string[]>` |
+| Name      | Type                                                |
+| --------- | --------------------------------------------------- |
+| `queries` | `Contextable<IActionContext, string` \| `string[]>` |
 
 **Returns:** `this`
 
@@ -271,8 +271,8 @@ Sets a list of user-defined tags applied to this action.
 
 **Parameters:**
 
-| Name    | Type                 |
-| ------- | -------------------- |
-| `value` | `string \| string[]` |
+| Name    | Type                   |
+| ------- | ---------------------- |
+| `value` | `string` \| `string[]` |
 
 **Returns:** `this`

@@ -157,9 +157,9 @@ Sets dependencies of the incremental table.
 
 **Parameters:**
 
-| Name    | Type                         |
-| ------- | ---------------------------- |
-| `value` | `Resolvable \| Resolvable[]` |
+| Name    | Type                           |
+| ------- | ------------------------------ |
+| `value` | `Resolvable` \| `Resolvable[]` |
 
 **Returns:** `this`
 
@@ -244,9 +244,9 @@ publish("example")
 
 **Parameters:**
 
-| Name    | Type                                             |
-| ------- | ------------------------------------------------ |
-| `posts` | `Contextable<ITableContext, string \| string[]>` |
+| Name    | Type                                               |
+| ------- | -------------------------------------------------- |
+| `posts` | `Contextable<ITableContext, string` \| `string[]>` |
 
 **Returns:** `this`
 
@@ -271,9 +271,9 @@ publish("example")
 
 **Parameters:**
 
-| Name   | Type                                             |
-| ------ | ------------------------------------------------ |
-| `pres` | `Contextable<ITableContext, string \| string[]>` |
+| Name   | Type                                               |
+| ------ | -------------------------------------------------- |
+| `pres` | `Contextable<ITableContext, string` \| `string[]>` |
 
 **Returns:** `this`
 
@@ -369,9 +369,9 @@ Sets a list of user-defined tags applied to this action.
 
 **Parameters:**
 
-| Name    | Type                 |
-| ------- | -------------------- |
-| `value` | `string \| string[]` |
+| Name    | Type                   |
+| ------- | ---------------------- |
+| `value` | `string` \| `string[]` |
 
 **Returns:** `this`
 
