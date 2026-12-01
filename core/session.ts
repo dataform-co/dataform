@@ -921,21 +921,22 @@ export class Session {
       .forEach((currentTest) => {
         const testTargets = this.indexedActions.find(currentTest.getTestTarget());
         testTargets.forEach((action) => {
-          if (!(action instanceof Table || action instanceof View)) {
-            this.compileError(
-              new Error(
-                `Tests are only supported for Tables and Views. Action "${targetAsReadableString(action.getTarget())}" is not a table or view".`,
-              ),
-              action.getFileName(),
-              action.getTarget(),
-            );
+          if (
+            action instanceof Table ||
+            action instanceof View ||
+            action instanceof IncrementalTable
+          ) {
+            action.dependencies(utils.resolvableAsTarget(currentTest.getTarget()));
+            return;
           }
-        });
-        testTargets
-          .map((action) => action as Table | View)
-          .forEach((tableOrViewAction) =>
-            tableOrViewAction.dependencies(utils.resolvableAsTarget(currentTest.getTarget())),
+          this.compileError(
+            new Error(
+              `Tests are only supported for tables, views and incremental tables. Action "${targetAsReadableString(action.getTarget())}" is not one of these.`,
+            ),
+            action.getFileName(),
+            action.getTarget(),
           );
+        });
       });
   }
 
