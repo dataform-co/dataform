@@ -192,10 +192,10 @@ bazel build cli
 Global pnpm installations will throw errors when installing packages, instead you should use:
 
 ```bash
-$ bazel run -- @pnpm --dir "$PWD" add ...
+$ bazel run -- @pnpm --dir "$PWD" add --workspace-root ...
 ```
 
-Replace "$PWD" with path to the project directory if running from outside it. The --dir option is necessary, otherwise pnpm will install in Bazel's ephemeral output directory tree.
+Replace "$PWD" with path to the project directory if running from outside it. The --dir option is necessary, otherwise pnpm will install in Bazel's ephemeral output directory tree. The --workspace-root option is needed because of `pnpm-workspace.yaml` (see [Automated Dependency Updates](#automated-dependency-updates)); without it, `pnpm add` fails with `ERR_PNPM_ADDING_TO_ROOT`.
 
 pnpm will use the registry specified in ~/.npmrc by default. When building in the Cloud, this will be set to a trusted internal registry, which makes new package versions available only some time after they're published. If you have access to that registry, use it in ~/.npmrc when you add or update dependencies: pnpm then only picks versions that CI can install. Otherwise, a public registry like https://registry.npmjs.org/ works too, but a version that was published recently may not be installable in CI yet. Before committing, make sure pnpm-lock.yaml does not contain tarball: fields (pnpm only adds them when a registry serves packages from non-standard URLs, for example some mirrors or proxies, so you shouldn't normally see them with the public npm registry).
 
