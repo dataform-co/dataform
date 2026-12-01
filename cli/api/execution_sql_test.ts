@@ -423,6 +423,89 @@ EDGE TABLES (
   });
 });
 
+suite("ExecutionSql target identifiers", () => {
+  const executionSql = new ExecutionSql(
+    { defaultDatabase: "project-id", defaultSchema: "dataset-id" },
+    "2.0.0",
+    () => "test_uuid",
+  );
+
+  test("escapes the target when creating and dropping a table", () => {
+    // The name contains every character that could end a quoted identifier or a string literal.
+    const target = { database: "project-id", schema: "dataset-id", name: "a`b\"c'd\\" };
+    // The target as a quoted identifier: backslashes and backticks are escaped.
+    const identifier = "`project-id.dataset-id.a\\`b\"c'd\\\\`";
+
+    expect(executionSql.resolveTarget(target)).equals(identifier);
+    expect(executionSql.dropIfExists(target, dataform.TableMetadata.Type.TABLE)).equals(
+      `drop table if exists ${identifier}`,
+    );
+    expect(
+      executionSql
+        .publishTasks(
+          { type: "table", enumType: dataform.TableType.TABLE, target, query: "select 1" },
+          {},
+        )
+        .build()
+        .map((task) => task.statement),
+    ).deep.equals([`create or replace table ${identifier} as select 1`]);
+  });
+
+  test("escapes the project, dataset and name everywhere in the onSchemaChange script", () => {
+    const table: dataform.ITable = {
+      type: "incremental",
+      enumType: dataform.TableType.INCREMENTAL,
+      target: { database: "p`r", schema: "d\\s", name: "a`b\"c'd\\" },
+      query: "select 1 as id, 'a' as field1",
+      incrementalQuery: "select 1 as id, 'a' as field1, 'new' as field2",
+      onSchemaChange: dataform.OnSchemaChange.SYNCHRONIZE,
+      uniqueKey: ["id"],
+    };
+    const tableMetadata: dataform.ITableMetadata = {
+      type: dataform.TableMetadata.Type.TABLE,
+      fields: [
+        { name: "id", primitive: dataform.Field.Primitive.INTEGER },
+        { name: "field1", primitive: dataform.Field.Primitive.STRING },
+      ],
+    };
+
+    const sql = executionSql
+      .publishTasks(table, { fullRefresh: false }, tableMetadata)
+      .build()
+      .map((task) => task.statement)
+      .join("\n;\n");
+
+    // The script must be the SYNCHRONIZE golden with nothing but the target changed.
+    const expectedSql = [
+      [
+        "`project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty`",
+        "`p\\`r.d\\\\s.a\\`b\"c'd\\\\_df_temp_test_uuid_empty`",
+      ],
+      [
+        "`project-id.dataset-id.INFORMATION_SCHEMA.COLUMNS`",
+        "`p\\`r.d\\\\s.INFORMATION_SCHEMA.COLUMNS`",
+      ],
+      [
+        "'incremental_on_schema_change_df_temp_test_uuid_empty'",
+        "'a`b\"c\\'d\\\\_df_temp_test_uuid_empty'",
+      ],
+      ["'incremental_on_schema_change'", "'a`b\"c\\'d\\\\'"],
+      // Every other use of the target is inside a string literal, where the backslashes and
+      // double quotes of the quoted identifier are escaped once more.
+      [
+        "`project-id.dataset-id.incremental_on_schema_change`",
+        "`p\\\\`r.d\\\\\\\\s.a\\\\`b\\\"c'd\\\\\\\\`",
+      ],
+    ].reduce(
+      (script, [plain, escaped]) => script.split(plain).join(escaped),
+      fs.readFileSync("cli/api/goldens/on_schema_change_synchronize.sql", "utf8"),
+    );
+    expect(expectedSql).not.to.include("project-id");
+    expect(expectedSql).not.to.include("incremental_on_schema_change");
+    expect(sql).to.equal(expectedSql.trim());
+  });
+});
+
 suite("ExecutionSql for operations", () => {
   const executionSql = new ExecutionSql(
     { defaultDatabase: "project-id", defaultSchema: "dataset-id" },

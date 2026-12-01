@@ -1762,5 +1762,30 @@ SELECT 1`,
       const graph = compileWith(`defaultDataset: ds\ndefaultLocation: US\n`, allActionTypes);
       expect(graph.graphErrors.compilationErrors).deep.equals([]);
     });
+
+    test("ref() escapes backticks and backslashes from names, prefixes and suffixes", () => {
+      const graph = compileWith(`${defaultSettings}namePrefix: "p\`x"\ndatasetSuffix: "s\`y"\n`, {
+        "actions.js": [
+          'publish("tbl`\\\\", { type: "table" }).query("SELECT 1 AS id");',
+          'publish("v", { type: "view" }).query(ctx => "SELECT * FROM " + ctx.ref("tbl`\\\\"));',
+        ].join("\n"),
+      });
+      expect(graph.graphErrors.compilationErrors).deep.equals([]);
+      expect(
+        graph.tables.map((table) => ({
+          target: asPlainObject(table.target),
+          query: table.query,
+        })),
+      ).deep.equals([
+        {
+          target: { database: "my-project", schema: "ds_s`y", name: "p`x_tbl`\\" },
+          query: "SELECT 1 AS id",
+        },
+        {
+          target: { database: "my-project", schema: "ds_s`y", name: "p`x_v" },
+          query: "SELECT * FROM `my-project.ds_s\\`y.p\\`x_tbl\\`\\\\`",
+        },
+      ]);
+    });
   });
 });
