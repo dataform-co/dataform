@@ -146,6 +146,21 @@ Structured reference tables and export lists in [`core/README.md`](core/README.m
 
 You can run the staleness check directly with `bazel test //core:readme_generated_test`.
 
+### Changing config protos
+
+The [configs reference](docs/reference/configs.md) is generated in full from the definitions and comments in `protos/configs.proto`, `protos/extension.proto` and `protos/property_graph_config.proto`. Comments are used as markdown, so wrap placeholders such as `<name>` in backticks. If you change those files:
+
+1. Change the definition or comment in `protos/` (not `docs/reference/configs.md`, which is overwritten).
+2. Regenerate the page:
+
+   ```bash
+   bazel run //docs:update_reference
+   ```
+
+3. Commit the regenerated page together with your change.
+
+The unit tests fail if the page is out of date (`./scripts/run_tests`, also run in CI); you can run just this check with `bazel test //docs:reference_generated_test`. Section anchors such as `#dataform-ActionConfig-TableConfig` are linked from config validation errors and other docs, which `bazel test //docs:reference_links_test` checks.
+
 ### Canary test
 
 In CI, a script builds the Core bundle the same way it would be prepared for publishing to npm, and attempts to use it to compile a sample project using Dataform's Google Cloud interface. This ensures changes to Core do not break the Cloud backend.
@@ -196,6 +211,16 @@ $ bazel run -- @pnpm --dir "$PWD" install --lockfile-only
 ```
 
 Prefer a range (for example `"^3.1.9"`) over an exact version in overrides, so later compatible releases can be picked up without editing the override. A range resolves to the newest matching version available in your registry when you regenerate the lockfile, so check that this version can be installed in CI (see above). Use an exact version when the override intentionally forces a version outside the range requested by the package that depends on it, or when the newest version in the range isn't available in CI yet.
+
+### Automated Dependency Updates
+
+Dependency updates are proposed automatically (see `.github/dependabot.yml`):
+
+- **Security updates:** Dependabot updates vulnerable direct dependencies, and the Security updates workflow fixes vulnerable transitive ones (`deps/security-updates`).
+- **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies and Bazel modules (`MODULE.bazel`), and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, Bazel modules, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI.
+- **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand.
+
+The Dependency PR auto-merge workflow enables auto-merge on these PRs. To merge one, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). GitHub merges the PR once the checks pass. If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
 
 ## Windows Support
 

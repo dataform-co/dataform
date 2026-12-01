@@ -5,10 +5,18 @@ import {
   TableField,
   TableMetadata,
 } from "@google-cloud/bigquery";
-import { AuthClient, gaxios, GoogleAuth, Impersonated } from "google-auth-library";
+import { AuthClient } from "google-auth-library";
 import Long from "long";
 import { PromisePoolExecutor } from "promise-pool-executor";
 
+import {
+  createAuthClient,
+  createImpersonatedClient,
+  DeferredAuthClient,
+  getGoogleAuthOptions,
+} from "df/cli/api/auth";
+import { KnowledgeCatalogMetadataWriter } from "df/cli/api/catalog/metadata_writer";
+import { buildCatalogAspects } from "df/cli/api/catalog/request_builder";
 import { collectEvaluationQueries, QueryOrAction } from "df/cli/api/dbadapters/execution_sql";
 import {
   IBigQueryError,
@@ -23,7 +31,6 @@ import { coerceAsError } from "df/common/errors/errors";
 import { retry } from "df/common/promises";
 import { dataform } from "df/protos/ts";
 
-const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
 // Needed to query BigQuery external tables backed by Google Drive.
 export const BIGQUERY_EXTRA_SCOPES: readonly string[] = [
   "https://www.googleapis.com/auth/drive.readonly",
@@ -49,66 +56,17 @@ export interface IBigQueryExecutionOptions {
 
 export type BigQueryClientProvider = (projectId?: string) => BigQuery;
 
-/**
- * An AuthClient that delegates to a client resolved only when it's needed, e.g. Application Default
- * Credentials from `GoogleAuth.getClient()` (which caches the resolved client). This allows an
- * impersonated client to be created synchronously.
- */
-export class DeferredAuthClient extends AuthClient {
-  constructor(private readonly resolveClient: () => Promise<AuthClient>) {
-    super();
-  }
+export { createAuthClient, createImpersonatedClient, DeferredAuthClient, getGoogleAuthOptions };
 
-  public async getAccessToken(): Promise<{
-    token?: string | null;
-    res?: gaxios.GaxiosResponse | null;
-  }> {
-    return (await this.resolveClient()).getAccessToken();
-  }
-
-  public async getRequestHeaders(url?: string | URL): Promise<Headers> {
-    return (await this.resolveClient()).getRequestHeaders(url);
-  }
-
-  public async request<T>(options: gaxios.GaxiosOptions): gaxios.GaxiosPromise<T> {
-    return (await this.resolveClient()).request<T>(options);
-  }
-}
-
-/** Creates a client that impersonates `targetPrincipal`, authenticating with `sourceClient`. */
-export function createImpersonatedClient(
-  targetPrincipal: string,
-  sourceClient: AuthClient,
-  extraScopes: readonly string[] = [],
-): Impersonated {
-  return new Impersonated({
-    sourceClient,
-    targetPrincipal,
-    targetScopes: [CLOUD_PLATFORM_SCOPE, ...extraScopes],
-  });
-}
-
-/**
- * Returns a client that impersonates `credentials.impersonateServiceAccount`, or undefined if it
- * isn't set. `sourceClient`, the service account key in `credentials.credentials`, or Application
- * Default Credentials if both are empty, is used as the source credentials.
- */
-export function createAuthClient(
-  credentials: dataform.IBigQuery,
-  extraScopes: readonly string[] = [],
-  sourceClient?: AuthClient,
-): AuthClient | undefined {
-  if (!credentials.impersonateServiceAccount) {
-    return undefined;
-  }
-  if (!sourceClient) {
-    const sourceAuth = new GoogleAuth({
-      credentials: credentials.credentials && JSON.parse(credentials.credentials),
-      scopes: [CLOUD_PLATFORM_SCOPE],
-    });
-    sourceClient = new DeferredAuthClient(() => sourceAuth.getClient());
-  }
-  return createImpersonatedClient(credentials.impersonateServiceAccount, sourceClient, extraScopes);
+/** Returns whether `actionDescriptor` carries BigQuery table metadata (`description`, `columns`, or `labels`). */
+export function hasBigQueryTableMetadata(
+  actionDescriptor: dataform.IActionDescriptor | null | undefined,
+): boolean {
+  return (
+    !!actionDescriptor?.description ||
+    !!actionDescriptor?.columns?.length ||
+    Object.keys(actionDescriptor?.bigqueryLabels || {}).length > 0
+  );
 }
 
 /**
@@ -127,9 +85,7 @@ export function getBigQueryClientOptions(
     // Unset proto string fields read as "", which BigQuery rejects as a job location. Pass
     // undefined instead so that BigQuery auto-selects the location.
     location: credentials.location || undefined,
-    ...(authClient
-      ? { authClient }
-      : { credentials: credentials.credentials && JSON.parse(credentials.credentials) }),
+    ...getGoogleAuthOptions(credentials, authClient),
   };
 }
 
@@ -154,16 +110,22 @@ export function createBigQueryClientProvider(
 
 export class BigQueryDbAdapter implements IDbAdapter {
   private pool: PromisePoolExecutor;
+  private bigQueryCredentials: dataform.IBigQuery;
   private clientProvider: BigQueryClientProvider;
+  private knowledgeCatalogMetadataWriter: KnowledgeCatalogMetadataWriter;
 
   constructor(
     credentials: dataform.IBigQuery,
     options?: {
       concurrencyLimit?: number;
       clientProvider?: BigQueryClientProvider;
+      knowledgeCatalogMetadataWriter?: KnowledgeCatalogMetadataWriter;
     },
   ) {
+    this.bigQueryCredentials = credentials;
     this.clientProvider = options?.clientProvider || createBigQueryClientProvider(credentials);
+    this.knowledgeCatalogMetadataWriter =
+      options?.knowledgeCatalogMetadataWriter || new KnowledgeCatalogMetadataWriter(credentials);
 
     // Bigquery allows 50 concurrent queries, and a rate limit of 100/user/second by default.
     // These limits should be safely low enough for most projects.
@@ -419,18 +381,37 @@ export class BigQueryDbAdapter implements IDbAdapter {
 
   public async setMetadata(action: dataform.IExecutionAction): Promise<void> {
     const { target, actionDescriptor } = action;
+    const hasBqMetadata = hasBigQueryTableMetadata(actionDescriptor);
+    const hasCatalogMetadata = !!buildCatalogAspects(actionDescriptor?.metadata);
+    if (!hasBqMetadata && !hasCatalogMetadata) {
+      return;
+    }
 
     const metadata = await this.getMetadata(target);
-    const schemaWithDescription = addDescriptionToMetadata(
-      actionDescriptor.columns,
-      metadata.schema.fields,
-    );
+    if (hasBqMetadata) {
+      const schemaWithDescription = addDescriptionToMetadata(
+        actionDescriptor.columns,
+        metadata.schema.fields,
+      );
 
-    await this.getClient(target.database).dataset(target.schema).table(target.name).setMetadata({
-      description: actionDescriptor.description,
-      schema: schemaWithDescription,
-      labels: actionDescriptor.bigqueryLabels,
-    });
+      await this.getClient(target.database).dataset(target.schema).table(target.name).setMetadata({
+        description: actionDescriptor.description,
+        schema: schemaWithDescription,
+        labels: actionDescriptor.bigqueryLabels,
+      });
+    }
+
+    if (hasCatalogMetadata) {
+      void this.knowledgeCatalogMetadataWriter.writeMetadata(
+        target,
+        metadata?.location || this.bigQueryCredentials.location,
+        actionDescriptor.metadata,
+      );
+    }
+  }
+
+  public async drainMetadataWrites(maxWaitMs?: number): Promise<void> {
+    await this.knowledgeCatalogMetadataWriter.drain(maxWaitMs);
   }
 
   private async getMetadata(target: dataform.ITarget): Promise<TableMetadata> {
