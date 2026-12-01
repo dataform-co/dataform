@@ -38,10 +38,13 @@ export type JitAssertionResult = string | { query: string };
 
 /**
  * An assertion is a data quality test query that finds rows that violate one or more conditions
- * specified in the query. If the query returns any rows, the assertion fails.
+ * specified in the query. If the query returns any rows, the assertion fails. When
+ * [lineage emission](../lineage.md) is enabled, executing an assertion action emits OpenLineage
+ * `RunEvent`s (`actionType: "ASSERTION"`) to Knowledge Catalog Lineage with the assertion's
+ * `dependencyTargets` as `inputs` and the assertion view as `outputs` on `COMPLETE`.
  *
  * You can create assertions in the following ways. Available config options are defined in
- * [AssertionConfig](configs#dataform-ActionConfig-AssertionConfig), and are shared across all the
+ * [AssertionConfig](configs.md#dataform-ActionConfig-AssertionConfig), and are shared across all the
  * following ways of creating assertions.
  *
  * **Using a SQLX file:**
@@ -56,7 +59,7 @@ export type JitAssertionResult = string | { query: string };
  *
  * **Using built-in assertions in the config block of a table:**
  *
- * See [TableConfig.assertions](configs#dataform-ActionConfig-TableConfig)
+ * See [TableConfig.assertions](configs.md#dataform-ActionConfig-TableConfig)
  *
  * **Using action configs files:**
  *
@@ -182,7 +185,7 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
   /**
    * Sets the query to be run by the assertion.
    */
-  public query(query: AContextable<string>) {
+  public query(query: AContextable<string>): this {
     this.contextableQuery = query;
     return this;
   }
@@ -199,11 +202,11 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [AssertionConfig.dependencies](configs#dataform-ActionConfig-AssertionConfig).
+   * [AssertionConfig.dependencies](configs.md#dataform-ActionConfig-AssertionConfig).
    *
    * Sets dependencies of the assertion.
    */
-  public dependencies(value: Resolvable | Resolvable[]) {
+  public dependencies(value: Resolvable | Resolvable[]): this {
     const newDependencies = Array.isArray(value) ? value : [value];
     newDependencies.forEach((resolvable) => {
       const resolvableTarget = resolvableAsTarget(
@@ -218,13 +221,13 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [AssertionConfig.hermetic](configs#dataform-ActionConfig-AssertionConfig).
+   * [AssertionConfig.hermetic](configs.md#dataform-ActionConfig-AssertionConfig).
    *
    * If true, this indicates that the action only depends on data from explicitly-declared
    * dependencies. Otherwise if false, it indicates that the  action depends on data from a source
    * which has not been declared as a dependency.
    */
-  public hermetic(hermetic: boolean) {
+  public hermetic(hermetic: boolean): void {
     this.proto.hermeticity = hermetic
       ? dataform.ActionHermeticity.HERMETIC
       : dataform.ActionHermeticity.NON_HERMETIC;
@@ -232,23 +235,23 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [AssertionConfig.disabled](configs#dataform-ActionConfig-AssertionConfig).
+   * [AssertionConfig.disabled](configs.md#dataform-ActionConfig-AssertionConfig).
    *
    * If called with `true`, this action is not executed. The action can still be depended upon.
    * Useful for temporarily turning off broken actions.
    */
-  public disabled(disabled = true) {
+  public disabled(disabled = true): this {
     this.proto.disabled = disabled;
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [AssertionConfig.tags](configs#dataform-ActionConfig-AssertionConfig).
+   * [AssertionConfig.tags](configs.md#dataform-ActionConfig-AssertionConfig).
    *
    * Sets a list of user-defined tags applied to this action.
    */
-  public tags(value: string | string[]) {
+  public tags(value: string | string[]): this {
     const newTags = typeof value === "string" ? [value] : value;
     newTags.forEach((t) => {
       if (this.proto.tags.indexOf(t) < 0) {
@@ -260,11 +263,11 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [AssertionConfig.description](configs#dataform-ActionConfig-AssertionConfig).
+   * [AssertionConfig.description](configs.md#dataform-ActionConfig-AssertionConfig).
    *
    * Sets the description of this assertion.
    */
-  public description(description: string) {
+  public description(description: string): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -274,12 +277,12 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [AssertionConfig.project](configs#dataform-ActionConfig-AssertionConfig).
+   * [AssertionConfig.project](configs.md#dataform-ActionConfig-AssertionConfig).
    *
    * Sets the database (Google Cloud project ID) in which to create the corresponding view for this
    * assertion.
    */
-  public database(database: string) {
+  public database(database: string): this {
     this.proto.target = this.applySessionToTarget(
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
@@ -291,12 +294,12 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [AssertionConfig.dataset](configs#dataform-ActionConfig-AssertionConfig).
+   * [AssertionConfig.dataset](configs.md#dataform-ActionConfig-AssertionConfig).
    *
    * Sets the schema (BigQuery dataset) in which to create the corresponding view for this
    * assertion.
    */
-  public schema(schema: string) {
+  public schema(schema: string): this {
     this.proto.target = this.applySessionToTarget(
       dataform.Target.create({ ...this.proto.target, schema }),
       this.session.projectConfig,

@@ -1,9 +1,11 @@
 import { expect } from "chai";
 import * as fs from "fs";
+import * as path from "path";
 
 import { IProtoClass, verifyObjectMatchesProto, VerifyProtoErrorBehaviour } from "df/common/protos";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
+import { API_REFERENCE_SPECS } from "df/tools/docs/api_reference_generator";
 import { CONFIGS_REFERENCE_PATH } from "df/tools/docs/configs_reference_generator";
 
 const DOCS_DIR = "docs";
@@ -101,6 +103,46 @@ suite("docs/reference/configs.md links", () => {
 
       expect(linkedAnchor, "anchor of the docs link in the validation error").to.be.a("string");
       expect(anchors.has(linkedAnchor), `anchor "${linkedAnchor}" exists`).to.equal(true);
+    });
+  }
+});
+
+suite("docs/reference API pages links", () => {
+  const apiPages = API_REFERENCE_SPECS.map((spec) => spec.pagePath);
+  const anchorsByPath = new Map<string, Set<string>>();
+  for (const pagePath of [CONFIGS_REFERENCE_PATH, ...apiPages]) {
+    anchorsByPath.set(pagePath, readAnchors(fs.readFileSync(pagePath, "utf8")));
+  }
+
+  for (const pagePath of apiPages) {
+    test(`links in ${pagePath} point to existing pages and anchors`, () => {
+      const content = fs.readFileSync(pagePath, "utf8");
+      const pageAnchors = anchorsByPath.get(pagePath);
+
+      const brokenLocalAnchors = [...content.matchAll(/(?:\]\(|href=")#([^)"]+)[)"]/g)]
+        .map((match) => match[1])
+        .filter((anchor) => !pageAnchors.has(anchor));
+      expect(brokenLocalAnchors, "broken local anchors").to.deep.equal([]);
+
+      const brokenRelativeLinks: string[] = [];
+      for (const match of content.matchAll(/\]\((?!#|https?:\/\/)([^)#]+)(?:#([^)]+))?\)/g)) {
+        const [, targetRelPath, anchor] = match;
+        const resolved = path.posix.normalize(
+          path.posix.join(path.posix.dirname(pagePath), targetRelPath),
+        );
+        if (!fs.existsSync(resolved)) {
+          brokenRelativeLinks.push(`${targetRelPath} (missing file ${resolved})`);
+          continue;
+        }
+        if (anchor) {
+          const targetAnchors =
+            anchorsByPath.get(resolved) || readAnchors(fs.readFileSync(resolved, "utf8"));
+          if (!targetAnchors.has(anchor)) {
+            brokenRelativeLinks.push(`${targetRelPath}#${anchor} (missing anchor)`);
+          }
+        }
+      }
+      expect(brokenRelativeLinks, "broken relative links").to.deep.equal([]);
     });
   }
 });

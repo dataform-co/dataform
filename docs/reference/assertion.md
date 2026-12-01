@@ -1,6 +1,6 @@
-[Dataform Javascript API Reference](../README.md) › [Globals](../globals.md) › ["core/actions/assertion"](../modules/_core_actions_assertion_.md) › [Assertion](_core_actions_assertion_.assertion.md)
-
 # Class: Assertion
+
+<!-- Generated from core/actions/assertion.ts by `bazel run //docs:update_reference`. Do not edit. -->
 
 An assertion is a data quality test query that finds rows that violate one or more conditions
 specified in the query. If the query returns any rows, the assertion fails. When
@@ -9,7 +9,7 @@ specified in the query. If the query returns any rows, the assertion fails. When
 `dependencyTargets` as `inputs` and the assertion view as `outputs` on `COMPLETE`.
 
 You can create assertions in the following ways. Available config options are defined in
-[AssertionConfig](configs#dataform-ActionConfig-AssertionConfig), and are shared across all the
+[AssertionConfig](configs.md#dataform-ActionConfig-AssertionConfig), and are shared across all the
 following ways of creating assertions.
 
 **Using a SQLX file:**
@@ -24,7 +24,7 @@ SELECT * FROM table WHERE a IS NULL
 
 **Using built-in assertions in the config block of a table:**
 
-See [TableConfig.assertions](configs#dataform-ActionConfig-TableConfig)
+See [TableConfig.assertions](configs.md#dataform-ActionConfig-TableConfig)
 
 **Using action configs files:**
 
@@ -50,111 +50,105 @@ assert("name").query("SELECT * FROM table WHERE a IS NULL")
 Note: When using the Javascript API, methods in this class can be accessed by the returned value.
 This is where `query` comes from.
 
-## Hierarchy
-
-* ActionBuilder‹Assertion›
-
-  ↳ **Assertion**
-
 ## Index
 
 ### Methods
 
-* [database](_core_actions_assertion_.assertion.md#database)
-* [dependencies](_core_actions_assertion_.assertion.md#dependencies)
-* [description](_core_actions_assertion_.assertion.md#description)
-* [disabled](_core_actions_assertion_.assertion.md#disabled)
-* [hermetic](_core_actions_assertion_.assertion.md#hermetic)
-* [query](_core_actions_assertion_.assertion.md#query)
-* [schema](_core_actions_assertion_.assertion.md#schema)
-* [tags](_core_actions_assertion_.assertion.md#tags)
+* [database](#database)
+* [dependencies](#dependencies)
+* [description](#description)
+* [disabled](#disabled)
+* [hermetic](#hermetic)
+* [query](#query)
+* [schema](#schema)
+* [tags](#tags)
 
 ## Methods
 
-###  database
+### database
 
-▸ **database**(`database`: string): *this*
+▸ **database**(`database`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[AssertionConfig.project](configs#dataform-ActionConfig-AssertionConfig).
+[AssertionConfig.project](configs.md#dataform-ActionConfig-AssertionConfig).
 
 Sets the database (Google Cloud project ID) in which to create the corresponding view for this
 assertion.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`database` | string |
+| Name       | Type     |
+| ---------- | -------- |
+| `database` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  dependencies
+### dependencies
 
-▸ **dependencies**(`value`: [Resolvable](../modules/_core_contextables_.md#resolvable) | [Resolvable](../modules/_core_contextables_.md#resolvable)[]): *this*
+▸ **dependencies**(`value`: `Resolvable | Resolvable[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[AssertionConfig.dependencies](configs#dataform-ActionConfig-AssertionConfig).
+[AssertionConfig.dependencies](configs.md#dataform-ActionConfig-AssertionConfig).
 
 Sets dependencies of the assertion.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`value` | [Resolvable](../modules/_core_contextables_.md#resolvable) &#124; [Resolvable](../modules/_core_contextables_.md#resolvable)[] |
+| Name    | Type                         |
+| ------- | ---------------------------- |
+| `value` | `Resolvable \| Resolvable[]` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  description
+### description
 
-▸ **description**(`description`: string): *this*
+▸ **description**(`description`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[AssertionConfig.description](configs#dataform-ActionConfig-AssertionConfig).
+[AssertionConfig.description](configs.md#dataform-ActionConfig-AssertionConfig).
 
 Sets the description of this assertion.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`description` | string |
+| Name          | Type     |
+| ------------- | -------- |
+| `description` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  disabled
+### disabled
 
-▸ **disabled**(`disabled`: boolean): *this*
+▸ **disabled**(`disabled?`: `boolean`): `this`
 
 **`deprecated`** Deprecated in favor of
-[AssertionConfig.disabled](configs#dataform-ActionConfig-AssertionConfig).
+[AssertionConfig.disabled](configs.md#dataform-ActionConfig-AssertionConfig).
 
 If called with `true`, this action is not executed. The action can still be depended upon.
 Useful for temporarily turning off broken actions.
 
 **Parameters:**
 
-Name | Type | Default |
------- | ------ | ------ |
-`disabled` | boolean | true |
+| Name        | Type      |
+| ----------- | --------- |
+| `disabled?` | `boolean` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  hermetic
+### hermetic
 
-▸ **hermetic**(`hermetic`: boolean): *void*
+▸ **hermetic**(`hermetic`: `boolean`): `void`
 
 **`deprecated`** Deprecated in favor of
-[AssertionConfig.hermetic](configs#dataform-ActionConfig-AssertionConfig).
+[AssertionConfig.hermetic](configs.md#dataform-ActionConfig-AssertionConfig).
 
 If true, this indicates that the action only depends on data from explicitly-declared
 dependencies. Otherwise if false, it indicates that the  action depends on data from a source
@@ -162,63 +156,63 @@ which has not been declared as a dependency.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`hermetic` | boolean |
+| Name       | Type      |
+| ---------- | --------- |
+| `hermetic` | `boolean` |
 
-**Returns:** *void*
+**Returns:** `void`
 
 ___
 
-###  query
+### query
 
-▸ **query**(`query`: AContextable‹string›): *this*
+▸ **query**(`query`: `AContextable<string>`): `this`
 
 Sets the query to be run by the assertion.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`query` | AContextable‹string› |
+| Name    | Type                   |
+| ------- | ---------------------- |
+| `query` | `AContextable<string>` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  schema
+### schema
 
-▸ **schema**(`schema`: string): *this*
+▸ **schema**(`schema`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[AssertionConfig.dataset](configs#dataform-ActionConfig-AssertionConfig).
+[AssertionConfig.dataset](configs.md#dataform-ActionConfig-AssertionConfig).
 
 Sets the schema (BigQuery dataset) in which to create the corresponding view for this
 assertion.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`schema` | string |
+| Name     | Type     |
+| -------- | -------- |
+| `schema` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  tags
+### tags
 
-▸ **tags**(`value`: string | string[]): *this*
+▸ **tags**(`value`: `string | string[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[AssertionConfig.tags](configs#dataform-ActionConfig-AssertionConfig).
+[AssertionConfig.tags](configs.md#dataform-ActionConfig-AssertionConfig).
 
 Sets a list of user-defined tags applied to this action.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`value` | string &#124; string[] |
+| Name    | Type                 |
+| ------- | -------------------- |
+| `value` | `string \| string[]` |
 
-**Returns:** *this*
+**Returns:** `this`

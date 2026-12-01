@@ -1,6 +1,6 @@
-[Dataform Javascript API Reference](../README.md) › [Globals](../globals.md) › ["core/actions/operation"](../modules/_core_actions_operation_.md) › [Operation](_core_actions_operation_.operation.md)
-
 # Class: Operation
+
+<!-- Generated from core/actions/operation.ts by `bazel run //docs:update_reference`. Do not edit. -->
 
 Operations define custom SQL operations that don't fit into the Dataform model of publishing a
 table or writing an assertion. When [lineage emission](../lineage.md) is enabled, executing an
@@ -8,7 +8,7 @@ operation action emits OpenLineage `RunEvent`s (`actionType: "OPERATIONS"`) to K
 Lineage (`inputs` and `outputs` are populated on `COMPLETE` when `hasOutput` is `true`).
 
 You can create operations in the following ways. Available config options are defined in
-[OperationConfig](configs#dataform-ActionConfig-OperationConfig), and are shared across all the
+[OperationConfig](configs.md#dataform-ActionConfig-OperationConfig), and are shared across all the
 following ways of creating operations.
 
 **Using a SQLX file:**
@@ -46,153 +46,147 @@ Note: When using the Javascript API, methods in this class can be accessed by th
 This is where `queries` comes from. Config options are passed as the second argument to
 `operate()`; the chained `.config()` method was removed in Dataform core 3.0.
 
-## Hierarchy
-
-* ActionBuilder‹Operation›
-
-  ↳ **Operation**
-
 ## Index
 
 ### Methods
 
-* [columns](_core_actions_operation_.operation.md#columns)
-* [database](_core_actions_operation_.operation.md#database)
-* [dependencies](_core_actions_operation_.operation.md#dependencies)
-* [description](_core_actions_operation_.operation.md#description)
-* [disabled](_core_actions_operation_.operation.md#disabled)
-* [hasOutput](_core_actions_operation_.operation.md#hasoutput)
-* [hermetic](_core_actions_operation_.operation.md#hermetic)
-* [queries](_core_actions_operation_.operation.md#queries)
-* [schema](_core_actions_operation_.operation.md#schema)
-* [setDependOnDependencyAssertions](_core_actions_operation_.operation.md#setdependondependencyassertions)
-* [tags](_core_actions_operation_.operation.md#tags)
+* [columns](#columns)
+* [database](#database)
+* [dependencies](#dependencies)
+* [description](#description)
+* [disabled](#disabled)
+* [hasOutput](#hasoutput)
+* [hermetic](#hermetic)
+* [queries](#queries)
+* [schema](#schema)
+* [setDependOnDependencyAssertions](#setdependondependencyassertions)
+* [tags](#tags)
 
 ## Methods
 
-###  columns
+### columns
 
-▸ **columns**(`columns`: ColumnDescriptor[]): *this*
+▸ **columns**(`columns`: `dataform.ActionConfig.ColumnDescriptor[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.columns](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.columns](configs.md#dataform-ActionConfig-OperationConfig).
 
 Sets the column descriptors of columns in this table.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`columns` | ColumnDescriptor[] |
+| Name      | Type                                       |
+| --------- | ------------------------------------------ |
+| `columns` | `dataform.ActionConfig.ColumnDescriptor[]` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  database
+### database
 
-▸ **database**(`database`: string): *this*
+▸ **database**(`database`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.project](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.project](configs.md#dataform-ActionConfig-OperationConfig).
 
 Sets the database (Google Cloud project ID) in which to create the corresponding view for this
 operation.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`database` | string |
+| Name       | Type     |
+| ---------- | -------- |
+| `database` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  dependencies
+### dependencies
 
-▸ **dependencies**(`value`: [Resolvable](../modules/_core_contextables_.md#resolvable) | [Resolvable](../modules/_core_contextables_.md#resolvable)[]): *this*
+▸ **dependencies**(`value`: `Resolvable | Resolvable[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.dependencies](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.dependencies](configs.md#dataform-ActionConfig-OperationConfig).
 
 Sets dependencies of the table.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`value` | [Resolvable](../modules/_core_contextables_.md#resolvable) &#124; [Resolvable](../modules/_core_contextables_.md#resolvable)[] |
+| Name    | Type                         |
+| ------- | ---------------------------- |
+| `value` | `Resolvable \| Resolvable[]` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  description
+### description
 
-▸ **description**(`description`: string): *this*
+▸ **description**(`description`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.description](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.description](configs.md#dataform-ActionConfig-OperationConfig).
 
 Sets the description of this assertion.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`description` | string |
+| Name          | Type     |
+| ------------- | -------- |
+| `description` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  disabled
+### disabled
 
-▸ **disabled**(`disabled`: boolean): *this*
+▸ **disabled**(`disabled?`: `boolean`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.disabled](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.disabled](configs.md#dataform-ActionConfig-OperationConfig).
 
 If called with `true`, this action is not executed. The action can still be depended upon.
 Useful for temporarily turning off broken actions.
 
 **Parameters:**
 
-Name | Type | Default |
------- | ------ | ------ |
-`disabled` | boolean | true |
+| Name        | Type      |
+| ----------- | --------- |
+| `disabled?` | `boolean` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  hasOutput
+### hasOutput
 
-▸ **hasOutput**(`hasOutput`: boolean): *this*
+▸ **hasOutput**(`hasOutput`: `boolean`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.hasOutput](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.hasOutput](configs.md#dataform-ActionConfig-OperationConfig).
 
 Declares that this action creates a dataset which should be referenceable as a dependency
 target, for example by using the `ref` function.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`hasOutput` | boolean |
+| Name        | Type      |
+| ----------- | --------- |
+| `hasOutput` | `boolean` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  hermetic
+### hermetic
 
-▸ **hermetic**(`hermetic`: boolean): *void*
+▸ **hermetic**(`hermetic`: `boolean`): `void`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.hermetic](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.hermetic](configs.md#dataform-ActionConfig-OperationConfig).
 
 If true, this indicates that the action only depends on data from explicitly-declared
 dependencies. Otherwise if false, it indicates that the  action depends on data from a source
@@ -200,84 +194,85 @@ which has not been declared as a dependency.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`hermetic` | boolean |
+| Name       | Type      |
+| ---------- | --------- |
+| `hermetic` | `boolean` |
 
-**Returns:** *void*
+**Returns:** `void`
 
 ___
 
-###  queries
+### queries
 
-▸ **queries**(`queries`: [Contextable](../modules/_core_contextables_.md#contextable)‹[IActionContext](../interfaces/_core_contextables_.iactioncontext.md), string | string[]›): *this*
+▸ **queries**(`queries`: `Contextable<IActionContext, string | string[]>`): `this`
 
 Sets the query/queries to generate the operation from.
 
-<!-- TODO(ekrekr): deprecated this in favor of a single `query(` method -->
+<!-- This is called queries for legacy reasons; now this could be better replaced as a single
+`query(` method -->
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`queries` | [Contextable](../modules/_core_contextables_.md#contextable)‹[IActionContext](../interfaces/_core_contextables_.iactioncontext.md), string &#124; string[]› |
+| Name      | Type                                              |
+| --------- | ------------------------------------------------- |
+| `queries` | `Contextable<IActionContext, string \| string[]>` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  schema
+### schema
 
-▸ **schema**(`schema`: string): *this*
+▸ **schema**(`schema`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.dataset](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.dataset](configs.md#dataform-ActionConfig-OperationConfig).
 
 Sets the schema (BigQuery dataset) in which to create the output of this action.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`schema` | string |
+| Name     | Type     |
+| -------- | -------- |
+| `schema` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  setDependOnDependencyAssertions
+### setDependOnDependencyAssertions
 
-▸ **setDependOnDependencyAssertions**(`dependOnDependencyAssertions`: boolean): *this*
+▸ **setDependOnDependencyAssertions**(`dependOnDependencyAssertions`: `boolean`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.dependOnDependencyAssertions](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.dependOnDependencyAssertions](configs.md#dataform-ActionConfig-OperationConfig).
 
 When called with `true`, assertions dependent upon any dependency will be add as dedpendency
 to this action.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`dependOnDependencyAssertions` | boolean |
+| Name                           | Type      |
+| ------------------------------ | --------- |
+| `dependOnDependencyAssertions` | `boolean` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  tags
+### tags
 
-▸ **tags**(`value`: string | string[]): *this*
+▸ **tags**(`value`: `string | string[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[OperationConfig.tags](configs#dataform-ActionConfig-OperationConfig).
+[OperationConfig.tags](configs.md#dataform-ActionConfig-OperationConfig).
 
 Sets a list of user-defined tags applied to this action.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`value` | string &#124; string[] |
+| Name    | Type                 |
+| ------- | -------------------- |
+| `value` | `string \| string[]` |
 
-**Returns:** *this*
+**Returns:** `this`

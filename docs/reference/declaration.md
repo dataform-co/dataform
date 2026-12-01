@@ -1,6 +1,6 @@
-[Dataform Javascript API Reference](../README.md) › [Globals](../globals.md) › ["core/actions/declaration"](../modules/_core_actions_declaration_.md) › [Declaration](_core_actions_declaration_.declaration.md)
-
 # Class: Declaration
+
+<!-- Generated from core/actions/declaration.ts by `bazel run //docs:update_reference`. Do not edit. -->
 
 You can declare any BigQuery table as a data source in Dataform. Declaring BigQuery data
 sources that are external to Dataform lets you treat those data sources as Dataform objects.
@@ -13,7 +13,7 @@ Declaring data sources is optional, but can be useful when you want to do the fo
 * Trigger workflow invocations that include all the dependents of an external data source.
 
 You can create declarations in the following ways. Available config options are defined in
-[DeclarationConfig](configs#dataform-ActionConfig-DeclarationConfig), and are shared across all
+[DeclarationConfig](configs.md#dataform-ActionConfig-DeclarationConfig), and are shared across all
 the followiing ways of creating declarations.
 
 **Using a SQLX file:**
@@ -42,53 +42,47 @@ actions:
 declare("name")
 ```
 
-## Hierarchy
-
-* ActionBuilder‹Declaration›
-
-  ↳ **Declaration**
-
 ## Index
 
 ### Methods
 
-* [columns](_core_actions_declaration_.declaration.md#columns)
-* [description](_core_actions_declaration_.declaration.md#description)
+* [columns](#columns)
+* [description](#description)
 
 ## Methods
 
-###  columns
+### columns
 
-▸ **columns**(`columns`: ColumnDescriptor[]): *this*
+▸ **columns**(`columns`: `dataform.ActionConfig.ColumnDescriptor[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[DeclarationConfig.columns](configs#dataform-ActionConfig-DeclarationConfig).
+[DeclarationConfig.columns](configs.md#dataform-ActionConfig-DeclarationConfig).
 
 Sets the column descriptors of columns in this table.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`columns` | ColumnDescriptor[] |
+| Name      | Type                                       |
+| --------- | ------------------------------------------ |
+| `columns` | `dataform.ActionConfig.ColumnDescriptor[]` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  description
+### description
 
-▸ **description**(`description`: string): *this*
+▸ **description**(`description`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[DeclarationConfig.description](configs#dataform-ActionConfig-DeclarationConfig).
+[DeclarationConfig.description](configs.md#dataform-ActionConfig-DeclarationConfig).
 
 Sets the description of this assertion.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`description` | string |
+| Name          | Type     |
+| ------------- | -------- |
+| `description` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`

@@ -167,7 +167,7 @@ export class Test extends ActionBuilder<dataform.Test> {
   /**
    * Sets the schema (BigQuery dataset) in which to create the output of this action.
    */
-  public dataset(ref: Resolvable) {
+  public dataset(ref: Resolvable): this {
     this.config({ dataset: ref });
     return this;
   }
@@ -175,7 +175,7 @@ export class Test extends ActionBuilder<dataform.Test> {
   /**
    * Sets labels to be applied to BigQuery job(s) executed for this test action.
    */
-  public jobLabels(jobLabels: { [key: string]: string }) {
+  public jobLabels(jobLabels: { [key: string]: string }): this {
     this.config({ jobLabels });
     return this;
   }
@@ -183,7 +183,10 @@ export class Test extends ActionBuilder<dataform.Test> {
   /**
    * Sets the input query to unit test against.
    */
-  public input(refName: string | string[], contextableQuery: Contextable<IActionContext, string>) {
+  public input(
+    refName: string | string[],
+    contextableQuery: Contextable<IActionContext, string>,
+  ): this {
     this.contextableInputs.set(
       targetStringifier.stringify(
         resolvableAsTarget(
@@ -199,7 +202,7 @@ export class Test extends ActionBuilder<dataform.Test> {
   /**
    * Sets the expected output of the query to being tested against.
    */
-  public expect(contextableQuery: Contextable<IActionContext, string>) {
+  public expect(contextableQuery: Contextable<IActionContext, string>): this {
     this.contextableQuery = contextableQuery;
     return this;
   }

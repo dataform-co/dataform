@@ -22,6 +22,7 @@ ts_test_suite(
     data = glob(["*.md"]) + [
         ":reference_files",
         "//core:README.md",
+        "//core:api_doc_sources",
         "//protos:proto_files",
     ],
     deps = [

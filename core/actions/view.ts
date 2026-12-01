@@ -45,10 +45,12 @@ export type JitViewResult = string | dataform.IJitTableResult;
 /**
  * Views are virtualised tables. They are useful for creating a new structured table without having
  * to copy the original data to it, which can result in significant cost savings for avoiding data
- * processing and storage.
+ * processing and storage. When [lineage emission](../lineage.md) is enabled, executing a view action
+ * emits OpenLineage `RunEvent`s (`actionType: "TABLE"`) to Knowledge Catalog Lineage with the view's
+ * `dependencyTargets` as `inputs` and the view target as `outputs` on `COMPLETE`.
  *
  * You can create views in the following ways. Available config options are defined in
- * [ViewConfig](configs#dataform-ActionConfig-ViewConfig), and are shared across all the
+ * [ViewConfig](configs.md#dataform-ActionConfig-ViewConfig), and are shared across all the
  * following ways of creating tables.
  *
  * **Using a SQLX file:**
@@ -236,7 +238,7 @@ export class View extends ActionBuilder<dataform.Table> {
    * Deprecated in favor of action type can being set in the configs passed to action constructor
    * functions, for example `publish("name", { type: "table" })`.
    */
-  public type(type: TableType) {
+  public type(type: TableType): this {
     let newAction: IncrementalTable | Table;
     switch (type) {
       case "table":
@@ -270,7 +272,7 @@ export class View extends ActionBuilder<dataform.Table> {
   /**
    * Sets the query to generate the table from.
    */
-  public query(query: Contextable<ITableContext, string>) {
+  public query(query: Contextable<ITableContext, string>): this {
     this.contextableQuery = query;
     return this;
   }
@@ -295,7 +297,7 @@ export class View extends ActionBuilder<dataform.Table> {
    *   .postOps(ctx => `REVOKE \`roles/bigquery.dataViewer\` ON TABLE ${ctx.ref("other_table")} TO "group:automation@example.com"`)
    * ```
    */
-  public preOps(pres: Contextable<ITableContext, string | string[]>) {
+  public preOps(pres: Contextable<ITableContext, string | string[]>): this {
     this.contextablePreOps.push(pres);
     return this;
   }
@@ -314,19 +316,19 @@ export class View extends ActionBuilder<dataform.Table> {
    *   .postOps(ctx => `REVOKE \`roles/bigquery.dataViewer\` ON TABLE ${ctx.ref("other_table")} TO "group:automation@example.com"`)
    * ```
    */
-  public postOps(posts: Contextable<ITableContext, string | string[]>) {
+  public postOps(posts: Contextable<ITableContext, string | string[]>): this {
     this.contextablePostOps.push(posts);
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.disabled](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.disabled](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * If called with `true`, this action is not executed. The action can still be depended upon.
    * Useful for temporarily turning off broken actions.
    */
-  public disabled(disabled = true) {
+  public disabled(disabled = true): this {
     this.proto.disabled = disabled;
     this.setInlineAssertionsDisabled(disabled);
     return this;
@@ -334,22 +336,22 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.materialized](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.materialized](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Applies the materialized view optimization, see
    * https://cloud.google.com/bigquery/docs/materialized-views-intro.
    */
-  public materialized(materialized: boolean) {
+  public materialized(materialized: boolean): void {
     this.proto.materialized = materialized;
   }
 
   /**
    * @deprecated Deprecated in favor of options available directly on
-   * [ViewConfig](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets bigquery options for the action.
    */
-  public bigquery(bigquery: dataform.IBigQueryOptions) {
+  public bigquery(bigquery: dataform.IBigQueryOptions): this {
     this.proto.bigquery = dataform.BigQueryOptions.create(bigquery);
     if (!!bigquery.labels) {
       if (!this.proto.actionDescriptor) {
@@ -362,11 +364,11 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.dependencies](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.dependencies](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets dependencies of the view.
    */
-  public dependencies(value: Resolvable | Resolvable[]) {
+  public dependencies(value: Resolvable | Resolvable[]): this {
     const newDependencies = Array.isArray(value) ? value : [value];
     newDependencies.forEach((resolvable) => {
       const dependencyTarget = checkAssertionsForDependency(this, resolvable);
@@ -379,13 +381,13 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.hermetic](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.hermetic](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * If true, this indicates that the action only depends on data from explicitly-declared
    * dependencies. Otherwise if false, it indicates that the  action depends on data from a source
    * which has not been declared as a dependency.
    */
-  public hermetic(hermetic: boolean) {
+  public hermetic(hermetic: boolean): void {
     this.proto.hermeticity = hermetic
       ? dataform.ActionHermeticity.HERMETIC
       : dataform.ActionHermeticity.NON_HERMETIC;
@@ -393,11 +395,11 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.tags](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.tags](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets a list of user-defined tags applied to this action.
    */
-  public tags(value: string | string[]) {
+  public tags(value: string | string[]): this {
     const newTags = typeof value === "string" ? [value] : value;
     newTags.forEach((t) => {
       this.proto.tags.push(t);
@@ -408,11 +410,11 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.description](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.description](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets the description of this view.
    */
-  public description(description: string) {
+  public description(description: string): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -422,11 +424,11 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.columns](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.columns](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets the column descriptors of columns in this view.
    */
-  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]) {
+  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -437,12 +439,12 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.project](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.project](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets the
    * Sets the database (Google Cloud project ID) in which to create the output of this action.
    */
-  public database(database: string) {
+  public database(database: string): this {
     this.proto.target = this.applySessionToTarget(
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
@@ -455,7 +457,7 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.dataset](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.dataset](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets the schema (BigQuery dataset) in which to create the output of this action.
    *
@@ -464,7 +466,7 @@ export class View extends ActionBuilder<dataform.Table> {
    * `defaultAssertionDataset` is configured, their target dataset. Any references to those inline
    * assertions by generated name (such as `dependencies` or `--actions`) must use the updated name.
    */
-  public schema(schema: string) {
+  public schema(schema: string): this {
     this.proto.target = this.applySessionToTarget(
       dataform.Target.create({ ...this.proto.target, schema }),
       this.session.projectConfig,
@@ -477,7 +479,7 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.assertions](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.assertions](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets in-line assertions for this view.
    *
@@ -492,12 +494,12 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.dependOnDependencyAssertions](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.dependOnDependencyAssertions](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * When called with `true`, assertions dependent upon any dependency will be add as dedpendency
    * to this action.
    */
-  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean) {
+  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean): this {
     this.dependOnDependencyAssertions = dependOnDependencyAssertions;
     return this;
   }

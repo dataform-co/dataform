@@ -1,6 +1,6 @@
-[Dataform Javascript API Reference](../README.md) › [Globals](../globals.md) › ["core/actions/table"](../modules/_core_actions_table_.md) › [Table](_core_actions_table_.table.md)
-
 # Class: Table
+
+<!-- Generated from core/actions/table.ts by `bazel run //docs:update_reference`. Do not edit. -->
 
 Tables are the fundamental building block for storing data when using Dataform. Dataform compiles
 your Dataform core code into SQL, executes the SQL code, and creates your defined tables in
@@ -9,7 +9,7 @@ OpenLineage `RunEvent`s (`actionType: "TABLE"`) to Knowledge Catalog Lineage wit
 `dependencyTargets` as `inputs` and the table target as `outputs` on `COMPLETE`.
 
 You can create tables in the following ways. Available config options are defined in
-[TableConfig](configs#dataform-ActionConfig-TableConfig), and are shared across all the
+[TableConfig](configs.md#dataform-ActionConfig-TableConfig), and are shared across all the
 following ways of creating tables.
 
 **Using a SQLX file:**
@@ -46,40 +46,34 @@ table("name", { type: "table" }).query("SELECT 1 AS TEST")
 Note: When using the Javascript API, methods in this class can be accessed by the returned value.
 This is where `query` comes from.
 
-## Hierarchy
-
-* ActionBuilder‹Table›
-
-  ↳ **Table**
-
 ## Index
 
 ### Methods
 
-* [assertions](_core_actions_table_.table.md#assertions)
-* [bigquery](_core_actions_table_.table.md#bigquery)
-* [columns](_core_actions_table_.table.md#columns)
-* [database](_core_actions_table_.table.md#database)
-* [dependencies](_core_actions_table_.table.md#dependencies)
-* [description](_core_actions_table_.table.md#description)
-* [disabled](_core_actions_table_.table.md#disabled)
-* [hermetic](_core_actions_table_.table.md#hermetic)
-* [postOps](_core_actions_table_.table.md#postops)
-* [preOps](_core_actions_table_.table.md#preops)
-* [query](_core_actions_table_.table.md#query)
-* [schema](_core_actions_table_.table.md#schema)
-* [setDependOnDependencyAssertions](_core_actions_table_.table.md#setdependondependencyassertions)
-* [tags](_core_actions_table_.table.md#tags)
-* [type](_core_actions_table_.table.md#type)
+* [assertions](#assertions)
+* [bigquery](#bigquery)
+* [columns](#columns)
+* [database](#database)
+* [dependencies](#dependencies)
+* [description](#description)
+* [disabled](#disabled)
+* [hermetic](#hermetic)
+* [postOps](#postops)
+* [preOps](#preops)
+* [query](#query)
+* [schema](#schema)
+* [setDependOnDependencyAssertions](#setdependondependencyassertions)
+* [tags](#tags)
+* [type](#type)
 
 ## Methods
 
-###  assertions
+### assertions
 
-▸ **assertions**(`assertions`: TableAssertionsConfig): *this*
+▸ **assertions**(`tableAssertionsConfig`: `dataform.ActionConfig.TableAssertionsConfig`): [Table](table.md)
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.assertions](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.assertions](configs.md#dataform-ActionConfig-TableConfig).
 
 Sets in-line assertions for this table.
 
@@ -89,136 +83,136 @@ needed -->
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`assertions` | TableAssertionsConfig |
+| Name                    | Type                                          |
+| ----------------------- | --------------------------------------------- |
+| `tableAssertionsConfig` | `dataform.ActionConfig.TableAssertionsConfig` |
 
-**Returns:** *this*
+**Returns:** [Table](table.md)
 
 ___
 
-###  bigquery
+### bigquery
 
-▸ **bigquery**(`bigquery`: IBigQueryOptions): *this*
+▸ **bigquery**(`bigquery`: `dataform.IBigQueryOptions`): `this`
 
 **`deprecated`** Deprecated in favor of options available directly on
-[TableConfig](configs#dataform-ActionConfig-TableConfig). For example:
+[TableConfig](configs.md#dataform-ActionConfig-TableConfig). For example:
 `publish("name", { type: "table", partitionBy: "column" }`).
 
 Sets bigquery options for the action.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`bigquery` | IBigQueryOptions |
+| Name       | Type                        |
+| ---------- | --------------------------- |
+| `bigquery` | `dataform.IBigQueryOptions` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  columns
+### columns
 
-▸ **columns**(`columns`: ColumnDescriptor[]): *this*
+▸ **columns**(`columns`: `dataform.ActionConfig.ColumnDescriptor[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.columns](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.columns](configs.md#dataform-ActionConfig-TableConfig).
 
 Sets the column descriptors of columns in this table.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`columns` | ColumnDescriptor[] |
+| Name      | Type                                       |
+| --------- | ------------------------------------------ |
+| `columns` | `dataform.ActionConfig.ColumnDescriptor[]` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  database
+### database
 
-▸ **database**(`database`: string): *this*
+▸ **database**(`database`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.project](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.project](configs.md#dataform-ActionConfig-TableConfig).
 
 Sets the database (Google Cloud project ID) in which to create the output of this action.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`database` | string |
+| Name       | Type     |
+| ---------- | -------- |
+| `database` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  dependencies
+### dependencies
 
-▸ **dependencies**(`value`: [Resolvable](../modules/_core_contextables_.md#resolvable) | [Resolvable](../modules/_core_contextables_.md#resolvable)[]): *this*
+▸ **dependencies**(`value`: `Resolvable | Resolvable[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.dependencies](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.dependencies](configs.md#dataform-ActionConfig-TableConfig).
 
 Sets dependencies of the table.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`value` | [Resolvable](../modules/_core_contextables_.md#resolvable) &#124; [Resolvable](../modules/_core_contextables_.md#resolvable)[] |
+| Name    | Type                         |
+| ------- | ---------------------------- |
+| `value` | `Resolvable \| Resolvable[]` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  description
+### description
 
-▸ **description**(`description`: string): *this*
+▸ **description**(`description`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.description](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.description](configs.md#dataform-ActionConfig-TableConfig).
 
 Sets the description of this assertion.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`description` | string |
+| Name          | Type     |
+| ------------- | -------- |
+| `description` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  disabled
+### disabled
 
-▸ **disabled**(`disabled`: boolean): *this*
+▸ **disabled**(`disabled?`: `boolean`): `this`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.disabled](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.disabled](configs.md#dataform-ActionConfig-TableConfig).
 
 If called with `true`, this action is not executed. The action can still be depended upon.
 Useful for temporarily turning off broken actions.
 
 **Parameters:**
 
-Name | Type | Default |
------- | ------ | ------ |
-`disabled` | boolean | true |
+| Name        | Type      |
+| ----------- | --------- |
+| `disabled?` | `boolean` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  hermetic
+### hermetic
 
-▸ **hermetic**(`hermetic`: boolean): *void*
+▸ **hermetic**(`hermetic`: `boolean`): `void`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.hermetic](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.hermetic](configs.md#dataform-ActionConfig-TableConfig).
 
 If true, this indicates that the action only depends on data from explicitly-declared
 dependencies. Otherwise if false, it indicates that the  action depends on data from a source
@@ -226,17 +220,17 @@ which has not been declared as a dependency.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`hermetic` | boolean |
+| Name       | Type      |
+| ---------- | --------- |
+| `hermetic` | `boolean` |
 
-**Returns:** *void*
+**Returns:** `void`
 
 ___
 
-###  postOps
+### postOps
 
-▸ **postOps**(`posts`: [Contextable](../modules/_core_contextables_.md#contextable)‹[ITableContext](../interfaces/_core_contextables_.itablecontext.md), string | string[]›): *this*
+▸ **postOps**(`posts`: `Contextable<ITableContext, string | string[]>`): `this`
 
 Sets a post-operation to run after the query is run. This is often used for revoking temporary
 permissions granted to access source tables.
@@ -253,17 +247,17 @@ publish("example")
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`posts` | [Contextable](../modules/_core_contextables_.md#contextable)‹[ITableContext](../interfaces/_core_contextables_.itablecontext.md), string &#124; string[]› |
+| Name    | Type                                             |
+| ------- | ------------------------------------------------ |
+| `posts` | `Contextable<ITableContext, string \| string[]>` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  preOps
+### preOps
 
-▸ **preOps**(`pres`: [Contextable](../modules/_core_contextables_.md#contextable)‹[ITableContext](../interfaces/_core_contextables_.itablecontext.md), string | string[]›): *this*
+▸ **preOps**(`pres`: `Contextable<ITableContext, string | string[]>`): `this`
 
 Sets a pre-operation to run before the query is run. This is often used for temporarily
 granting permission to access source tables.
@@ -280,36 +274,36 @@ publish("example")
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`pres` | [Contextable](../modules/_core_contextables_.md#contextable)‹[ITableContext](../interfaces/_core_contextables_.itablecontext.md), string &#124; string[]› |
+| Name   | Type                                             |
+| ------ | ------------------------------------------------ |
+| `pres` | `Contextable<ITableContext, string \| string[]>` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  query
+### query
 
-▸ **query**(`query`: [Contextable](../modules/_core_contextables_.md#contextable)‹[ITableContext](../interfaces/_core_contextables_.itablecontext.md), string›): *this*
+▸ **query**(`query`: `Contextable<ITableContext, string>`): `this`
 
 Sets the query to generate the table from.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`query` | [Contextable](../modules/_core_contextables_.md#contextable)‹[ITableContext](../interfaces/_core_contextables_.itablecontext.md), string› |
+| Name    | Type                                 |
+| ------- | ------------------------------------ |
+| `query` | `Contextable<ITableContext, string>` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  schema
+### schema
 
-▸ **schema**(`schema`: string): *this*
+▸ **schema**(`schema`: `string`): `this`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.dataset](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.dataset](configs.md#dataform-ActionConfig-TableConfig).
 
 Sets the schema (BigQuery dataset) in which to create the output of this action.
 
@@ -320,65 +314,64 @@ assertions by generated name (such as `dependencies` or `--actions`) must use th
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`schema` | string |
+| Name     | Type     |
+| -------- | -------- |
+| `schema` | `string` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  setDependOnDependencyAssertions
+### setDependOnDependencyAssertions
 
-▸ **setDependOnDependencyAssertions**(`dependOnDependencyAssertions`: boolean): *this*
+▸ **setDependOnDependencyAssertions**(`dependOnDependencyAssertions`: `boolean`): `this`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.dependOnDependencyAssertions](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.dependOnDependencyAssertions](configs.md#dataform-ActionConfig-TableConfig).
 
 When called with `true`, assertions dependent upon any dependency will be add as dedpendency
 to this action.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`dependOnDependencyAssertions` | boolean |
+| Name                           | Type      |
+| ------------------------------ | --------- |
+| `dependOnDependencyAssertions` | `boolean` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  tags
+### tags
 
-▸ **tags**(`value`: string | string[]): *this*
+▸ **tags**(`value`: `string | string[]`): `this`
 
 **`deprecated`** Deprecated in favor of
-[TableConfig.tags](configs#dataform-ActionConfig-TableConfig).
+[TableConfig.tags](configs.md#dataform-ActionConfig-TableConfig).
 
 Sets a list of user-defined tags applied to this action.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`value` | string &#124; string[] |
+| Name    | Type                 |
+| ------- | -------------------- |
+| `value` | `string \| string[]` |
 
-**Returns:** *this*
+**Returns:** `this`
 
 ___
 
-###  type
+### type
 
-▸ **type**(`type`: TableType): *this*
+▸ **type**(`type`: `TableType`): `this`
 
-**`deprecated`** 
-Deprecated in favor of action type can being set in the configs passed to action constructor
+**`deprecated`** Deprecated in favor of action type can being set in the configs passed to action constructor
 functions, for example `publish("name", { type: "table" })`.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`type` | TableType |
+| Name   | Type        |
+| ------ | ----------- |
+| `type` | `TableType` |
 
-**Returns:** *this*
+**Returns:** `this`
