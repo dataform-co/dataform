@@ -14,6 +14,9 @@ only PR_NUMBER), this script:
     pass;
   - disables auto-merge on a PR that isn't approved at its head commit.
 
+Only reviews from users with write access count (anyone can review a PR on a
+public repo), as in branch protection.
+
 Environment:
   GITHUB_TOKEN  Token with pull requests write access (required).
   GITHUB_REPO   owner/repo (default: GITHUB_REPOSITORY or dataform-co/dataform).
@@ -53,21 +56,28 @@ def is_bot_pr(pr):
 
 def latest_reviews(reviews):
     """The latest decisive review (APPROVED, CHANGES_REQUESTED or DISMISSED) of
-    each reviewer; comments don't change an earlier decision."""
+    each reviewer with write access; comments don't change an earlier decision.
+    On a public repo anyone can review, but like branch protection, only
+    reviews from users who can push to the repo count."""
     latest = {}
-    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
-        if review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[review["user"]["login"]] = review
+    for review in sorted(reviews, key=lambda r: r.get("submittedAt") or ""):
+        if review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED") and \
+                review.get("authorCanPushToRepository"):
+            latest[(review.get("author") or {}).get("login")] = review
     return list(latest.values())
+
+
+def review_commit(review):
+    return (review.get("commit") or {}).get("oid")
 
 
 def plan(pr, reviews):
     """Returns the actions for a PR: ("dismiss", review_id), ("enable",) and
-    ("disable",)."""
+    ("disable",). reviews are GraphQL PullRequestReview nodes."""
     head = pr["head"]["sha"]
     latest = latest_reviews(reviews)
-    stale = [r for r in latest if r["state"] == "APPROVED" and r["commit_id"] != head]
-    current = [r for r in latest if r["state"] == "APPROVED" and r["commit_id"] == head]
+    stale = [r for r in latest if r["state"] == "APPROVED" and review_commit(r) != head]
+    current = [r for r in latest if r["state"] == "APPROVED" and review_commit(r) == head]
     changes_requested = any(r["state"] == "CHANGES_REQUESTED" for r in latest)
     approved = bool(current) and not changes_requested
     actions = [("dismiss", r["id"]) for r in stale]
@@ -127,13 +137,35 @@ def disable_auto_merge(pr):
 
 
 def dismiss(pr, review_id):
-    api("PUT", "/repos/%s/pulls/%d/reviews/%d/dismissals" % (REPO, pr["number"], review_id),
-        {"message": DISMISS_MESSAGE, "event": "DISMISS"})
+    graphql("mutation($id: ID!, $message: String!) { dismissPullRequestReview(input: "
+            "{pullRequestReviewId: $id, message: $message}) { clientMutationId } }",
+            id=review_id, message=DISMISS_MESSAGE)
+
+
+def fetch_reviews(pr):
+    """The latest opinionated review of each reviewer (one per user, so a long
+    discussion doesn't push recent decisions out of the page)."""
+    owner, name = REPO.split("/")
+    data = graphql(
+        "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, "
+        "name: $name) { pullRequest(number: $number) { latestOpinionatedReviews(first: 100) "
+        "{ nodes { id state submittedAt authorCanPushToRepository author { login } "
+        "commit { oid } } } } } }", owner=owner, name=name, number=pr["number"])
+    return data["repository"]["pullRequest"]["latestOpinionatedReviews"]["nodes"]
+
+
+def open_prs():
+    prs, page = [], 1
+    while True:
+        batch = api("GET", "/repos/%s/pulls?state=open&per_page=100&page=%d" % (REPO, page))
+        prs.extend(batch)
+        if len(batch) < 100:
+            return prs
+        page += 1
 
 
 def process(pr):
-    reviews = api("GET", "/repos/%s/pulls/%d/reviews?per_page=100" % (REPO, pr["number"]))
-    actions = plan(pr, reviews)
+    actions = plan(pr, fetch_reviews(pr))
     print("PR #%d (%s): %s" % (pr["number"], pr["title"],
                                ", ".join(" ".join(map(str, a)) for a in actions) or "nothing to do"))
     if DRY_RUN:
@@ -161,7 +193,7 @@ def main():
         prs = [api("GET", "/repos/%s/pulls/%d" % (REPO, int(os.environ["PR_NUMBER"])))]
         prs = [pr for pr in prs if pr["state"] == "open"]
     else:
-        prs = api("GET", "/repos/%s/pulls?state=open&per_page=100" % REPO)
+        prs = open_prs()
     prs = [pr for pr in prs if is_bot_pr(pr) and not pr.get("draft")]
     print("%d dependency PR(s)%s" % (len(prs), " (dry run)" if DRY_RUN else ""))
     results = [process(pr) for pr in prs]

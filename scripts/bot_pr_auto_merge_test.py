@@ -30,9 +30,10 @@ def pr(ref="dependabot/npm_and_yarn/x", author="dependabot[bot]", repo=None, aut
             "auto_merge": {"merge_method": "squash"} if auto_merge else None}
 
 
-def review(user, state, commit=HEAD, at="2026-11-30T10:00:00Z", id=1):
-    return {"id": id, "user": {"login": user}, "state": state, "commit_id": commit,
-            "submitted_at": at}
+def review(user, state, commit=HEAD, at="2026-11-30T10:00:00Z", id="R_1", writer=True):
+    """A GraphQL PullRequestReview node."""
+    return {"id": id, "author": {"login": user}, "state": state, "commit": {"oid": commit},
+            "submittedAt": at, "authorCanPushToRepository": writer}
 
 
 class IsBotPrTest(unittest.TestCase):
@@ -66,20 +67,20 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(tool.plan(pr(auto_merge=True), [review("a", "APPROVED")]), [])
 
     def test_push_after_approval_dismisses_and_disables(self):
-        actions = tool.plan(pr(auto_merge=True), [review("a", "APPROVED", commit=OLD, id=7)])
-        self.assertEqual(actions, [("dismiss", 7), ("disable",)])
+        actions = tool.plan(pr(auto_merge=True), [review("a", "APPROVED", commit=OLD, id="R_7")])
+        self.assertEqual(actions, [("dismiss", "R_7"), ("disable",)])
 
     def test_stale_approval_without_auto_merge(self):
-        self.assertEqual(tool.plan(pr(), [review("a", "APPROVED", commit=OLD, id=7)]),
-                         [("dismiss", 7)])
+        self.assertEqual(tool.plan(pr(), [review("a", "APPROVED", commit=OLD, id="R_7")]),
+                         [("dismiss", "R_7")])
 
     def test_stale_and_current_approvals(self):
-        reviews = [review("a", "APPROVED", commit=OLD, id=7), review("b", "APPROVED", id=8)]
-        self.assertEqual(tool.plan(pr(), reviews), [("dismiss", 7), ("enable",)])
+        reviews = [review("a", "APPROVED", commit=OLD, id="R_7"), review("b", "APPROVED", id="R_8")]
+        self.assertEqual(tool.plan(pr(), reviews), [("dismiss", "R_7"), ("enable",)])
 
     def test_reapproval_replaces_stale_one(self):
-        reviews = [review("a", "APPROVED", commit=OLD, at="2026-11-30T09:00:00Z", id=7),
-                   review("a", "APPROVED", at="2026-11-30T11:00:00Z", id=8)]
+        reviews = [review("a", "APPROVED", commit=OLD, at="2026-11-30T09:00:00Z", id="R_7"),
+                   review("a", "APPROVED", at="2026-11-30T11:00:00Z", id="R_8")]
         self.assertEqual(tool.plan(pr(), reviews), [("enable",)])
 
     def test_comment_after_approval_keeps_it(self):
@@ -94,6 +95,20 @@ class PlanTest(unittest.TestCase):
     def test_dismissed_approval(self):
         reviews = [review("a", "APPROVED", at="2026-11-30T09:00:00Z"),
                    review("a", "DISMISSED", at="2026-11-30T11:00:00Z")]
+        self.assertEqual(tool.plan(pr(auto_merge=True), reviews), [("disable",)])
+
+    def test_external_approval_ignored(self):
+        self.assertEqual(tool.plan(pr(), [review("x", "APPROVED", writer=False)]), [])
+        self.assertEqual(
+            tool.plan(pr(), [review("x", "APPROVED", commit=OLD, id="R_9", writer=False)]), [])
+
+    def test_external_changes_requested_ignored(self):
+        reviews = [review("a", "APPROVED"), review("x", "CHANGES_REQUESTED", writer=False)]
+        self.assertEqual(tool.plan(pr(auto_merge=True), reviews), [])
+
+    def test_changes_requested_after_approval(self):
+        reviews = [review("a", "APPROVED", at="2026-11-30T09:00:00Z"),
+                   review("a", "CHANGES_REQUESTED", at="2026-11-30T11:00:00Z")]
         self.assertEqual(tool.plan(pr(auto_merge=True), reviews), [("disable",)])
 
 
