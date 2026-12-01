@@ -10,6 +10,21 @@ exports_files([
     "README.md",
 ])
 
+filegroup(
+    name = "api_doc_sources",
+    srcs = [
+        "actions/assertion.ts",
+        "actions/declaration.ts",
+        "actions/incremental_table.ts",
+        "actions/notebook.ts",
+        "actions/operation.ts",
+        "actions/table.ts",
+        "actions/test.ts",
+        "actions/view.ts",
+        "session.ts",
+    ],
+)
+
 expand_template(
     name = "version",
     out = "version.ts",
@@ -131,6 +146,7 @@ ts_test_suite(
         "//testing:run_core",
         "//tools/docs:core_readme_generator",
         "//tools/docs:proto_extractor",
+        "//tools/docs:ts_extractor",
     ],
 )
 
@@ -164,6 +180,7 @@ ts_test_suite(
         "//testing",
         "//tools/docs:core_readme_generator",
         "//tools/docs:proto_extractor",
+        "//tools/docs:ts_extractor",
     ],
 )
 

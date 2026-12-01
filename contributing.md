@@ -146,20 +146,20 @@ Structured reference tables and export lists in [`core/README.md`](core/README.m
 
 You can run the staleness check directly with `bazel test //core:readme_generated_test`.
 
-### Changing config protos
+### Changing config protos or `@dataform/core` JS API docs
 
-The [configs reference](docs/reference/configs.md) is generated in full from the definitions and comments in `protos/configs.proto`, `protos/extension.proto` and `protos/property_graph_config.proto`. Comments are used as markdown, so wrap placeholders such as `<name>` in backticks. If you change those files:
+The [configs reference](docs/reference/configs.md) is generated from `protos/configs.proto`, `protos/extension.proto` and `protos/property_graph_config.proto`, and the class pages in `docs/reference/` (`session.md`, `table.md`, `view.md`, etc.) are generated from `core/session.ts` and `core/actions/*.ts`. Comments are used as markdown, so wrap placeholders such as `<name>` in backticks, and give every documented public class member an explicit type or return type. If you change those files:
 
-1. Change the definition or comment in `protos/` (not `docs/reference/configs.md`, which is overwritten).
-2. Regenerate the page:
+1. Change the definition or comment in `protos/` or `core/` (not `docs/reference/*.md`, which are overwritten).
+2. Regenerate the pages:
 
    ```bash
    bazel run //docs:update_reference
    ```
 
-3. Commit the regenerated page together with your change.
+3. Commit the regenerated pages together with your change.
 
-The unit tests fail if the page is out of date (`./scripts/run_tests`, also run in CI); you can run just this check with `bazel test //docs:reference_generated_test`. Section anchors such as `#dataform-ActionConfig-TableConfig` are linked from config validation errors and other docs, which `bazel test //docs:reference_links_test` checks.
+The unit tests fail if any generated page is out of date (`./scripts/run_tests`, also run in CI); you can run just this check with `bazel test //docs:reference_generated_test`. Section anchors and relative links across `docs/reference/` are checked by `bazel test //docs:reference_links_test`.
 
 ### Canary test
 
