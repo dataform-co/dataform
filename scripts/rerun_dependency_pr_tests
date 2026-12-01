@@ -60,8 +60,9 @@ def lockfile_packages(sha):
             in_packages = True
             continue
         if in_packages and line.strip() and not line[0].isspace():
-            break
-        m = re.match(r"^  '?(@?[^@\s']+)@([^(:'\s]+)", line) if in_packages else None
+            in_packages = False
+            continue
+        m = re.match(r"^  ['\"]?(@?[^@\s'\"]+)@([^(:'\"\s]+)", line) if in_packages else None
         if m and NAME.match(m[1]) and VERSION.match(m[2]):
             packages.add((m[1], m[2]))
     return packages

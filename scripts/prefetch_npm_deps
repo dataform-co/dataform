@@ -53,9 +53,10 @@ touch "${WANTED}"
 
 warn() { echo "WARNING: $*" >&2; }
 
-# Prints "name version" for every registry package in the `packages:` section of
-# a pnpm v9 lockfile. Entries with non-registry versions (URLs, git, file:) or
-# names that aren't valid npm package names are skipped.
+# Prints "name version" for every registry package in the `packages:` section(s)
+# of a pnpm v9 lockfile (across all documents in multi-document pnpm 11+
+# lockfiles). Entries with non-registry versions (URLs, git, file:) or names
+# that aren't valid npm package names are skipped.
 # Arguments: path to pnpm-lock.yaml.
 list_packages() {
   python3 - "$1" <<'EOF'
@@ -63,15 +64,20 @@ import re, sys
 NAME = re.compile(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$")
 VERSION = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 in_packages = False
+seen = set()
 for line in open(sys.argv[1]):
     if line.startswith("packages:"):
         in_packages = True
         continue
     if in_packages and line.strip() and not line[0].isspace():
-        break
-    m = re.match(r"^  '?(@?[^@\s']+)@([^(:'\s]+)", line) if in_packages else None
+        in_packages = False
+        continue
+    m = re.match(r"^  ['\"]?(@?[^@\s'\"]+)@([^(:'\"\s]+)", line) if in_packages else None
     if m and NAME.match(m.group(1)) and VERSION.match(m.group(2)):
-        print(m.group(1), m.group(2))
+        pkg = (m.group(1), m.group(2))
+        if pkg not in seen:
+            seen.add(pkg)
+            print(pkg[0], pkg[1])
 EOF
 }
 

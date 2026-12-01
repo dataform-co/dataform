@@ -204,7 +204,7 @@ prefixing them with `//:node_modules/...`.
 
 ### Update Transitive NPM Dependencies
 
-With pnpm, Dependabot can only update direct dependencies (the ones listed in `package.json`). A vulnerable transitive dependency is fixed by adding or updating an entry in `pnpm.overrides` in `package.json` and regenerating the lockfile:
+With pnpm, Dependabot can only update direct dependencies (the ones listed in `package.json`). A vulnerable transitive dependency is fixed by adding or updating an entry in `overrides` in `pnpm-workspace.yaml` and regenerating the lockfile:
 
 ```bash
 $ bazel run -- @pnpm --dir "$PWD" install --lockfile-only
