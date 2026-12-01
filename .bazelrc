@@ -1,5 +1,6 @@
 common --enable_bzlmod
 common --@aspect_rules_ts//ts:skipLibCheck=honor_tsconfig
+common --repo_env=ASPECT_TOOLS_TELEMETRY=-all
 
 build --test_output=errors --action_env="GTEST_COLOR=1"
 
