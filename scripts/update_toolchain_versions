@@ -46,8 +46,6 @@ import json
 import os
 import re
 import sys
-import urllib.error
-import urllib.parse
 import urllib.request
 
 NODE_COOLDOWN_DAYS = int(os.environ.get("NODE_COOLDOWN_DAYS", "7"))
@@ -63,7 +61,7 @@ NPM_REGISTRY = "https://registry.npmjs.org/"
 FETCH_ERRORS = (OSError, http.client.HTTPException, ValueError, KeyError, TypeError)
 
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-INTEGRITY = re.compile(r"^sha512-[A-Za-z0-9+/]+={0,2}$")
+INTEGRITY = re.compile(r"^sha512-[A-Za-z0-9+/]+={0,2}\Z")
 NODE_VERSION_ATTR = re.compile(r'(node\.toolchain\([^)]*?node_version\s*=\s*")([^"]+)(")', re.S)
 PNPM_CALL = re.compile(r"(?P<head>pnpm\.pnpm\()(?P<args>[^)]*)(?P<tail>\))", re.S)
 PNPM_VERSION_ATTR = re.compile(r'(\bpnpm_version\s*=\s*")([^"]+)(")')

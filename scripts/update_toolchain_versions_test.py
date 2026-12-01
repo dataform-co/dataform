@@ -130,7 +130,7 @@ class EditTest(unittest.TestCase):
                       '    pnpm_version_integrity = "%s",\n)' % INTEGRITY, module)
 
     def test_rejects_invalid_integrity(self):
-        for integrity in ('sha512-abc"; evil()', "sha1-abc=", ""):
+        for integrity in ('sha512-abc"; evil()', "sha1-abc=", "", "sha512-abc==\n"):
             with self.assertRaises(ValueError, msg=integrity):
                 tool.set_pnpm_version(MODULE, "9.15.9", integrity)
 
