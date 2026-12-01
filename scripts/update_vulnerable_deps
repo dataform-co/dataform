@@ -6,7 +6,7 @@ advisory in the public GitHub Advisory Database, picks the highest fixed version
 of the matching release line that was published at least COOLDOWN_DAYS ago and
 pins it in the lockfile:
 
-  1. temporarily set an exact override for the package in package.json,
+  1. temporarily set an exact override for the package in pnpm-workspace.yaml,
   2. regenerate the lockfile (pnpm install --lockfile-only),
   3. restore the previous override (as a range starting at the fixed version
      if it was a range) or remove the temporary one, and regenerate again.
@@ -55,6 +55,7 @@ SKIP_BRANCH = os.environ.get("SKIP_BRANCH", "")
 NPM_REGISTRY = "https://registry.npmjs.org/"
 LOCKFILE = "pnpm-lock.yaml"
 PACKAGE_JSON = "package.json"
+PNPM_WORKSPACE = "pnpm-workspace.yaml"
 
 NAME = re.compile(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$")
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
@@ -94,15 +95,24 @@ def in_range(version, version_range):
 
 
 def parse_lockfile(lines):
-    """Returns {name: {versions}} for the registry packages in a lockfile."""
+    """Returns {name: {versions}} for the registry packages in a lockfile.
+
+    pnpm 11+ can write a two-document YAML lockfile (package manager deps first,
+    separated by `---`, then project deps). Only the last document is parsed,
+    since pnpm-workspace.yaml overrides only apply to project dependencies.
+    """
     packages, in_packages = {}, False
     for line in lines:
+        if re.match(r"^---(?:\s|$)", line):
+            packages, in_packages = {}, False
+            continue
         if line.startswith("packages:"):
             in_packages = True
             continue
         if in_packages and line.strip() and not line[0].isspace():
-            break
-        m = re.match(r"^  '?(@?[^@\s']+)@([^(:'\s]+)", line) if in_packages else None
+            in_packages = False
+            continue
+        m = re.match(r"^  ['\"]?(@?[^@\s'\"]+)@([^(:'\"\s]+)", line) if in_packages else None
         if m and NAME.match(m[1]) and parse_version(m[2]):
             packages.setdefault(m[1], set()).add(m[2])
     return packages
@@ -114,49 +124,85 @@ def locked_packages():
         return parse_lockfile(f)
 
 
-OVERRIDE_LINE = re.compile(r'^(\s*)"((?:[^"\\]|\\.)+)":\s*"((?:[^"\\]|\\.)*)"(,?)\s*$')
+OVERRIDE_LINE = re.compile(
+    r"^(?P<indent>[ \t]+)"
+    r"(?P<key>'(?:[^']|'')*'|\"(?:[^\"\\]|\\.)*\"|[^:\s'\"#](?:[^:#]|:(?=\S))*?)"
+    r":[ \t]+"
+    r"(?P<val>'(?:[^']|'')*'|\"(?:[^\"\\]|\\.)*\"|[^\s'\"#][^#]*?)"
+    r"(?P<comment>[ \t]+#.*)?\s*$"
+)
+OVERRIDES_HEADER = re.compile(r"^overrides:(?:[ \t]*\{\})?(?P<comment>[ \t]+#.*)?\s*$")
+PLAIN_YAML_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9._/-]*$")
+YAML_KEYWORDS = {"true", "false", "null", "yes", "no", "on", "off", "y", "n"}
+
+
+def _unquote_yaml(token):
+    if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+        return json.loads(token)
+    if len(token) >= 2 and token[0] == "'" and token[-1] == "'":
+        return token[1:-1].replace("''", "'")
+    return token.strip()
+
+
+def _format_yaml_key(name):
+    if PLAIN_YAML_KEY.match(name) and name.lower() not in YAML_KEYWORDS:
+        return name
+    return json.dumps(name)
+
+
+def _format_yaml_value(value, existing_token=None):
+    if existing_token and existing_token.startswith("'"):
+        return "'%s'" % value.replace("'", "''")
+    return json.dumps(value)
 
 
 def read_overrides():
-    """Returns (lines, start, end, entries) for the pnpm.overrides block of
-    package.json, where entries maps each key to (line index, value). Edits are
-    made on the text so that the rest of the file keeps its formatting."""
-    with open(PACKAGE_JSON) as f:
+    """Returns (lines, start, end, entries) for the overrides block of
+    pnpm-workspace.yaml, where entries maps each key to (line index, value).
+    Edits are made on the text so that the rest of the file keeps its formatting."""
+    with open(PNPM_WORKSPACE) as f:
         lines = f.readlines()
-    start = next((i for i, l in enumerate(lines) if re.match(r'^\s*"overrides":\s*\{\s*$', l)), None)
+    start = next((i for i, l in enumerate(lines) if OVERRIDES_HEADER.match(l)), None)
     if start is None:
-        raise RuntimeError("no multi-line pnpm.overrides block in package.json")
-    end = next(i for i in range(start + 1, len(lines)) if re.match(r"^\s*\},?\s*$", lines[i]))
+        raise RuntimeError("no overrides block in " + PNPM_WORKSPACE)
+    end = start + 1
     entries = {}
-    for i in range(start + 1, end):
-        m = OVERRIDE_LINE.match(lines[i])
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            break
+        m = OVERRIDE_LINE.match(line)
         if not m:
-            raise RuntimeError("unexpected line in pnpm.overrides: %r" % lines[i])
-        entries[m[2]] = (i, m[3])
+            raise RuntimeError("unexpected line in overrides: %r" % line)
+        entries[_unquote_yaml(m["key"])] = (i, _unquote_yaml(m["val"]))
+        end = i + 1
     return lines, start, end, entries
 
 
 def set_override(name, value):
-    """Sets (or with value None, removes) a pnpm.overrides entry."""
+    """Sets (or with value None, removes) an entry in overrides."""
     lines, start, end, entries = read_overrides()
     if name in entries:
         i, _ = entries[name]
-        m = OVERRIDE_LINE.match(lines[i])
         if value is None:
             del lines[i]
-            end -= 1
+            if len(entries) == 1:
+                comment = OVERRIDES_HEADER.match(lines[start])["comment"] or ""
+                lines[start] = "overrides: {}%s\n" % comment
         else:
-            lines[i] = '%s"%s": "%s"%s\n' % (m[1], name, value, m[4])
+            m = OVERRIDE_LINE.match(lines[i])
+            lines[i] = "%s%s: %s%s\n" % (
+                m["indent"], m["key"], _format_yaml_value(value, m["val"]), m["comment"] or "")
     elif value is not None:
-        indent = OVERRIDE_LINE.match(lines[end - 1])[1] if end - 1 > start else " " * 6
-        lines.insert(end, '%s"%s": "%s"\n' % (indent, name, value))
-        end += 1
-    # Exactly the last entry has no trailing comma.
-    for i in range(start + 1, end):
-        m = OVERRIDE_LINE.match(lines[i])
-        comma = "" if i == end - 1 else ","
-        lines[i] = '%s"%s": "%s"%s\n' % (m[1], m[2], m[3], comma)
-    with open(PACKAGE_JSON, "w") as f:
+        lines[start] = re.sub(r"^overrides:[ \t]*\{\}", "overrides:", lines[start])
+        indent = OVERRIDE_LINE.match(lines[end - 1])["indent"] if end - 1 > start else "  "
+        if not lines[end - 1].endswith("\n"):
+            lines[end - 1] += "\n"
+        lines.insert(end, "%s%s: %s\n" % (
+            indent, _format_yaml_key(name), _format_yaml_value(value)))
+    with open(PNPM_WORKSPACE, "w") as f:
         f.writelines(lines)
 
 
@@ -164,7 +210,7 @@ def pnpm_command():
     if os.environ.get("PNPM"):
         return shlex.split(os.environ["PNPM"])
     with open(PACKAGE_JSON) as f:
-        manager = json.load(f).get("packageManager", "pnpm@9.7.1")
+        manager = json.load(f).get("packageManager", "pnpm@12.19.0")
     return ["npx", "--yes", manager.split("+")[0]]
 
 
@@ -278,12 +324,12 @@ def packages_changed_by_open_prs():
 
 
 def snapshot(directory):
-    for path in (PACKAGE_JSON, LOCKFILE):
+    for path in (PNPM_WORKSPACE, LOCKFILE):
         shutil.copy(path, os.path.join(directory, path))
 
 
 def restore(directory):
-    for path in (PACKAGE_JSON, LOCKFILE):
+    for path in (PNPM_WORKSPACE, LOCKFILE):
         shutil.copy(os.path.join(directory, path), path)
 
 
@@ -433,7 +479,7 @@ def render_summary(updated, waiting, in_other_prs, manual, new_versions, fresh):
         out += ["### Needs a manual update", "",
                 "These can't be updated automatically. If the fix is outside the version "
                 "range that a package depending on it requests, update that package, or add "
-                "an override in `pnpm.overrides` if the fix is compatible (see "
+                "an override in `overrides` in `pnpm-workspace.yaml` if the fix is compatible (see "
                 "contributing.md).", ""] + table(manual)
     out.append("Generated by `scripts/update_vulnerable_deps`.")
     return "\n".join(out) + "\n"
