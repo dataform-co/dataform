@@ -613,7 +613,10 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
       create or replace view ${this.resolveTarget(target)} as ${query}`;
   }
 
-  /** Escapes `str` for use inside a double-quoted or triple-double-quoted string literal. */
+  /**
+   * Escapes `str` for use inside a triple-double-quoted string literal, or a double-quoted string
+   * literal when `str` contains no line breaks.
+   */
   private escapeSqlString(str: string): string {
     return str.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   }
