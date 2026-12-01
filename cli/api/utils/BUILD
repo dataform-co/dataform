@@ -15,6 +15,7 @@ ts_library(
         "//:node_modules/@types/node",
         "//:node_modules/object-sizeof",
         "//core",
+        "//core/compilation_sql",
         "//protos:ts",
     ],
 )

@@ -4,7 +4,7 @@ import * as semver from "semver";
 import { Task, Tasks } from "df/cli/api/dbadapters/tasks";
 import { concatenateQueries, terminateStatements } from "df/cli/api/utils/query_transforms";
 import { ErrorWithCause } from "df/common/errors/errors";
-import { CompilationSql } from "df/core/compilation_sql";
+import { CompilationSql, quoteIdentifierPath } from "df/core/compilation_sql";
 import { tableTypeEnumToString } from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
@@ -372,14 +372,14 @@ CREATE OR REPLACE TABLE ${emptyTempTableName} AS (
 -- Compare schemas
 SET dataform_columns = (
   SELECT IFNULL(ARRAY_AGG(DISTINCT column_name), [])
-  FROM \`${target.database}.${target.schema}.INFORMATION_SCHEMA.COLUMNS\`
-  WHERE table_name = '${target.name}'
+  FROM ${this.informationSchemaColumns(target)}
+  WHERE table_name = ${this.CompilationSql.sqlString(target.name)}
 );
 
 SET dataform_temp_table_columns = (
   SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type)), [])
-  FROM \`${emptyTempTableTarget.database}.${emptyTempTableTarget.schema}.INFORMATION_SCHEMA.COLUMNS\`
-  WHERE table_name = '${emptyTempTableTarget.name}'
+  FROM ${this.informationSchemaColumns(emptyTempTableTarget)}
+  WHERE table_name = ${this.CompilationSql.sqlString(emptyTempTableTarget.name)}
 );
 
 SET dataform_columns_added = (
@@ -392,6 +392,10 @@ SET dataform_columns_removed = (
   FROM UNNEST(dataform_columns) AS column_name
   WHERE column_name NOT IN (SELECT col.column_name FROM UNNEST(dataform_temp_table_columns) AS col)
 );`;
+  }
+
+  private informationSchemaColumns(target: dataform.ITarget): string {
+    return quoteIdentifierPath(`${target.database}.${target.schema}.INFORMATION_SCHEMA.COLUMNS`);
   }
 
   private validateSchemaChangeStrategySql(
@@ -431,7 +435,7 @@ SET dataform_invalid_removed_columns = (
 
 IF ARRAY_LENGTH(dataform_invalid_removed_columns) > 0 THEN
   RAISE USING MESSAGE = FORMAT(
-    "Cannot drop columns %T as they are part of the unique key for table ${qualifiedTargetTableName}",
+    "Cannot drop columns %T as they are part of the unique key for table ${this.escapeSqlString(qualifiedTargetTableName)}",
     dataform_invalid_removed_columns
   );
 END IF;`;
@@ -453,7 +457,7 @@ END IF;`;
         return `${comment}
 IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
   EXECUTE IMMEDIATE (
-    "ALTER TABLE ${qualifiedTargetTableName} " ||
+    "ALTER TABLE ${this.escapeSqlString(qualifiedTargetTableName)} " ||
     (
       SELECT STRING_AGG(FORMAT("DROP COLUMN IF EXISTS \`%s\`", col), ", ")
       FROM UNNEST(dataform_columns_removed) AS col
@@ -491,7 +495,7 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
   private alterTableAddColumnsSql(qualifiedTargetTableName: string): string {
     return `IF ARRAY_LENGTH(dataform_columns_added) > 0 THEN
   EXECUTE IMMEDIATE (
-    "ALTER TABLE ${qualifiedTargetTableName} " ||
+    "ALTER TABLE ${this.escapeSqlString(qualifiedTargetTableName)} " ||
     (
       SELECT STRING_AGG(FORMAT("ADD COLUMN IF NOT EXISTS \`%s\` %s", column_info.column_name, column_info.data_type), ", ")
       FROM UNNEST(dataform_columns_added) AS column_info
@@ -609,6 +613,10 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
       create or replace view ${this.resolveTarget(target)} as ${query}`;
   }
 
+  /**
+   * Escapes `str` for use inside a triple-double-quoted string literal, or a double-quoted string
+   * literal when `str` contains no line breaks.
+   */
   private escapeSqlString(str: string): string {
     return str.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   }

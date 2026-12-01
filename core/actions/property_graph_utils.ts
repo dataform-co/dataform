@@ -6,6 +6,7 @@ import {
   orderedExtensionEntries,
   validateMetricExpression,
 } from "df/core/actions/property_graph_validation";
+import { quoteIdentifierPath } from "df/core/compilation_sql";
 import { hasInvalidProjectColonUsage, stripProjectDomainPrefix } from "df/core/targets";
 import { snakeToCamelKeys } from "df/core/utils";
 import { dataform } from "df/protos/ts";
@@ -703,7 +704,7 @@ function renderQualifiedTable(target: dataform.ITarget): string {
     parts.push(target.schema);
   }
   parts.push(target.name);
-  return "`" + parts.join(".") + "`";
+  return quoteIdentifierPath(parts.join("."));
 }
 
 function renderEndpoint(role: "SOURCE" | "DESTINATION", endpoint: dataform.IGraphEndpoint): string {
