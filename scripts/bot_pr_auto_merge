@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Enables auto-merge on approved dependency PRs and protects the approvals.
+
+Dependency PRs are opened by bots: Dependabot (dependabot/* branches) and this
+repo's GitHub App (BOT_BRANCHES), and the bots push new versions to them. A
+maintainer still reviews and approves each PR. For each open dependency PR (or
+only PR_NUMBER), this script:
+
+  - dismisses approvals given on an older commit than the PR's head, so that
+    an approval never carries over to versions nobody reviewed (the repo keeps
+    approvals on other PRs; this only applies to bot PRs);
+  - enables auto-merge (squash) once the PR is approved at its head commit and
+    no reviewer requested changes, so GitHub merges it when the required checks
+    pass;
+  - disables auto-merge on a PR that isn't approved at its head commit.
+
+Environment:
+  GITHUB_TOKEN  Token with pull requests write access (required).
+  GITHUB_REPO   owner/repo (default: GITHUB_REPOSITORY or dataform-co/dataform).
+  APP_LOGIN     Login of the GitHub App's bot user (default
+                dataform-automation[bot]).
+  PR_NUMBER     Only process this PR (e.g. from a pull_request event).
+  DRY_RUN       If "true" or "1", only print what would be done.
+"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+REPO = os.environ.get("GITHUB_REPO") or os.environ.get("GITHUB_REPOSITORY") or \
+    "dataform-co/dataform"
+APP_LOGIN = os.environ.get("APP_LOGIN") or "dataform-automation[bot]"
+DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
+
+DEPENDABOT = "dependabot[bot]"
+# Branches of the Security updates and Toolchain updates workflows.
+BOT_BRANCHES = {"deps/security-updates", "deps/toolchain-updates"}
+DISMISS_MESSAGE = ("New commits were pushed after this approval; please review the new "
+                   "changes and approve again.")
+
+
+def is_bot_pr(pr):
+    """Whether a PR is a dependency PR opened by one of our bots in this repo."""
+    if (pr["head"].get("repo") or {}).get("full_name") != REPO:
+        return False
+    author, ref = pr["user"]["login"], pr["head"]["ref"]
+    if author == DEPENDABOT:
+        return ref.startswith("dependabot/")
+    return author == APP_LOGIN and ref in BOT_BRANCHES
+
+
+def latest_reviews(reviews):
+    """The latest decisive review (APPROVED, CHANGES_REQUESTED or DISMISSED) of
+    each reviewer; comments don't change an earlier decision."""
+    latest = {}
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        if review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest[review["user"]["login"]] = review
+    return list(latest.values())
+
+
+def plan(pr, reviews):
+    """Returns the actions for a PR: ("dismiss", review_id), ("enable",) and
+    ("disable",)."""
+    head = pr["head"]["sha"]
+    latest = latest_reviews(reviews)
+    stale = [r for r in latest if r["state"] == "APPROVED" and r["commit_id"] != head]
+    current = [r for r in latest if r["state"] == "APPROVED" and r["commit_id"] == head]
+    changes_requested = any(r["state"] == "CHANGES_REQUESTED" for r in latest)
+    approved = bool(current) and not changes_requested
+    actions = [("dismiss", r["id"]) for r in stale]
+    auto_merge = pr.get("auto_merge") is not None
+    if approved and not auto_merge:
+        actions.append(("enable",))
+    elif not approved and auto_merge:
+        actions.append(("disable",))
+    return actions
+
+
+# --- GitHub API ----------------------------------------------------------------
+
+def request(method, url, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+        "User-Agent": "bot_pr_auto_merge",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    with urllib.request.urlopen(req, timeout=60) as response:
+        payload = response.read()
+    return json.loads(payload) if payload else None
+
+
+def api(method, path, body=None):
+    return request(method, "https://api.github.com" + path, body)
+
+
+def graphql(query, **variables):
+    result = request("POST", "https://api.github.com/graphql",
+                     {"query": query, "variables": variables})
+    if result.get("errors"):
+        raise RuntimeError("; ".join(e.get("message", str(e)) for e in result["errors"]))
+    return result["data"]
+
+
+def enable_auto_merge(pr):
+    try:
+        graphql("mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: "
+                "{pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $head}) "
+                "{ clientMutationId } }", id=pr["node_id"], head=pr["head"]["sha"])
+    except RuntimeError as e:
+        if "clean status" not in str(e):
+            raise
+        # The PR can already be merged (approved and all checks passed), so
+        # auto-merge can't be enabled; merge it now, at the approved commit.
+        api("PUT", "/repos/%s/pulls/%d/merge" % (REPO, pr["number"]),
+            {"merge_method": "squash", "sha": pr["head"]["sha"]})
+        print("  merged")
+
+
+def disable_auto_merge(pr):
+    graphql("mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) "
+            "{ clientMutationId } }", id=pr["node_id"])
+
+
+def dismiss(pr, review_id):
+    api("PUT", "/repos/%s/pulls/%d/reviews/%d/dismissals" % (REPO, pr["number"], review_id),
+        {"message": DISMISS_MESSAGE, "event": "DISMISS"})
+
+
+def process(pr):
+    reviews = api("GET", "/repos/%s/pulls/%d/reviews?per_page=100" % (REPO, pr["number"]))
+    actions = plan(pr, reviews)
+    print("PR #%d (%s): %s" % (pr["number"], pr["title"],
+                               ", ".join(" ".join(map(str, a)) for a in actions) or "nothing to do"))
+    if DRY_RUN:
+        return True
+    ok = True
+    for action in actions:
+        try:
+            if action[0] == "dismiss":
+                dismiss(pr, action[1])
+            elif action[0] == "enable":
+                enable_auto_merge(pr)
+            elif action[0] == "disable":
+                disable_auto_merge(pr)
+        except (urllib.error.URLError, RuntimeError) as e:
+            # Keep going: e.g. disable auto-merge even if dismissing failed.
+            print("::warning::PR #%d: %s failed: %s" % (pr["number"], action[0], e))
+            ok = False
+    return ok
+
+
+def main():
+    if not os.environ.get("GITHUB_TOKEN"):
+        sys.exit("GITHUB_TOKEN must be set")
+    if os.environ.get("PR_NUMBER"):
+        prs = [api("GET", "/repos/%s/pulls/%d" % (REPO, int(os.environ["PR_NUMBER"])))]
+        prs = [pr for pr in prs if pr["state"] == "open"]
+    else:
+        prs = api("GET", "/repos/%s/pulls?state=open&per_page=100" % REPO)
+    prs = [pr for pr in prs if is_bot_pr(pr) and not pr.get("draft")]
+    print("%d dependency PR(s)%s" % (len(prs), " (dry run)" if DRY_RUN else ""))
+    results = [process(pr) for pr in prs]
+    if not all(results):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

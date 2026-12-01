@@ -79,7 +79,12 @@ jobs:
         run: |
           set -euo pipefail
           title="Update vulnerable npm dependencies"
-          existing="$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          # Only this repo's PR opened by the App (not one from a fork with the
+          # same branch name).
+          existing="$(APP_AUTHOR="app/${APP_SLUG}" gh pr list --head "${BRANCH}" --state open \
+            --json number,author,isCrossRepository \
+            --jq 'map(select((.isCrossRepository | not) and .author.login == env.APP_AUTHOR))
+                  | .[0].number // empty')"
 
           if git diff --quiet -- package.json pnpm-lock.yaml; then
             echo "No updates."
@@ -98,6 +103,20 @@ jobs:
             echo "The PR is up to date; only updating its description."
             gh pr edit "${existing}" --body-file "${RUNNER_TEMP}/summary.md"
             exit 0
+          fi
+
+          # Don't change a PR that is already approved at its current commit:
+          # the reviewer approved these versions, and newer ones would only
+          # dismiss the approval. They follow in a new PR after this one is
+          # merged.
+          if [[ -n "${existing}" ]]; then
+            head="$(gh pr view "${existing}" --json headRefOid --jq .headRefOid)"
+            approved="$(HEAD_SHA="${head}" gh api --paginate "repos/{owner}/{repo}/pulls/${existing}/reviews" \
+              --jq '.[] | select(.state == "APPROVED" and .commit_id == env.HEAD_SHA) | .id' | head -n 1)"
+            if [[ -n "${approved}" ]]; then
+              echo "The PR is approved at ${head}; not updating it until it's merged."
+              exit 0
+            fi
           fi
 
           # Commit as the GitHub App's bot user.
