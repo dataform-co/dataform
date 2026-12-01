@@ -105,6 +105,42 @@ suite("@dataform/api/credentials", ({ afterEach }) => {
     expect(parsed.impersonateServiceAccount).to.equal("sa@my-gcp-project.iam.gserviceaccount.com");
   });
 
+  test("bigquery credentials copy a non-GDU universe_domain when universeDomain is absent", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    const credentialsPath = path.join(projectDir, "credentials.json");
+    const keyJson = JSON.stringify({
+      type: "service_account",
+      universe_domain: "s3nsapis.fr",
+    });
+    fs.writeFileSync(
+      credentialsPath,
+      JSON.stringify({
+        projectId: "my-gcp-project",
+        credentials: keyJson,
+      }),
+    );
+    const parsed = credentials.read(credentialsPath);
+    expect(parsed.universeDomain).to.equal("s3nsapis.fr");
+    expect(parsed.credentials).to.equal(keyJson);
+  });
+
+  test("bigquery credentials leave universeDomain empty when the key uses the default universe", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    const credentialsPath = path.join(projectDir, "credentials.json");
+    fs.writeFileSync(
+      credentialsPath,
+      JSON.stringify({
+        projectId: "my-gcp-project",
+        credentials: JSON.stringify({
+          type: "service_account",
+          universe_domain: "googleapis.com",
+        }),
+      }),
+    );
+    const parsed = credentials.read(credentialsPath);
+    expect(parsed.universeDomain).to.equal("");
+  });
+
   test("bigquery credentials file whose universeDomain matches the service account key", () => {
     const projectDir = tmpDirFixture.createNewTmpDir();
     const credentialsPath = path.join(projectDir, "credentials.json");

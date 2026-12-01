@@ -1,6 +1,7 @@
 import * as fs from "fs";
 
 import * as dbadapters from "df/cli/api/dbadapters";
+import { DEFAULT_UNIVERSE_DOMAIN } from "df/cli/api/universe_domain";
 import { prettyJsonStringify } from "df/cli/api/utils";
 import { verifyObjectMatchesProto } from "df/common/protos";
 import { dataform } from "df/protos/ts";
@@ -51,12 +52,23 @@ export function read(credentialsPath: string): dataform.IBigQuery {
 
 /**
  * google-auth prefers a hand-set `universeDomain` over the key's `universe_domain` and does not
- * report the disagreement. Reject it while reading the file.
+ * report a disagreement, so a mismatch is rejected. When the root field is absent, google-auth
+ * uses the key's universe. Copy a non-default value onto `credentials.universeDomain` so BigQuery
+ * and lineage target that same universe. `googleapis.com` is left unset, matching init-creds.
  */
 function assertUniverseDomainMatchesKey(credentials: dataform.IBigQuery): void {
   const configured = (credentials.universeDomain || "").trim();
   const fromKey = serviceAccountKeyUniverse(credentials.credentials || "");
-  if (!configured || !fromKey || configured === fromKey) {
+  if (!fromKey) {
+    return;
+  }
+  if (!configured) {
+    if (fromKey !== DEFAULT_UNIVERSE_DOMAIN) {
+      credentials.universeDomain = fromKey;
+    }
+    return;
+  }
+  if (configured === fromKey) {
     return;
   }
   throw new Error(

@@ -1,5 +1,6 @@
 import * as fs from "fs";
 
+import { DEFAULT_UNIVERSE_DOMAIN } from "df/cli/api/universe_domain";
 import { printWarning, question, selectionQuestion } from "df/cli/console";
 import { actuallyResolve } from "df/cli/util";
 import { dataform } from "df/protos/ts";
@@ -60,8 +61,6 @@ export function getBigQueryCredentials(
 
 // Copy a non-default universe_domain from the key so BigQuery and google-auth target the same
 // universe. googleapis.com is the GDU default; current GDU keys include it, so omit that value.
-const DEFAULT_UNIVERSE_DOMAIN = "googleapis.com";
-
 export function credentialsFromServiceAccountJson(
   keyJson: string,
   location: string,

@@ -4,6 +4,7 @@ import {
   LineageClientProvider,
   LineageEmitter,
 } from "df/cli/api/lineage/emitter";
+import { DEFAULT_UNIVERSE_DOMAIN } from "df/cli/api/universe_domain";
 import { dataform } from "df/protos/ts";
 
 /**
@@ -74,9 +75,10 @@ export function createLineageEmitter(
   }
 
   // googleapis.com is the GDU default, including on service-account keys created today.
-  // Only a different universe means the Lineage API is unavailable.
-  const universeDomain = input.readCredentials.universeDomain;
-  if (universeDomain && universeDomain !== "googleapis.com") {
+  // Only a different universe means the Lineage API is unavailable. Trim so surrounding
+  // spaces do not turn the default domain into a skip.
+  const universeDomain = input.readCredentials.universeDomain?.trim();
+  if (universeDomain && universeDomain !== DEFAULT_UNIVERSE_DOMAIN) {
     stderr.write(
       "[lineage] Skipped lineage emission: skip_reason=unsupported_universe " +
         "(Cloud Data Lineage API is not available when credentials.universeDomain " +

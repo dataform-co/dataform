@@ -121,6 +121,40 @@ suite("createLineageEmitter", () => {
     expect(stderr.combined).to.contain("non-default universe");
   });
 
+  test("constructs a LineageEmitter when universeDomain is googleapis.com with surrounding spaces", () => {
+    const stderr = new StderrCapture();
+    const emitter = createLineageEmitter(
+      baseInput({
+        cliEmitLineage: true,
+        readCredentials: dataform.BigQuery.create({
+          projectId: "test-project",
+          location: "US",
+          universeDomain: " googleapis.com ",
+        }),
+      }),
+      stderr,
+    );
+    expect(emitter).to.be.instanceOf(LineageEmitter);
+    expect(stderr.writes).to.deep.equal([]);
+  });
+
+  test("skip_reason=unsupported_universe when universeDomain has surrounding spaces", () => {
+    const stderr = new StderrCapture();
+    const emitter = createLineageEmitter(
+      baseInput({
+        cliEmitLineage: true,
+        readCredentials: dataform.BigQuery.create({
+          projectId: "test-project",
+          location: "US",
+          universeDomain: " s3nsapis.fr ",
+        }),
+      }),
+      stderr,
+    );
+    expect(emitter).to.equal(undefined);
+    expect(stderr.combined).to.contain("skip_reason=unsupported_universe");
+  });
+
   test("constructs a LineageEmitter when universeDomain is googleapis.com (GDU)", () => {
     const stderr = new StderrCapture();
     const emitter = createLineageEmitter(
