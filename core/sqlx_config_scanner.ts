@@ -23,30 +23,31 @@ type TokenKind =
   | "identifier"
   | "other";
 
-interface IConfigToken {
-  kind: TokenKind;
-  start: number;
-  end: number;
-  decoded?: string;
-}
+type NonStringTokenKind = Exclude<TokenKind, "string" | "template_string">;
+
+type ConfigToken =
+  | { kind: "string" | "template_string"; start: number; end: number; decoded: string }
+  | { kind: NonStringTokenKind; start: number; end: number };
 
 interface IScannedToken {
-  token: IConfigToken;
+  token: ConfigToken;
   nextIndex: number;
   regexAllowedAfter: boolean;
 }
 
-const SINGLE_CHAR_TOKENS: ReadonlyMap<string, { kind: TokenKind; regexAllowedAfter: boolean }> =
-  new Map([
-    ["{", { kind: "lbrace", regexAllowedAfter: true }],
-    ["}", { kind: "rbrace", regexAllowedAfter: false }],
-    ["[", { kind: "lbracket", regexAllowedAfter: true }],
-    ["]", { kind: "rbracket", regexAllowedAfter: false }],
-    ["(", { kind: "lparen", regexAllowedAfter: true }],
-    [")", { kind: "rparen", regexAllowedAfter: false }],
-    [",", { kind: "comma", regexAllowedAfter: true }],
-    [":", { kind: "colon", regexAllowedAfter: true }],
-  ]);
+const SINGLE_CHAR_TOKENS: ReadonlyMap<
+  string,
+  { kind: NonStringTokenKind; regexAllowedAfter: boolean }
+> = new Map([
+  ["{", { kind: "lbrace", regexAllowedAfter: true }],
+  ["}", { kind: "rbrace", regexAllowedAfter: false }],
+  ["[", { kind: "lbracket", regexAllowedAfter: true }],
+  ["]", { kind: "rbracket", regexAllowedAfter: false }],
+  ["(", { kind: "lparen", regexAllowedAfter: true }],
+  [")", { kind: "rparen", regexAllowedAfter: false }],
+  [",", { kind: "comma", regexAllowedAfter: true }],
+  [":", { kind: "colon", regexAllowedAfter: true }],
+]);
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
   "await",
@@ -113,7 +114,7 @@ export function extractSqlxTopLevelConfigProperties(
     const next = tokens[index + 1];
     if ((token.kind === "identifier" || token.kind === "string") && next?.kind === "colon") {
       const keyName =
-        token.kind === "identifier" ? configSource.slice(token.start, token.end) : token.decoded!;
+        token.kind === "string" ? token.decoded : configSource.slice(token.start, token.end);
       const valueStart = index + 2;
       const valueEnd = findEndOfTopLevelMember(tokens, valueStart);
       if (keyName === "compilation_mode" || keyName === "type") {
@@ -153,20 +154,17 @@ export function extractSqlxTopLevelConfigProperties(
   return properties;
 }
 
-function extractPropertyValue(
-  source: string,
-  valueTokens: IConfigToken[],
-): SqlxConfigPropertyValue {
-  if (
-    valueTokens.length === 1 &&
-    (valueTokens[0].kind === "string" || valueTokens[0].kind === "template_string")
-  ) {
-    return { kind: "string", value: valueTokens[0].decoded! };
+function extractPropertyValue(source: string, valueTokens: ConfigToken[]): SqlxConfigPropertyValue {
+  if (valueTokens.length === 1) {
+    const onlyToken = valueTokens[0];
+    if (onlyToken.kind === "string" || onlyToken.kind === "template_string") {
+      return { kind: "string", value: onlyToken.decoded };
+    }
   }
   return { kind: "expression", raw: formatExpressionTokens(source, valueTokens) };
 }
 
-function formatExpressionTokens(source: string, valueTokens: IConfigToken[]): string {
+function formatExpressionTokens(source: string, valueTokens: ConfigToken[]): string {
   let result = "";
   for (let i = 0; i < valueTokens.length; i++) {
     const token = valueTokens[i];
@@ -179,7 +177,7 @@ function formatExpressionTokens(source: string, valueTokens: IConfigToken[]): st
   return result.trim();
 }
 
-function findEndOfTopLevelMember(tokens: IConfigToken[], startIndex: number): number {
+function findEndOfTopLevelMember(tokens: ConfigToken[], startIndex: number): number {
   let braceDepth = 0;
   let bracketDepth = 0;
   let parenDepth = 0;
@@ -216,8 +214,8 @@ function findEndOfTopLevelMember(tokens: IConfigToken[], startIndex: number): nu
   return index;
 }
 
-function tokenizeConfig(source: string): IConfigToken[] {
-  const tokens: IConfigToken[] = [];
+function tokenizeConfig(source: string): ConfigToken[] {
+  const tokens: ConfigToken[] = [];
   let index = 0;
   let regexAllowed = true;
   let prevWasDot = false;
@@ -550,8 +548,9 @@ function decodeEscapeSequence(
   if (next === "\n" || next === "\u2028" || next === "\u2029") {
     return { decoded: "", nextIndex: backslashIndex + 2 };
   }
-  if (SINGLE_CHAR_ESCAPES.has(next)) {
-    return { decoded: SINGLE_CHAR_ESCAPES.get(next)!, nextIndex: backslashIndex + 2 };
+  const singleCharEscape = SINGLE_CHAR_ESCAPES.get(next);
+  if (singleCharEscape !== undefined) {
+    return { decoded: singleCharEscape, nextIndex: backslashIndex + 2 };
   }
   if (next === "x") {
     const hex = source.slice(backslashIndex + 2, backslashIndex + 4);
