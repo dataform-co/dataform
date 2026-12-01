@@ -157,9 +157,9 @@ Sets dependencies of the incremental table.
 
 **Parameters:**
 
-| Name    | Type                           |
-| ------- | ------------------------------ |
-| `value` | `Resolvable` \| `Resolvable[]` |
+| Name    | Type                                        |
+| ------- | ------------------------------------------- |
+| `value` | <code>Resolvable &#124; Resolvable[]</code> |
 
 **Returns:** `this`
 
@@ -244,9 +244,9 @@ publish("example")
 
 **Parameters:**
 
-| Name    | Type                                               |
-| ------- | -------------------------------------------------- |
-| `posts` | `Contextable<ITableContext, string` \| `string[]>` |
+| Name    | Type                                                                  |
+| ------- | --------------------------------------------------------------------- |
+| `posts` | <code>Contextable&lt;ITableContext, string &#124; string[]&gt;</code> |
 
 **Returns:** `this`
 
@@ -271,9 +271,9 @@ publish("example")
 
 **Parameters:**
 
-| Name   | Type                                               |
-| ------ | -------------------------------------------------- |
-| `pres` | `Contextable<ITableContext, string` \| `string[]>` |
+| Name   | Type                                                                  |
+| ------ | --------------------------------------------------------------------- |
+| `pres` | <code>Contextable&lt;ITableContext, string &#124; string[]&gt;</code> |
 
 **Returns:** `this`
 
@@ -369,9 +369,9 @@ Sets a list of user-defined tags applied to this action.
 
 **Parameters:**
 
-| Name    | Type                   |
-| ------- | ---------------------- |
-| `value` | `string` \| `string[]` |
+| Name    | Type                                |
+| ------- | ----------------------------------- |
+| `value` | <code>string &#124; string[]</code> |
 
 **Returns:** `this`
 
@@ -379,7 +379,7 @@ ___
 
 ### type
 
-▸ **type**(`type`: `TableType`): `this`
+▸ **type**(`type`: `TableType`): `this | undefined`
 
 **`deprecated`** Deprecated in favor of action type can being set in the configs passed to action constructor
 functions, for example `publish("name", { type: "incremental" })`.
@@ -390,7 +390,7 @@ functions, for example `publish("name", { type: "incremental" })`.
 | ------ | ----------- |
 | `type` | `TableType` |
 
-**Returns:** `this`
+**Returns:** `this | undefined`
 
 ___
 

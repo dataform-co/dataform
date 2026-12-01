@@ -185,13 +185,18 @@ function formatTypeText(type: string): string {
   return `\`${type}\``;
 }
 
-// Formats a type for a GFM table cell: splits union types into separate code spans so `|`
-// doesn't split table columns and backslashes aren't needed inside backticks.
+// Formats a type for a GFM table cell. Types containing `|` use `<code>...</code>` with HTML
+// entities so nested generic unions stay in one unbroken code span without breaking table columns.
 function formatTypeCell(type: string): string {
-  return type
-    .split(/\s*\|\s*/)
-    .map((part) => `\`${part}\``)
-    .join(" \\| ");
+  if (!type.includes("|")) {
+    return `\`${type}\``;
+  }
+  const escaped = type
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\|/g, "&#124;");
+  return `<code>${escaped}</code>`;
 }
 
 function linkKnownClasses(type: string): string {

@@ -268,7 +268,7 @@ export class Table extends ActionBuilder<dataform.Table> {
    * Deprecated in favor of action type can being set in the configs passed to action constructor
    * functions, for example `publish("name", { type: "table" })`.
    */
-  public type(type: TableType): this {
+  public type(type: TableType): this | undefined {
     let newAction: View | IncrementalTable;
     switch (type) {
       case "table":

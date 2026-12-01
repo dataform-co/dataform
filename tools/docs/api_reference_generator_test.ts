@@ -27,6 +27,13 @@ export class ExampleAction {
   constructor() {}
 
   /**
+   * Adds pre-query operations.
+   */
+  public preOps(ops: Contextable<ITableContext, string | string[]>): this {
+    return this;
+  }
+
+  /**
    * Sets the query to run.
    *
    * @see [Table](table.md)
@@ -72,6 +79,7 @@ See [Configs](configs.md#dataform-ActionConfig-TableConfig).
 ### Methods
 
 * [disabled](#disabled)
+* [preOps](#preops)
 * [query](#query)
 
 ## Properties
@@ -102,6 +110,22 @@ Enables disabled mode.
 
 ___
 
+### preOps
+
+▸ **preOps**(\`ops\`: \`Contextable<ITableContext, string | string[]>\`): \`this\`
+
+Adds pre-query operations.
+
+**Parameters:**
+
+| Name  | Type                                                                  |
+| ----- | --------------------------------------------------------------------- |
+| \`ops\` | <code>Contextable&lt;ITableContext, string &#124; string[]&gt;</code> |
+
+**Returns:** \`this\`
+
+___
+
 ### query
 
 ▸ **query**(\`sql\`: \`string | (() => string)\`, \`dryRun?\`: \`boolean\`): \`this\`
@@ -112,10 +136,10 @@ Sets the query to run.
 
 **Parameters:**
 
-| Name      | Type                         |
-| --------- | ---------------------------- |
-| \`sql\`     | \`string\` \\| \`(() => string)\` |
-| \`dryRun?\` | \`boolean\`                    |
+| Name      | Type                                         |
+| --------- | -------------------------------------------- |
+| \`sql\`     | <code>string &#124; (() =&gt; string)</code> |
+| \`dryRun?\` | \`boolean\`                                    |
 
 **Returns:** \`this\`
 `;

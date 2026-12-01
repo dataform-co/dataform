@@ -96,9 +96,9 @@ Sets dependencies of the assertion.
 
 **Parameters:**
 
-| Name    | Type                           |
-| ------- | ------------------------------ |
-| `value` | `Resolvable` \| `Resolvable[]` |
+| Name    | Type                                        |
+| ------- | ------------------------------------------- |
+| `value` | <code>Resolvable &#124; Resolvable[]</code> |
 
 **Returns:** `this`
 
@@ -211,8 +211,8 @@ Sets a list of user-defined tags applied to this action.
 
 **Parameters:**
 
-| Name    | Type                   |
-| ------- | ---------------------- |
-| `value` | `string` \| `string[]` |
+| Name    | Type                                |
+| ------- | ----------------------------------- |
+| `value` | <code>string &#124; string[]</code> |
 
 **Returns:** `this`
