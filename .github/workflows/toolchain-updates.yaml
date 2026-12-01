@@ -179,13 +179,23 @@ jobs:
           # Don't change a PR that is already approved at its current commit:
           # the reviewer approved these versions, and with auto-merge enabled
           # newer ones would otherwise be merged without review. The newer
-          # versions follow in a new PR after this one is merged.
+          # versions follow in a new PR after this one is merged. Only the latest
+          # review of each user with write access counts (anyone can review on a
+          # public repo), as in branch protection.
           if [[ -n "${existing}" ]]; then
-            head="$(gh pr view "${existing}" --json headRefOid --jq .headRefOid)"
-            approved="$(HEAD_SHA="${head}" gh api --paginate "repos/{owner}/{repo}/pulls/${existing}/reviews" \
-              --jq '.[] | select(.state == "APPROVED" and .commit_id == env.HEAD_SHA) | .id' | head -n 1)"
+            approved="$(gh api graphql -F number="${existing}" \
+              -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -f query='
+                query($owner: String!, $name: String!, $number: Int!) {
+                  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                    headRefOid
+                    latestOpinionatedReviews(first: 100) {
+                      nodes { state authorCanPushToRepository commit { oid } } } } } }' \
+              --jq '.data.repository.pullRequest | .headRefOid as $head
+                | [.latestOpinionatedReviews.nodes[] | select(.authorCanPushToRepository)]
+                | select(any(.state == "APPROVED" and .commit.oid == $head)
+                         and all(.state != "CHANGES_REQUESTED")) | $head')"
             if [[ -n "${approved}" ]]; then
-              echo "The PR is approved at ${head}; not updating it until it's merged."
+              echo "The PR is approved at ${approved}; not updating it until it's merged."
               exit 0
             fi
           fi
