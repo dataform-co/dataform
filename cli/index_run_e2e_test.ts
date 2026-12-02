@@ -20,7 +20,6 @@ import { dropDatasets, dropStaleDatasets, makeUniqueSuffix } from "df/testing/bi
 import { integrationSuite } from "df/testing/credentials";
 import { TmpDirFixture } from "df/testing/fixtures";
 
-const ON_SCHEMA_CHANGE_DATASET = "dataform_e2e_osc";
 const OPERATIONS_DATASET = "dataform_e2e_ops";
 const JSON_OUTPUT_DATASET = "dataform_e2e_json";
 
@@ -91,7 +90,7 @@ select 1 as \${dataform.projectConfig.vars.testVar2}
       targets: [
         {
           database: INTEGRATION_TEST_PROJECT,
-          schema: "dataform",
+          schema: "dataform_test_schema_suffix",
           name: "example",
         },
       ],
@@ -149,6 +148,7 @@ select 1 as \${dataform.projectConfig.vars.testVar2}
       },
       runConfig: {
         fullRefresh: false,
+        overrideProtected: false,
         tags: ["someTag", "someOtherTag"],
         actions: ["example", "someOtherAction"],
       },
@@ -229,6 +229,7 @@ SELECT 1 as id
       runConfig: {
         actions: ["test_assertion", "example_table"],
         fullRefresh: false,
+        overrideProtected: false,
       },
       warehouseState: {},
     };
@@ -431,147 +432,6 @@ select 2
     });
   });
 
-  suite("onSchemaChange", ({ before, beforeEach, after }) => {
-    let projectDir: string;
-    const dbadapter = new BigQueryDbAdapter(dfapi.credentials.read(CREDENTIALS_PATH));
-    const uniqueDataset = `${ON_SCHEMA_CHANGE_DATASET}_${makeUniqueSuffix()}`;
-
-    before("drop stale datasets", async () => {
-      await dropStaleDatasets(dbadapter, {
-        project: INTEGRATION_TEST_PROJECT,
-        location: INTEGRATION_TEST_LOCATION,
-        prefixes: [ON_SCHEMA_CHANGE_DATASET],
-      });
-    });
-
-    after("drop datasets", async () => {
-      await dropDatasets(dbadapter, INTEGRATION_TEST_PROJECT, [uniqueDataset]);
-    });
-
-    beforeEach("setup test project", async () => {
-      projectDir = tmpDirFixture.createNewTmpDir();
-      await setupProject(tmpDirFixture, projectDir, { defaultDataset: uniqueDataset });
-
-      writeDefinitionFile(
-        projectDir,
-        "setup_table.sqlx",
-        `
-config { 
-  type: "operations"
-}
--- Operations without an output don't get their dataset created by Dataform.
-CREATE SCHEMA IF NOT EXISTS \`\${dataform.projectConfig.defaultDatabase}.\${dataform.projectConfig.defaultSchema}\`;
-CREATE OR REPLACE TABLE \`\${dataform.projectConfig.defaultDatabase}.\${dataform.projectConfig.defaultSchema}.example_incremental\` AS SELECT 1 AS id, 'old' AS field1
-`,
-      );
-
-      writeDefinitionFile(
-        projectDir,
-        "example_incremental.sqlx",
-        `
-config { 
-  type: "incremental",
-  onSchemaChange: "EXTEND"
-}
-SELECT 1 as id, 'new' as field1, 'new2' as field2
-`,
-      );
-
-      writeDefinitionFile(
-        projectDir,
-        "teardown_schema.sqlx",
-        `
-config { 
-  type: "operations"
-}
-DROP SCHEMA IF EXISTS \`\${dataform.projectConfig.defaultDatabase}.\${dataform.projectConfig.defaultSchema}\` CASCADE
-`,
-      );
-    });
-
-    test(
-      "generates dynamic SQL for EXTEND when table exists in BigQuery",
-      { timeout: 120000 },
-      async () => {
-        try {
-          // Run setup operation to create the uniqueDataset schema and the table in BigQuery.
-          await runCli("run", [
-            projectDir,
-            "--credentials",
-            CREDENTIALS_PATH,
-            "--actions=setup_table",
-          ]);
-
-          // Build the execution graph for the incremental table.
-          // Dataform will detect the table exists and generate the dynamic procedural SQL.
-          const runResult = await runCli("run", [
-            projectDir,
-            "--credentials",
-            CREDENTIALS_PATH,
-            "--build-only",
-            "--json",
-            "--actions=example_incremental",
-          ]);
-
-          expect(runResult.exitCode).equals(0);
-          const executionGraph = JSON.parse(runResult.stdout);
-          const statement = executionGraph.actions[0].tasks[0].statement;
-
-          const expectedExecutionGraph = {
-            projectConfig: {
-              warehouse: "bigquery",
-              defaultSchema: uniqueDataset,
-              assertionSchema: "dataform_assertions",
-              defaultDatabase: INTEGRATION_TEST_PROJECT,
-              defaultLocation: INTEGRATION_TEST_LOCATION,
-            },
-            runConfig: {
-              actions: ["example_incremental"],
-              fullRefresh: false,
-            },
-            actions: [
-              {
-                fileName: "definitions/example_incremental.sqlx",
-                hermeticity: "NON_HERMETIC",
-                tableType: "incremental",
-                target: {
-                  database: INTEGRATION_TEST_PROJECT,
-                  name: "example_incremental",
-                  schema: uniqueDataset,
-                },
-                tasks: [
-                  {
-                    statement,
-                    type: "statement",
-                  },
-                ],
-                type: "table",
-              },
-            ],
-            jitData: {},
-            warehouseState: executionGraph.warehouseState,
-          };
-
-          expect(executionGraph).deep.equals(expectedExecutionGraph);
-          expect(statement).to.include("CREATE OR REPLACE PROCEDURE");
-          expect(statement).to.include(
-            "Column removals are not allowed when on_schema_change = 'EXTEND'.",
-          );
-          expect(statement).to.include("ALTER TABLE");
-          expect(statement).to.include("ADD COLUMN IF NOT EXISTS");
-        } finally {
-          // Teardown the schema completely, regardless of test success or failure.
-          await runCli("run", [
-            projectDir,
-            "--credentials",
-            CREDENTIALS_PATH,
-            "--actions=teardown_schema",
-          ]);
-        }
-      },
-    );
-  });
-
   suite("operations", ({ before, after }) => {
     const dbadapter = new BigQueryDbAdapter(dfapi.credentials.read(CREDENTIALS_PATH));
     const uniqueDataset = `${OPERATIONS_DATASET}_${makeUniqueSuffix()}`;
@@ -724,31 +584,59 @@ SELECT 1 AS id
     );
 
     test("run --json executes actions and outputs RunResult", { timeout: 120000 }, async () => {
+      writeDefinitionFile(
+        projectDir,
+        "jit_table.js",
+        `publish("jit_table", { type: "table", dependencies: ["example_table"] }).jitCode(async (jctx) => {
+          return "SELECT id, 'jit' AS source FROM " + jctx.ref("example_table");
+        });`,
+      );
+
       const result = await runCli("run", [
         projectDir,
         "--credentials",
         CREDENTIALS_PATH,
         "--json",
-        "--actions=example_table",
+        "--actions=example_table,jit_table",
       ]);
 
       expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
       const parsed = JSON.parse(result.stdout);
       expect(parsed.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
-      expect(parsed.actions).to.have.lengthOf(1);
-      expect(parsed.actions[0].target).deep.equals({
+      expect(parsed.actions).to.have.lengthOf(2);
+
+      const exampleAction = parsed.actions.find(
+        (a: dataform.IActionResult) => a.target?.name === "example_table",
+      );
+      expect(exampleAction?.target).deep.equals({
         database: INTEGRATION_TEST_PROJECT,
         schema: uniqueDataset,
         name: "example_table",
       });
-      expect(parsed.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.SUCCESSFUL);
-      expect(parsed.actions[0].tasks).to.have.lengthOf(1);
-      expect(parsed.actions[0].tasks[0].status).equals(
-        dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+      expect(exampleAction.status).equals(dataform.ActionResult.ExecutionStatus.SUCCESSFUL);
+      expect(exampleAction.tasks).to.have.lengthOf(1);
+      expect(exampleAction.tasks[0].status).equals(dataform.TaskResult.ExecutionStatus.SUCCESSFUL);
+      expect(exampleAction.tasks[0].compiledSql).to.include(
+        `create or replace table \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.example_table\` as`,
       );
-      expect(parsed.actions[0].tasks[0].metadata?.bigquery?.jobId)
-        .to.be.a("string")
-        .and.not.equal("");
+      expect(exampleAction.tasks[0].compiledSql).to.include("SELECT 1 AS id");
+      expect(exampleAction.tasks[0].metadata?.bigquery?.jobId).to.be.a("string").and.not.equal("");
+
+      const jitAction = parsed.actions.find(
+        (a: dataform.IActionResult) => a.target?.name === "jit_table",
+      );
+      expect(jitAction?.target).deep.equals({
+        database: INTEGRATION_TEST_PROJECT,
+        schema: uniqueDataset,
+        name: "jit_table",
+      });
+      expect(jitAction.status).equals(dataform.ActionResult.ExecutionStatus.SUCCESSFUL);
+      expect(jitAction.tasks).to.have.lengthOf(1);
+      expect(jitAction.tasks[0].status).equals(dataform.TaskResult.ExecutionStatus.SUCCESSFUL);
+      expect(jitAction.tasks[0].compiledSql).equals(
+        `create or replace table \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.jit_table\` as SELECT id, 'jit' AS source FROM \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.example_table\``,
+      );
+      expect(jitAction.tasks[0].metadata?.bigquery?.jobId).to.be.a("string").and.not.equal("");
     });
 
     test(

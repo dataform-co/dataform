@@ -1,0 +1,87 @@
+name: Dependency PR auto-merge
+
+# Merges approved dependency PRs automatically and keeps approvals from carrying
+# over to new commits (see scripts/bot_pr_auto_merge). Applies to the PRs that
+# Dependabot opens from dependabot/* branches and the ones that the repo's
+# GitHub App opens from the dependency workflows' branches:
+#
+# - when a maintainer approves such a PR at its latest commit, auto-merge
+#   (squash) is enabled, so GitHub merges it once the required checks pass;
+# - when the bot pushes new commits after an approval, the approval is
+#   dismissed and auto-merge is disabled, so the new versions are reviewed too.
+#
+# It never approves a PR. Runs on reviews and pushes to dependency PRs, and
+# hourly as a fallback.
+#
+# Merges use an installation token of the repo's GitHub App (repo secrets
+# SECURITY_UPDATES_APP_ID and SECURITY_UPDATES_PRIVATE_KEY), so that the merge
+# commits trigger the workflows on main, unlike merges with GITHUB_TOKEN.
+#
+# Pushes use pull_request_target, so that the App token is available for
+# Dependabot's pushes too. That's safe because the job only runs for the bots'
+# branches in this repo and always runs the script from the default branch; it
+# never checks out or runs code from the PR.
+
+on: # zizmor: ignore[dangerous-triggers] -- default branch checkout only; bot branches only.
+  pull_request_review:
+    types: [submitted, dismissed]
+  pull_request_target:
+    types: [synchronize, reopened]
+  schedule:
+    - cron: "17 * * * *" # Hourly.
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only show what would be done.
+        type: boolean
+        default: true
+      pr-number:
+        description: Only process this PR (optional).
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: dependency-pr-auto-merge-${{ github.event.pull_request.number || inputs.pr-number || 'all' }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: Update auto-merge on dependency PRs
+    # On PR events, only the bots' branches in this repo (the script checks the
+    # PR authors too), so human PRs don't start a run or get a token.
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && (
+        startsWith(github.event.pull_request.head.ref, 'dependabot/') ||
+        github.event.pull_request.head.ref == 'deps/security-updates' ||
+        github.event.pull_request.head.ref == 'deps/toolchain-updates'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # Check out the default branch.
+    steps:
+      # Always run the script from the default branch, never from the PR.
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Create a GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.SECURITY_UPDATES_APP_ID }}
+          private-key: ${{ secrets.SECURITY_UPDATES_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Update auto-merge and approvals
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_LOGIN: ${{ format('{0}[bot]', steps.app-token.outputs.app-slug) }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr-number }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+        run: ./scripts/bot_pr_auto_merge

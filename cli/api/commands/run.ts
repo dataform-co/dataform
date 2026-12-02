@@ -1,8 +1,12 @@
 import EventEmitter from "events";
 
+import { buildCatalogAspects } from "df/cli/api/catalog/request_builder";
 import { JitCompileChildProcess, JitCompiler } from "df/cli/api/commands/jit/compiler";
 import * as dbadapters from "df/cli/api/dbadapters";
-import { IBigQueryExecutionOptions } from "df/cli/api/dbadapters/bigquery";
+import {
+  hasBigQueryTableMetadata,
+  IBigQueryExecutionOptions,
+} from "df/cli/api/dbadapters/bigquery";
 import { ExecutionSql } from "df/cli/api/dbadapters/execution_sql";
 import { LineageEmitter } from "df/cli/api/lineage/emitter";
 import {
@@ -115,16 +119,14 @@ export function checkJobLabelLimit(
 
 /**
  * Returns whether `setMetadata` has anything to apply to the table: a description, column
- * descriptions or table labels. Other `actionDescriptor` fields, such as `jobLabels`, only affect
- * BigQuery jobs, so they don't need a table metadata update.
+ * descriptions, table labels, or Knowledge Catalog metadata. Other `actionDescriptor` fields,
+ * such as `jobLabels`, only affect BigQuery jobs, so they don't need a table metadata update.
  */
 function hasTableMetadata(
   actionDescriptor: dataform.IActionDescriptor | null | undefined,
 ): boolean {
   return (
-    !!actionDescriptor?.description ||
-    !!actionDescriptor?.columns?.length ||
-    Object.keys(actionDescriptor?.bigqueryLabels || {}).length > 0
+    hasBigQueryTableMetadata(actionDescriptor) || !!buildCatalogAspects(actionDescriptor?.metadata)
   );
 }
 /**
@@ -134,6 +136,27 @@ function hasTableMetadata(
  */
 function writesToTarget(action: dataform.IExecutionAction): boolean {
   return action.type !== "operation" || !!action.hasOutput;
+}
+
+const STRANDED_ACTION_ERROR_MESSAGE =
+  "Action did not run: it is part of a dependency cycle, or depends on an action that is.";
+
+/**
+ * Returns the task results of an action that is skipped before it starts: one per task, with
+ * `errorMessage` on the first. An action with no tasks (for example, a JiT action that hasn't been
+ * compiled yet) gets a single result if there is a message to carry, and none otherwise.
+ */
+function skippedTaskResults(
+  action: dataform.IExecutionAction,
+  errorMessage?: string,
+): dataform.ITaskResult[] {
+  const status = dataform.TaskResult.ExecutionStatus.SKIPPED;
+  if (!action.tasks?.length) {
+    return errorMessage ? [{ status, errorMessage }] : [];
+  }
+  return action.tasks.map((_, i) =>
+    i === 0 && errorMessage ? { status, errorMessage } : { status },
+  );
 }
 
 /** A target dataset that doesn't exist yet. */
@@ -328,8 +351,12 @@ export class Runner {
       return this.runResult;
     }
 
-    this.runResult.timing = timer.end();
+    // A timed out run is cancelled too.
+    if (!this.cancelled) {
+      this.failStrandedActions();
+    }
 
+    this.runResult.timing = timer.end();
     this.runResult.status = dataform.RunResult.ExecutionStatus.SUCCESSFUL;
     if (this.timedOut) {
       this.runResult.status = dataform.RunResult.ExecutionStatus.TIMED_OUT;
@@ -343,7 +370,39 @@ export class Runner {
       this.runResult.status = dataform.RunResult.ExecutionStatus.FAILED;
     }
 
+    if (this.timeout) {
+      clearTimeout(this.timeout);
+      this.timeout = undefined;
+    }
+    await this.dbadapter.drainMetadataWrites?.();
+
     return this.runResult;
+  }
+
+  /**
+   * Fails the actions that never became executable or skippable. Compilation rejects dependency
+   * cycles, so this only happens for execution graphs that were built by hand. Without it such a
+   * run would report success while leaving these actions out of the result.
+   */
+  private failStrandedActions() {
+    if (this.pendingActions.length === 0) {
+      return;
+    }
+    const strandedActions = this.pendingActions;
+    this.pendingActions = [];
+    strandedActions.forEach((strandedAction) => {
+      this.runResult.actions.push({
+        target: strandedAction.target,
+        status: dataform.ActionResult.ExecutionStatus.FAILED,
+        tasks: [
+          {
+            status: dataform.TaskResult.ExecutionStatus.FAILED,
+            errorMessage: STRANDED_ACTION_ERROR_MESSAGE,
+          },
+        ],
+      });
+    });
+    this.notifyListeners();
   }
 
   /**
@@ -355,7 +414,7 @@ export class Runner {
     this.pendingActions
       .filter(
         (action) =>
-          (action.tasks.length > 0 || !!action.jitCode) &&
+          (action.tasks?.length > 0 || !!action.jitCode) &&
           !!action.target &&
           !!action.target.schema &&
           writesToTarget(action),
@@ -404,24 +463,10 @@ export class Runner {
       this.pendingActions = [];
       const skipErrorMessage = this.skipReason || "Run cancelled before action started";
       allPendingActions.forEach((pendingAction) => {
-        let tasks: dataform.ITaskResult[];
-        if (pendingAction.tasks && pendingAction.tasks.length > 0) {
-          tasks = pendingAction.tasks.map((_, i) => ({
-            status: dataform.TaskResult.ExecutionStatus.SKIPPED,
-            ...(i === 0 ? { errorMessage: skipErrorMessage } : {}),
-          }));
-        } else {
-          tasks = [
-            {
-              status: dataform.TaskResult.ExecutionStatus.SKIPPED,
-              errorMessage: skipErrorMessage,
-            },
-          ];
-        }
         this.runResult.actions.push({
           target: pendingAction.target,
           status: dataform.ActionResult.ExecutionStatus.SKIPPED,
-          tasks,
+          tasks: skippedTaskResults(pendingAction, skipErrorMessage),
         });
       });
       this.notifyListeners();
@@ -465,10 +510,11 @@ export class Runner {
           this.runResult.actions.push({
             target: skippableAction.target,
             status: dataform.ActionResult.ExecutionStatus.SKIPPED,
-            tasks: skippableAction.tasks.map(() => ({
-              status: dataform.TaskResult.ExecutionStatus.SKIPPED,
-            })),
+            tasks: skippedTaskResults(skippableAction),
           });
+          // A skipped action has completed too, so that the actions depending on it are skipped
+          // in turn rather than left pending forever.
+          this.executedActionTargets.add(targetStringifier.stringify(skippableAction.target));
         });
         if (skippableActions.length > 0) {
           this.notifyListeners();
@@ -510,7 +556,7 @@ export class Runner {
       tasks: [],
     };
 
-    if (action.tasks.length === 0 && !action.jitCode) {
+    if (!action.tasks?.length && !action.jitCode) {
       actionResult.status = dataform.ActionResult.ExecutionStatus.DISABLED;
       this.runResult.actions.push(actionResult);
       this.notifyListeners();
@@ -763,15 +809,12 @@ export class Runner {
       status: dataform.TaskResult.ExecutionStatus.RUNNING,
       timing: timer.current(),
       metadata: {},
+      compiledSql: statementOverride ?? task.statement,
     };
     parentAction.tasks.push(taskResult);
     this.notifyListeners();
-    // The SQL actually sent to BigQuery, so that error positions refer to what is shown. Always set
-    // in dry runs; in real runs only when it differs from the task's statement (e.g. wrapped in a
-    // script creating the target dataset), as the task's statement is shown otherwise.
-    if (options.bigquery?.dryRun || statementOverride !== undefined) {
-      taskResult.compiledSql = statementOverride ?? task.statement;
-    }
+    // The SQL actually sent to BigQuery (or that would be sent, for dry-run assertions), so that
+    // RunResult includes it and error positions refer to what is shown.
     if (options.bigquery?.dryRun && task.type === "assertion") {
       taskResult.status = dataform.TaskResult.ExecutionStatus.SUCCESSFUL;
     } else {

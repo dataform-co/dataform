@@ -7,7 +7,7 @@ import {
   actionConfigToCompiledGraphTarget,
   checkAssertionsForDependency,
   configTargetToCompiledGraphTarget,
-  nativeRequire,
+  requireActionsConfigFile,
   resolveActionsConfigFilename,
 } from "df/core/utils";
 import { dataform } from "df/protos/ts";
@@ -17,7 +17,7 @@ import { dataform } from "df/protos/ts";
  * `workflow_settings.yaml` files.
  *
  * You can create notebooks in the following ways. Available config options are defined in
- * [NotebookConfig](configs#dataform-ActionConfig-NotebookConfig), and are shared across all the
+ * [NotebookConfig](configs.md#dataform-ActionConfig-NotebookConfig), and are shared across all the
  * following ways of creating notebooks.
  *
  * **Using action configs files:**
@@ -94,7 +94,7 @@ export class Notebook extends ActionBuilder<dataform.Notebook> {
       this.proto.disabled = config.disabled;
     }
 
-    const notebookContents = nativeRequire(config.filename).asJson;
+    const notebookContents = requireActionsConfigFile(config.filename, session, "ipynb").asJson;
     this.proto.notebookContents = JSON.stringify(
       stripNotebookOutputsAndMetadata(notebookContents, config.filename),
     );

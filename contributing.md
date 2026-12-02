@@ -146,6 +146,21 @@ Structured reference tables and export lists in [`core/README.md`](core/README.m
 
 You can run the staleness check directly with `bazel test //core:readme_generated_test`.
 
+### Changing config protos or `@dataform/core` JS API docs
+
+The [configs reference](docs/reference/configs.md) is generated from `protos/configs.proto`, `protos/extension.proto` and `protos/property_graph_config.proto`, and the class pages in `docs/reference/` (`session.md`, `table.md`, `view.md`, etc.) are generated from `core/session.ts` and `core/actions/*.ts`. Comments are used as markdown, so wrap placeholders such as `<name>` in backticks, and give every documented public class member an explicit type or return type. If you change those files:
+
+1. Change the definition or comment in `protos/` or `core/` (not `docs/reference/*.md`, which are overwritten).
+2. Regenerate the pages:
+
+   ```bash
+   bazel run //docs:update_reference
+   ```
+
+3. Commit the regenerated pages together with your change.
+
+The unit tests fail if any generated page is out of date (`./scripts/run_tests`, also run in CI); you can run just this check with `bazel test //docs:reference_generated_test`. Section anchors and relative links across `docs/reference/` are checked by `bazel test //docs:reference_links_test`.
+
 ### Canary test
 
 In CI, a script builds the Core bundle the same way it would be prepared for publishing to npm, and attempts to use it to compile a sample project using Dataform's Google Cloud interface. This ensures changes to Core do not break the Cloud backend.
@@ -177,10 +192,10 @@ bazel build cli
 Global pnpm installations will throw errors when installing packages, instead you should use:
 
 ```bash
-$ bazel run -- @pnpm --dir "$PWD" add ...
+$ bazel run -- @pnpm --dir "$PWD" add --workspace-root ...
 ```
 
-Replace "$PWD" with path to the project directory if running from outside it. The --dir option is necessary, otherwise pnpm will install in Bazel's ephemeral output directory tree.
+Replace "$PWD" with path to the project directory if running from outside it. The --dir option is necessary, otherwise pnpm will install in Bazel's ephemeral output directory tree. The --workspace-root option is needed because of `pnpm-workspace.yaml` (see [Automated Dependency Updates](#automated-dependency-updates)); without it, `pnpm add` fails with `ERR_PNPM_ADDING_TO_ROOT`.
 
 pnpm will use the registry specified in ~/.npmrc by default. When building in the Cloud, this will be set to a trusted internal registry, which makes new package versions available only some time after they're published. If you have access to that registry, use it in ~/.npmrc when you add or update dependencies: pnpm then only picks versions that CI can install. Otherwise, a public registry like https://registry.npmjs.org/ works too, but a version that was published recently may not be installable in CI yet. Before committing, make sure pnpm-lock.yaml does not contain tarball: fields (pnpm only adds them when a registry serves packages from non-standard URLs, for example some mirrors or proxies, so you shouldn't normally see them with the public npm registry).
 
@@ -197,13 +212,26 @@ $ bazel run -- @pnpm --dir "$PWD" install --lockfile-only
 
 Prefer a range (for example `"^3.1.9"`) over an exact version in overrides, so later compatible releases can be picked up without editing the override. A range resolves to the newest matching version available in your registry when you regenerate the lockfile, so check that this version can be installed in CI (see above). Use an exact version when the override intentionally forces a version outside the range requested by the package that depends on it, or when the newest version in the range isn't available in CI yet.
 
+### Automated Dependency Updates
+
+Dependency updates are proposed automatically (see `.github/dependabot.yml`):
+
+- **Security updates:** Dependabot updates vulnerable direct dependencies, and the Security updates workflow fixes vulnerable transitive ones (`deps/security-updates`).
+- **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies and Bazel modules (`MODULE.bazel`), and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, Bazel modules, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI.
+- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates the Node.js and pnpm versions in `MODULE.bazel` and `package.json` within their current major version, and opens or updates a PR from `deps/toolchain-updates`.
+- **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand.
+
+`pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.
+
+To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
+
 ## Windows Support
 
 The Dataform CLI is supported on Windows 10 and 11 in both **Command Prompt (`cmd.exe`)** and **PowerShell**.
 
 ### Prerequisites & Setup
 
-- **Node.js**: Node 22+ LTS is required.
+- **Node.js**: Node 22.12+ LTS is required.
 - **Git line endings**: This repository includes a `.gitattributes` file (`* text=auto eol=lf`) that enforces LF line endings automatically without changing your global Git configuration. For user Dataform projects checked out with CRLF (`core.autocrlf=true`), `dataform format` and `dataform format --check` are CRLF-aware and normalize line endings before comparing.
 - **Symlinks & Long Paths**: If using Bazel or deep `node_modules` hierarchies on Windows, enable [Windows Developer Mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development) or enable `core.longpaths` for this repository:
   ```bash
@@ -248,8 +276,9 @@ the `dataform.cmd` launcher), which also works on Linux and macOS.
 
 ### Windows CI on GitHub Actions
 
-All pull requests run the `CLI smoke tests (Windows, Node 22)` and
-`CLI smoke tests (Windows, Node 24)` jobs on `windows-latest` via `.github/workflows/test.yaml`.
+All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)` and
+`CLI smoke tests (Windows, Node 24)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
+as well as `CLI unsupported Node check (Linux, Node 20.18.3)` on `ubuntu-latest`.
 Each installs the CLI tarball built by the Linux job and runs the smoke tests under both PowerShell
 and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
 
