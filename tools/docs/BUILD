@@ -14,28 +14,36 @@ ts_library(
 )
 
 ts_library(
-    name = "core_readme_generator",
-    srcs = [
-        "core_readme_generator.ts",
-        "ts_extractor.ts",
-    ],
+    name = "ts_extractor",
+    srcs = ["ts_extractor.ts"],
     deps = [
-        ":proto_extractor",
         "//:node_modules/@types/node",
         "//:node_modules/typescript",
-        "//common/markdown_docs",
         "//core",
+    ],
+)
+
+ts_library(
+    name = "core_readme_generator",
+    srcs = ["core_readme_generator.ts"],
+    deps = [
+        ":proto_extractor",
+        ":ts_extractor",
+        "//:node_modules/@types/node",
+        "//common/markdown_docs",
     ],
 )
 
 ts_library(
     name = "reference_generator",
     srcs = [
+        "api_reference_generator.ts",
         "configs_reference_generator.ts",
         "reference_pages.ts",
     ],
     deps = [
         ":proto_extractor",
+        ":ts_extractor",
         "//:node_modules/@types/node",
         "//common/markdown_docs",
     ],
@@ -43,10 +51,14 @@ ts_library(
 
 ts_test_suite(
     name = "tests",
-    srcs = ["configs_reference_generator_test.ts"],
+    srcs = [
+        "api_reference_generator_test.ts",
+        "configs_reference_generator_test.ts",
+    ],
     deps = [
         ":proto_extractor",
         ":reference_generator",
+        ":ts_extractor",
         "//:node_modules/@types/chai",
         "//:node_modules/@types/node",
         "//:node_modules/chai",

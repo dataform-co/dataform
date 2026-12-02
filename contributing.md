@@ -146,20 +146,20 @@ Structured reference tables and export lists in [`core/README.md`](core/README.m
 
 You can run the staleness check directly with `bazel test //core:readme_generated_test`.
 
-### Changing config protos
+### Changing config protos or `@dataform/core` JS API docs
 
-The [configs reference](docs/reference/configs.md) is generated in full from the definitions and comments in `protos/configs.proto`, `protos/extension.proto` and `protos/property_graph_config.proto`. Comments are used as markdown, so wrap placeholders such as `<name>` in backticks. If you change those files:
+The [configs reference](docs/reference/configs.md) is generated from `protos/configs.proto`, `protos/extension.proto` and `protos/property_graph_config.proto`, and the class pages in `docs/reference/` (`session.md`, `table.md`, `view.md`, etc.) are generated from `core/session.ts` and `core/actions/*.ts`. Comments are used as markdown, so wrap placeholders such as `<name>` in backticks, and give every documented public class member an explicit type or return type. If you change those files:
 
-1. Change the definition or comment in `protos/` (not `docs/reference/configs.md`, which is overwritten).
-2. Regenerate the page:
+1. Change the definition or comment in `protos/` or `core/` (not `docs/reference/*.md`, which are overwritten).
+2. Regenerate the pages:
 
    ```bash
    bazel run //docs:update_reference
    ```
 
-3. Commit the regenerated page together with your change.
+3. Commit the regenerated pages together with your change.
 
-The unit tests fail if the page is out of date (`./scripts/run_tests`, also run in CI); you can run just this check with `bazel test //docs:reference_generated_test`. Section anchors such as `#dataform-ActionConfig-TableConfig` are linked from config validation errors and other docs, which `bazel test //docs:reference_links_test` checks.
+The unit tests fail if any generated page is out of date (`./scripts/run_tests`, also run in CI); you can run just this check with `bazel test //docs:reference_generated_test`. Section anchors and relative links across `docs/reference/` are checked by `bazel test //docs:reference_links_test`.
 
 ### Canary test
 
@@ -192,10 +192,10 @@ bazel build cli
 Global pnpm installations will throw errors when installing packages, instead you should use:
 
 ```bash
-$ bazel run -- @pnpm --dir "$PWD" add ...
+$ bazel run -- @pnpm --dir "$PWD" add --workspace-root ...
 ```
 
-Replace "$PWD" with path to the project directory if running from outside it. The --dir option is necessary, otherwise pnpm will install in Bazel's ephemeral output directory tree.
+Replace "$PWD" with path to the project directory if running from outside it. The --dir option is necessary, otherwise pnpm will install in Bazel's ephemeral output directory tree. The --workspace-root option is needed because of `pnpm-workspace.yaml` (see [Automated Dependency Updates](#automated-dependency-updates)); without it, `pnpm add` fails with `ERR_PNPM_ADDING_TO_ROOT`.
 
 pnpm will use the registry specified in ~/.npmrc by default. When building in the Cloud, this will be set to a trusted internal registry, which makes new package versions available only some time after they're published. If you have access to that registry, use it in ~/.npmrc when you add or update dependencies: pnpm then only picks versions that CI can install. Otherwise, a public registry like https://registry.npmjs.org/ works too, but a version that was published recently may not be installable in CI yet. Before committing, make sure pnpm-lock.yaml does not contain tarball: fields (pnpm only adds them when a registry serves packages from non-standard URLs, for example some mirrors or proxies, so you shouldn't normally see them with the public npm registry).
 
@@ -217,8 +217,10 @@ Prefer a range (for example `"^3.1.9"`) over an exact version in overrides, so l
 Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 - **Security updates:** Dependabot updates vulnerable direct dependencies, and the Security updates workflow fixes vulnerable transitive ones (`deps/security-updates`).
-- **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies and Bazel modules (`MODULE.bazel`), and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, Bazel modules, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI.
+- **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies, and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI. Bazel modules (`MODULE.bazel`) are updated by hand for now (see `.github/dependabot.yml`).
 - **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand.
+
+`pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.
 
 The Dependency PR auto-merge workflow enables auto-merge on these PRs. To merge one, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). GitHub merges the PR once the checks pass. If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
 

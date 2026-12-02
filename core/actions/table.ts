@@ -49,10 +49,12 @@ export type JitTableResult = string | dataform.IJitTableResult;
 /**
  * Tables are the fundamental building block for storing data when using Dataform. Dataform compiles
  * your Dataform core code into SQL, executes the SQL code, and creates your defined tables in
- * BigQuery.
+ * BigQuery. When [lineage emission](../lineage.md) is enabled, executing a table action emits
+ * OpenLineage `RunEvent`s (`actionType: "TABLE"`) to Knowledge Catalog Lineage with the table's
+ * `dependencyTargets` as `inputs` and the table target as `outputs` on `COMPLETE`.
  *
  * You can create tables in the following ways. Available config options are defined in
- * [TableConfig](configs#dataform-ActionConfig-TableConfig), and are shared across all the
+ * [TableConfig](configs.md#dataform-ActionConfig-TableConfig), and are shared across all the
  * following ways of creating tables.
  *
  * **Using a SQLX file:**
@@ -266,7 +268,7 @@ export class Table extends ActionBuilder<dataform.Table> {
    * Deprecated in favor of action type can being set in the configs passed to action constructor
    * functions, for example `publish("name", { type: "table" })`.
    */
-  public type(type: TableType) {
+  public type(type: TableType): this | undefined {
     let newAction: View | IncrementalTable;
     switch (type) {
       case "table":
@@ -300,7 +302,7 @@ export class Table extends ActionBuilder<dataform.Table> {
   /**
    * Sets the query to generate the table from.
    */
-  public query(query: Contextable<ITableContext, string>) {
+  public query(query: Contextable<ITableContext, string>): this {
     this.contextableQuery = query;
     return this;
   }
@@ -335,7 +337,7 @@ export class Table extends ActionBuilder<dataform.Table> {
    *   .postOps(ctx => `REVOKE \`roles/bigquery.dataViewer\` ON TABLE ${ctx.ref("other_table")} TO "group:automation@example.com"`)
    * ```
    */
-  public preOps(pres: Contextable<ITableContext, string | string[]>) {
+  public preOps(pres: Contextable<ITableContext, string | string[]>): this {
     this.contextablePreOps.push(pres);
     return this;
   }
@@ -354,19 +356,19 @@ export class Table extends ActionBuilder<dataform.Table> {
    *   .postOps(ctx => `REVOKE \`roles/bigquery.dataViewer\` ON TABLE ${ctx.ref("other_table")} TO "group:automation@example.com"`)
    * ```
    */
-  public postOps(posts: Contextable<ITableContext, string | string[]>) {
+  public postOps(posts: Contextable<ITableContext, string | string[]>): this {
     this.contextablePostOps.push(posts);
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.disabled](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.disabled](configs.md#dataform-ActionConfig-TableConfig).
    *
    * If called with `true`, this action is not executed. The action can still be depended upon.
    * Useful for temporarily turning off broken actions.
    */
-  public disabled(disabled = true) {
+  public disabled(disabled = true): this {
     this.proto.disabled = disabled;
     this.setInlineAssertionsDisabled(disabled);
     return this;
@@ -374,12 +376,12 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of options available directly on
-   * [TableConfig](configs#dataform-ActionConfig-TableConfig). For example:
+   * [TableConfig](configs.md#dataform-ActionConfig-TableConfig). For example:
    * `publish("name", { type: "table", partitionBy: "column" }`).
    *
    * Sets bigquery options for the action.
    */
-  public bigquery(bigquery: dataform.IBigQueryOptions) {
+  public bigquery(bigquery: dataform.IBigQueryOptions): this {
     if (!!bigquery.labels && Object.keys(bigquery.labels).length > 0) {
       if (!this.proto.actionDescriptor) {
         this.proto.actionDescriptor = {};
@@ -396,11 +398,11 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.dependencies](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.dependencies](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets dependencies of the table.
    */
-  public dependencies(value: Resolvable | Resolvable[]) {
+  public dependencies(value: Resolvable | Resolvable[]): this {
     const newDependencies = Array.isArray(value) ? value : [value];
     newDependencies.forEach((resolvable) => {
       const dependencyTarget = checkAssertionsForDependency(this, resolvable);
@@ -413,13 +415,13 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.hermetic](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.hermetic](configs.md#dataform-ActionConfig-TableConfig).
    *
    * If true, this indicates that the action only depends on data from explicitly-declared
    * dependencies. Otherwise if false, it indicates that the  action depends on data from a source
    * which has not been declared as a dependency.
    */
-  public hermetic(hermetic: boolean) {
+  public hermetic(hermetic: boolean): void {
     this.proto.hermeticity = hermetic
       ? dataform.ActionHermeticity.HERMETIC
       : dataform.ActionHermeticity.NON_HERMETIC;
@@ -427,11 +429,11 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.tags](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.tags](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets a list of user-defined tags applied to this action.
    */
-  public tags(value: string | string[]) {
+  public tags(value: string | string[]): this {
     const newTags = typeof value === "string" ? [value] : value;
     newTags.forEach((t) => {
       this.proto.tags.push(t);
@@ -442,11 +444,11 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.description](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.description](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets the description of this assertion.
    */
-  public description(description: string) {
+  public description(description: string): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -456,11 +458,11 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.columns](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.columns](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets the column descriptors of columns in this table.
    */
-  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]) {
+  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -471,11 +473,11 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.project](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.project](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets the database (Google Cloud project ID) in which to create the output of this action.
    */
-  public database(database: string) {
+  public database(database: string): this {
     this.proto.target = this.applySessionToTarget(
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
@@ -488,7 +490,7 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.dataset](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.dataset](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets the schema (BigQuery dataset) in which to create the output of this action.
    *
@@ -497,7 +499,7 @@ export class Table extends ActionBuilder<dataform.Table> {
    * `defaultAssertionDataset` is configured, their target dataset. Any references to those inline
    * assertions by generated name (such as `dependencies` or `--actions`) must use the updated name.
    */
-  public schema(schema: string) {
+  public schema(schema: string): this {
     if (this.isLakehouseTarget) {
       this.session.compileError(
         new Error("Cannot specify both 'lakehouse' and 'dataset'/'schema' on the same action."),
@@ -518,7 +520,7 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.assertions](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.assertions](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets in-line assertions for this table.
    *
@@ -541,12 +543,12 @@ export class Table extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [TableConfig.dependOnDependencyAssertions](configs#dataform-ActionConfig-TableConfig).
+   * [TableConfig.dependOnDependencyAssertions](configs.md#dataform-ActionConfig-TableConfig).
    *
    * When called with `true`, assertions dependent upon any dependency will be add as dedpendency
    * to this action.
    */
-  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean) {
+  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean): this {
     this.dependOnDependencyAssertions = dependOnDependencyAssertions;
     return this;
   }

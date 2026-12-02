@@ -1,6 +1,7 @@
 import * as path from "path";
 
 import { formatStaleFile } from "df/common/markdown_docs";
+import { API_REFERENCE_SPECS, generateApiReference } from "df/tools/docs/api_reference_generator";
 import {
   CONFIGS_REFERENCE_PATH,
   generateConfigsReference,
@@ -24,6 +25,11 @@ export const REFERENCE_PAGES: IReferencePage[] = [
     sources: "protos/*.proto",
     generate: (workspaceRoot = ".") => generateConfigsReference(path.join(workspaceRoot, "protos")),
   },
+  ...API_REFERENCE_SPECS.map((spec) => ({
+    path: spec.pagePath,
+    sources: spec.sourcePath,
+    generate: (workspaceRoot = ".") => generateApiReference(spec, workspaceRoot),
+  })),
 ];
 
 // Describes how the page on disk differs from the generated one, or returns undefined if it's up to

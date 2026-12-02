@@ -17,7 +17,7 @@ import { dataform } from "df/protos/ts";
  * `workflow_settings.yaml` files.
  *
  * You can create notebooks in the following ways. Available config options are defined in
- * [NotebookConfig](configs#dataform-ActionConfig-NotebookConfig), and are shared across all the
+ * [NotebookConfig](configs.md#dataform-ActionConfig-NotebookConfig), and are shared across all the
  * following ways of creating notebooks.
  *
  * **Using action configs files:**

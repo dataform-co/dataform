@@ -46,10 +46,13 @@ import { dataform } from "df/protos/ts";
 /**
  * When you define an incremental table, Dataform builds the incremental table from scratch only for
  * the first time. During subsequent executions, Dataform only inserts or merges new rows into the
- * incremental table according to the conditions that you configure.
+ * incremental table according to the conditions that you configure. When
+ * [lineage emission](../lineage.md) is enabled, executing an incremental table action emits
+ * OpenLineage `RunEvent`s (`actionType: "TABLE"`) to Knowledge Catalog Lineage with the table's
+ * `dependencyTargets` as `inputs` and the incremental table target as `outputs` on `COMPLETE`.
  *
  * You can create incremental tables in the following ways. Available config options are defined in
- * [IncrementalTableConfig](configs#dataform-ActionConfig-IncrementalTableConfig), and are shared across all the
+ * [IncrementalTableConfig](configs.md#dataform-ActionConfig-IncrementalTableConfig), and are shared across all the
  * following ways of creating tables.
  *
  * **Using a SQLX file:**
@@ -278,7 +281,7 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
    * Deprecated in favor of action type can being set in the configs passed to action constructor
    * functions, for example `publish("name", { type: "incremental" })`.
    */
-  public type(type: TableType) {
+  public type(type: TableType): this | undefined {
     let newAction: View | Table;
     switch (type) {
       case "table":
@@ -312,7 +315,7 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
   /**
    * Sets the query to generate the table from.
    */
-  public query(query: Contextable<ITableContext, string>) {
+  public query(query: Contextable<ITableContext, string>): this {
     this.contextableQuery = query;
     return this;
   }
@@ -347,7 +350,7 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
    *   .postOps(ctx => `REVOKE \`roles/bigquery.dataViewer\` ON TABLE ${ctx.ref("other_table")} TO "group:automation@example.com"`)
    * ```
    */
-  public preOps(pres: Contextable<ITableContext, string | string[]>) {
+  public preOps(pres: Contextable<ITableContext, string | string[]>): this {
     this.contextablePreOps.push(pres);
     return this;
   }
@@ -366,19 +369,19 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
    *   .postOps(ctx => `REVOKE \`roles/bigquery.dataViewer\` ON TABLE ${ctx.ref("other_table")} TO "group:automation@example.com"`)
    * ```
    */
-  public postOps(posts: Contextable<ITableContext, string | string[]>) {
+  public postOps(posts: Contextable<ITableContext, string | string[]>): this {
     this.contextablePostOps.push(posts);
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.disabled](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.disabled](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * If called with `true`, this action is not executed. The action can still be depended upon.
    * Useful for temporarily turning off broken actions.
    */
-  public disabled(disabled = true) {
+  public disabled(disabled = true): this {
     this.proto.disabled = disabled;
     this.setInlineAssertionsDisabled(disabled);
     return this;
@@ -386,11 +389,11 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.protected](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.protected](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * If called with `true`, prevents the dataset from being rebuilt from scratch.
    */
-  public protected(isProtected: boolean) {
+  public protected(isProtected: boolean): this {
     // To prevent accidental data deletion, protected defaults to true if unspecified.
     this.proto.protected = isProtected === undefined || isProtected === null || isProtected;
     return this;
@@ -398,24 +401,24 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.uniqueKey](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.uniqueKey](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * If set, unique key represents a set of names of columns that will act as a the unique key. To
    * enforce this, when updating the incremental table, Dataform merges rows with `uniqueKey`
    * instead of appending them.
    */
-  public uniqueKey(uniqueKey: string[]) {
+  public uniqueKey(uniqueKey: string[]): void {
     this.proto.uniqueKey = uniqueKey;
   }
 
   /**
    * @deprecated Deprecated in favor of options available directly on
-   * [IncrementalTableConfig](configs#dataform-ActionConfig-IncrementalTableConfig). For example:
+   * [IncrementalTableConfig](configs.md#dataform-ActionConfig-IncrementalTableConfig). For example:
    * `publish("name", { type: "table", partitionBy: "column" }`).
    *
    * Sets bigquery options for the action.
    */
-  public bigquery(bigquery: dataform.IBigQueryOptions) {
+  public bigquery(bigquery: dataform.IBigQueryOptions): this {
     if (!!bigquery.labels && Object.keys(bigquery.labels).length > 0) {
       if (!this.proto.actionDescriptor) {
         this.proto.actionDescriptor = {};
@@ -432,11 +435,11 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.dependencies](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.dependencies](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * Sets dependencies of the incremental table.
    */
-  public dependencies(value: Resolvable | Resolvable[]) {
+  public dependencies(value: Resolvable | Resolvable[]): this {
     const newDependencies = Array.isArray(value) ? value : [value];
     newDependencies.forEach((resolvable) =>
       this.proto.dependencyTargets.push(checkAssertionsForDependency(this, resolvable)),
@@ -446,13 +449,13 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.hermetic](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.hermetic](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * If true, this indicates that the action only depends on data from explicitly-declared
    * dependencies. Otherwise if false, it indicates that the  action depends on data from a source
    * which has not been declared as a dependency.
    */
-  public hermetic(hermetic: boolean) {
+  public hermetic(hermetic: boolean): void {
     this.proto.hermeticity = hermetic
       ? dataform.ActionHermeticity.HERMETIC
       : dataform.ActionHermeticity.NON_HERMETIC;
@@ -460,11 +463,11 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.tags](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.tags](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * Sets a list of user-defined tags applied to this action.
    */
-  public tags(value: string | string[]) {
+  public tags(value: string | string[]): this {
     const newTags = typeof value === "string" ? [value] : value;
     newTags.forEach((t) => {
       this.proto.tags.push(t);
@@ -475,11 +478,11 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.description](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.description](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * Sets the description of this incremental table.
    */
-  public description(description: string) {
+  public description(description: string): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -489,11 +492,11 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.columns](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.columns](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * Sets the column descriptors of columns in this incremental table.
    */
-  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]) {
+  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -504,12 +507,12 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.project](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.project](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * Sets the
    * Sets the database (Google Cloud project ID) in which to create the output of this action.
    */
-  public database(database: string) {
+  public database(database: string): this {
     this.proto.target = this.applySessionToTarget(
       dataform.Target.create({ ...this.proto.target, database }),
       this.session.projectConfig,
@@ -522,7 +525,7 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.dataset](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.dataset](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * Sets the schema (BigQuery dataset) in which to create the output of this action.
    *
@@ -531,7 +534,7 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
    * `defaultAssertionDataset` is configured, their target dataset. Any references to those inline
    * assertions by generated name (such as `dependencies` or `--actions`) must use the updated name.
    */
-  public schema(schema: string) {
+  public schema(schema: string): this {
     if (this.isLakehouseTarget) {
       this.session.compileError(
         new Error("Cannot specify both 'lakehouse' and 'dataset'/'schema' on the same action."),
@@ -552,7 +555,7 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.assertions](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.assertions](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * Sets in-line assertions for this incremental table.
    *
@@ -577,12 +580,12 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [IncrementalTableConfig.dependOnDependencyAssertions](configs#dataform-ActionConfig-IncrementalTableConfig).
+   * [IncrementalTableConfig.dependOnDependencyAssertions](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
    * When called with `true`, assertions dependent upon any dependency will be add as dedpendency
    * to this action.
    */
-  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean) {
+  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean): this {
     this.dependOnDependencyAssertions = dependOnDependencyAssertions;
     return this;
   }

@@ -359,7 +359,7 @@ export class Session {
    *
    * Available only in the `/definitions` directory.
    *
-   * @see [operation](Operation) for examples on how to use.
+   * @see [operation](operation.md) for examples on how to use.
    */
   public operate(
     name: string,
@@ -389,9 +389,9 @@ export class Session {
    *
    * Available only in the `/definitions` directory.
    *
-   * @see [Table](Table) for examples on how to make tables.
-   * @see [View](View) for examples on how to make views.
-   * @see [IncrementalTable](IncrementalTable) for examples on how to make incremental tables.
+   * @see [Table](table.md) for examples on how to make tables.
+   * @see [View](view.md) for examples on how to make views.
+   * @see [IncrementalTable](incrementaltable.md) for examples on how to make incremental tables.
    */
   public publish(
     name: string,
@@ -448,7 +448,7 @@ export class Session {
    *
    * Available only in the `/definitions` directory.
    *
-   * @see [assertion](Assertion) for examples on how to use.
+   * @see [assertion](assertion.md) for examples on how to use.
    */
   public assert(
     name: string,
@@ -480,7 +480,7 @@ export class Session {
    *
    * Available only in the `/definitions` directory.
    *
-   * @see [Declaration](Declaration) for examples on how to use.
+   * @see [Declaration](declaration.md) for examples on how to use.
    */
   public declare(
     config:
@@ -505,7 +505,7 @@ export class Session {
    *
    * Available only in the `/definitions` directory.
    *
-   * @see [Test](Test) for examples on how to use.
+   * @see [Test](test.md) for examples on how to use.
    *
    * <!-- This doesn't currently support passing of config blocks as the second argument, but it
    * could in the future. -->
@@ -525,7 +525,7 @@ export class Session {
    *
    * Available only in the `/definitions` directory.
    *
-   * @see [Notebook](Notebook) for examples on how to use.
+   * @see [Notebook](notebook.md) for examples on how to use.
    */
   public notebook(config: dataform.ActionConfig.NotebookConfig): Notebook {
     const configFileName = utils.getCallerFile(this.rootDir);
@@ -944,21 +944,22 @@ export class Session {
       .forEach((currentTest) => {
         const testTargets = this.indexedActions.find(currentTest.getTestTarget());
         testTargets.forEach((action) => {
-          if (!(action instanceof Table || action instanceof View)) {
-            this.compileError(
-              new Error(
-                `Tests are only supported for Tables and Views. Action "${targetAsReadableString(action.getTarget())}" is not a table or view".`,
-              ),
-              action.getFileName(),
-              action.getTarget(),
-            );
+          if (
+            action instanceof Table ||
+            action instanceof View ||
+            action instanceof IncrementalTable
+          ) {
+            action.dependencies(utils.resolvableAsTarget(currentTest.getTarget()));
+            return;
           }
-        });
-        testTargets
-          .map((action) => action as Table | View)
-          .forEach((tableOrViewAction) =>
-            tableOrViewAction.dependencies(utils.resolvableAsTarget(currentTest.getTarget())),
+          this.compileError(
+            new Error(
+              `Tests are only supported for tables, views and incremental tables. Action "${targetAsReadableString(action.getTarget())}" is not one of these.`,
+            ),
+            action.getFileName(),
+            action.getTarget(),
           );
+        });
       });
   }
 

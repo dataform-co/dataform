@@ -1,3 +1,5 @@
+import { quoteIdentifierPath } from "df/core/compilation_sql";
+
 /**
  * Whether the string or bytes literal opening quote (`'` or `"`) at `quoteIndex` is preceded by a
  * GoogleSQL raw literal prefix (`r`, `rb` or `br`, case-insensitive).
@@ -142,7 +144,7 @@ export function wrapWithCreateSchemaIfNotExists(
 ): string {
   const schemaRef = database ? `${database}.${schema}` : schema;
   const terminatedStatement = formatStatement(statement.trim(), false);
-  return `create schema if not exists \`${schemaRef}\`;\nbegin\n${terminatedStatement}\nend;`;
+  return `create schema if not exists ${quoteIdentifierPath(schemaRef)};\nbegin\n${terminatedStatement}\nend;`;
 }
 
 /**
