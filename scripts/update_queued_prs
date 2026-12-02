@@ -1,0 +1,592 @@
+#!/usr/bin/env python3
+"""Advances a FIFO queue of auto-merge PRs by updating one branch at a time.
+
+With branch protection requiring branches to be up to date before merging,
+merging one PR makes other ready PRs BEHIND. Rather than having authors
+manually race to click "Update branch", this script treats same-repo, approved,
+non-bot PRs with GitHub auto-merge enabled as a FIFO queue (ordered by when
+auto-merge was enabled):
+
+  - if the front-most PR is already up to date with the default branch and not
+    failing required checks (or its merge state is still UNKNOWN), it waits so
+    only one PR runs CI at the head of the queue;
+  - otherwise, it updates the branch of the first eligible BEHIND PR via the
+    GitHub update-branch API (passing expected_head_sha to avoid racing a
+    developer push) and stops;
+  - PRs with merge conflicts, unresolved review threads, failed required checks,
+    or a per-PR update-branch refusal (merge conflict or workflow-permission
+    403) are skipped so they never block PRs behind them;
+  - a 422 expected_head_sha mismatch holds the queue rather than skipping to
+    the next PR, because the front PR just received a new commit;
+  - dependency bot PRs (dependabot/* and BOT_BRANCHES) are skipped because
+    scripts/bot_pr_auto_merge dismisses approvals whenever a new commit is
+    pushed to them; fork PRs are skipped because they require manual /gcbrun.
+
+Environment:
+  GITHUB_TOKEN  Token with contents and pull requests write access (required
+                unless DRY_RUN is true).
+  READ_TOKEN    Optional token for GraphQL reads (needs checks, statuses,
+                contents and pull requests read; defaults to GITHUB_TOKEN).
+  GITHUB_REPO   owner/repo (default: GITHUB_REPOSITORY or dataform-co/dataform).
+  APP_SLUG      Slug of the repo's GitHub App (default: dataform-automation).
+  DRY_RUN       If "true" or "1", only print what would be done.
+"""
+
+import http.client
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+REPO = os.environ.get("GITHUB_REPO") or os.environ.get("GITHUB_REPOSITORY") or \
+    "dataform-co/dataform"
+APP_SLUG = (os.environ.get("APP_SLUG") or "dataform-automation").removesuffix("[bot]")
+DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
+
+DEPENDABOT = "dependabot"
+# Branches of the Security updates and Toolchain updates workflows.
+BOT_BRANCHES = frozenset({"deps/security-updates", "deps/toolchain-updates"})
+# Matches the job name in .github/workflows/update-queued-prs.yaml so this
+# workflow's own check run never counts as a failed CI check.
+SELF_CHECK_NAME = "Update queued PRs"
+
+FAILED_CHECK_CONCLUSIONS = frozenset({
+    "FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE",
+    "ACTION_REQUIRED", "STALE",
+})
+FAILED_STATUS_STATES = frozenset({"FAILURE", "ERROR"})
+# Merge states where all required branch-protection checks and up-to-date rules
+# are already satisfied and GitHub auto-merge is merging the PR.
+READY_TO_MERGE_STATES = frozenset({"CLEAN", "UNSTABLE", "HAS_HOOKS"})
+UNKNOWN_STATE_REASON = "merge state unknown"
+
+UNKNOWN_RETRIES = 3
+UNKNOWN_RETRY_SECONDS = 5
+
+OPEN_PRS_QUERY = """
+query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    pullRequests(states: OPEN, first: 100, after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        title
+        isDraft
+        isCrossRepository
+        baseRefName
+        headRefName
+        headRefOid
+        mergeable
+        mergeStateStatus
+        reviewDecision
+        author { login }
+        autoMergeRequest { enabledAt }
+      }
+    }
+  }
+}
+"""
+
+_STATUS_ROLLUP_BLOCK = """
+            statusCheckRollup {
+              contexts(first: 100%s) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  __typename
+                  ... on CheckRun {
+                    databaseId
+                    name
+                    status
+                    conclusion
+                    isRequired(pullRequestNumber: $number)
+                  }
+                  ... on StatusContext {
+                    context
+                    state
+                    createdAt
+                    isRequired(pullRequestNumber: $number)
+                  }
+                }
+              }
+            }
+"""
+
+PR_DETAILS_QUERY = ("""
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state
+      isDraft
+      baseRefName
+      headRefOid
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      autoMergeRequest { enabledAt }
+      reviewThreads(first: 100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { isResolved }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+""" + (_STATUS_ROLLUP_BLOCK % "") + """
+          }
+        }
+      }
+    }
+  }
+}
+""")
+
+PR_REVIEW_THREADS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $cursor: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { isResolved }
+      }
+    }
+  }
+}
+"""
+
+PR_CHECK_CONTEXTS_QUERY = ("""
+query($owner: String!, $name: String!, $number: Int!, $oid: GitObjectID!, $cursor: String!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $oid) {
+      ... on Commit {
+""" + (_STATUS_ROLLUP_BLOCK % ", after: $cursor") + """
+      }
+    }
+  }
+}
+""")
+
+
+class UpdateSkippedError(Exception):
+    """Raised when GitHub refuses update-branch for a single PR (e.g. conflict)."""
+
+
+class UpdateRaceError(Exception):
+    """Raised when expected_head_sha no longer matches the PR's head commit."""
+
+
+# --- Queue selection -----------------------------------------------------------
+
+def is_bot_pr(pr, app_slug=APP_SLUG):
+    """Whether a PR is a dependency PR opened by one of our bots."""
+    author = ((pr.get("author") or {}).get("login") or "").removesuffix("[bot]")
+    ref = pr.get("headRefName") or ""
+    if author == DEPENDABOT:
+        return ref.startswith("dependabot/")
+    return author == app_slug.removesuffix("[bot]") and ref in BOT_BRANCHES
+
+
+def is_approved(pr):
+    """Whether the PR satisfies branch protection's review requirement."""
+    return pr.get("reviewDecision") == "APPROVED"
+
+
+def has_unresolved_threads(pr):
+    """Whether the PR has any unresolved review conversation."""
+    nodes = (pr.get("reviewThreads") or {}).get("nodes") or []
+    return any(thread is not None and not thread.get("isResolved") for thread in nodes)
+
+
+def latest_required_contexts(contexts):
+    """Returns the latest required CheckRun per name and latest required
+    StatusContext per context name, ignoring this workflow's own check run."""
+    runs = {}
+    statuses = {}
+    for index, ctx in enumerate(contexts):
+        if not ctx or ctx.get("isRequired") is False:
+            continue
+        typename = ctx.get("__typename")
+        if typename == "CheckRun":
+            name = ctx.get("name")
+            if not name or name == SELF_CHECK_NAME:
+                continue
+            db_id = ctx.get("databaseId")
+            rank = (db_id if db_id is not None else -1, index)
+            if name not in runs or rank > runs[name][0]:
+                runs[name] = (rank, ctx)
+        elif typename == "StatusContext":
+            name = ctx.get("context")
+            if not name:
+                continue
+            rank = (ctx.get("createdAt") or "", index)
+            if name not in statuses or rank > statuses[name][0]:
+                statuses[name] = (rank, ctx)
+    return [item[1] for item in runs.values()], [item[1] for item in statuses.values()]
+
+
+def has_failed_required_checks(pr):
+    """Whether any latest required check on the PR's head commit has failed."""
+    commits = [c for c in ((pr.get("commits") or {}).get("nodes") or []) if c]
+    if not commits:
+        return False
+    rollup = (commits[-1].get("commit") or {}).get("statusCheckRollup") or {}
+    contexts = (rollup.get("contexts") or {}).get("nodes") or []
+    runs, statuses = latest_required_contexts(contexts)
+    for run in runs:
+        if run.get("status") == "COMPLETED" and run.get("conclusion") in FAILED_CHECK_CONCLUSIONS:
+            return True
+    for status in statuses:
+        if status.get("state") in FAILED_STATUS_STATES:
+            return True
+    return False
+
+
+def is_queue_candidate(pr, default_branch, app_slug=APP_SLUG):
+    """Lightweight eligibility filter before fetching per-PR threads/checks."""
+    if not pr:
+        return False
+    if pr.get("baseRefName") != default_branch:
+        return False
+    if pr.get("isDraft") or pr.get("isCrossRepository"):
+        return False
+    if not pr.get("autoMergeRequest"):
+        return False
+    if is_bot_pr(pr, app_slug):
+        return False
+    return is_approved(pr)
+
+
+def is_eligible(pr, default_branch, app_slug=APP_SLUG):
+    """Whether a PR participates in the auto-merge update queue."""
+    return (is_queue_candidate(pr, default_branch, app_slug)
+            and not has_unresolved_threads(pr))
+
+
+def queue_sort_key(pr):
+    return ((pr.get("autoMergeRequest") or {}).get("enabledAt") or ""), pr["number"]
+
+
+def queue_order(prs, default_branch, app_slug=APP_SLUG):
+    """Eligible queued PRs sorted in FIFO order by auto-merge enable time."""
+    eligible = [pr for pr in prs if is_eligible(pr, default_branch, app_slug)]
+    return sorted(eligible, key=queue_sort_key)
+
+
+def classify_queued_pr(pr):
+    """Returns (action, reason) for an eligible queued PR:
+    - ("skip", reason): cannot proceed now; check the next PR in the queue.
+    - ("update", reason): behind base branch and ready for update-branch.
+    - ("wait", reason): already up to date and running/merging (or state
+      unknown); hold the queue.
+    """
+    mergeable = pr.get("mergeable")
+    merge_state = pr.get("mergeStateStatus")
+    if mergeable == "CONFLICTING" or merge_state == "DIRTY":
+        return "skip", "merge conflict"
+    if merge_state in READY_TO_MERGE_STATES:
+        return "wait", "ready to auto-merge"
+    if has_failed_required_checks(pr):
+        return "skip", "required checks failed"
+    if mergeable == "UNKNOWN" or merge_state == "UNKNOWN":
+        return "wait", UNKNOWN_STATE_REASON
+    if merge_state == "BEHIND":
+        return "update", "behind base branch"
+    if merge_state == "BLOCKED":
+        return "wait", "already up to date and in flight"
+    return "skip", "merge state %s" % merge_state
+
+
+def needs_merge_state_retry(queued_prs):
+    """Whether the first non-skipped queued PR still has an UNKNOWN state."""
+    for pr in queued_prs:
+        action, reason = classify_queued_pr(pr)
+        if action == "skip":
+            continue
+        return reason == UNKNOWN_STATE_REASON
+    return False
+
+
+def sanitize_warning(message):
+    """Flattens newlines so workflow ::warning:: annotations stay single-line."""
+    return " ".join(str(message).split())
+
+
+def advance_queue(prs, default_branch, app_slug, update_fn, dry_run=False):
+    """Inspects the FIFO queue and updates at most one BEHIND PR.
+
+    Returns (outcome, pr_number) where outcome is one of
+    "updated", "dry_run", "wait", or "none".
+    """
+    queued = queue_order(prs, default_branch, app_slug)
+    print("%d eligible queued PR(s)%s" % (len(queued), " (dry run)" if dry_run else ""))
+    for pr in queued:
+        number = pr["number"]
+        title = pr.get("title") or ""
+        action, reason = classify_queued_pr(pr)
+        if action == "skip":
+            print("PR #%d (%s): skipping (%s)" % (number, title, reason))
+            continue
+        if action == "wait":
+            print("PR #%d (%s): %s; waiting" % (number, title, reason))
+            return "wait", number
+        if dry_run:
+            print("PR #%d (%s): would update branch (%s)" % (number, title, reason))
+            return "dry_run", number
+        try:
+            update_fn(pr)
+            print("PR #%d (%s): updated branch" % (number, title))
+            return "updated", number
+        except UpdateRaceError as e:
+            print("::warning::%s" % sanitize_warning(
+                "PR #%d (%s): %s; waiting" % (number, title, e)))
+            return "wait", number
+        except UpdateSkippedError as e:
+            print("::warning::%s" % sanitize_warning(
+                "PR #%d (%s): skipping (%s)" % (number, title, e)))
+            continue
+    print("No queued PRs to update.")
+    return "none", None
+
+
+# --- GitHub API ----------------------------------------------------------------
+
+def get_read_token():
+    return os.environ.get("READ_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+
+
+def get_write_token():
+    return os.environ.get("GITHUB_TOKEN") or ""
+
+
+def request(method, url, body=None, token=None):
+    auth_token = token if token is not None else get_write_token()
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + auth_token,
+        "User-Agent": "update_queued_prs",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(req, timeout=60) as response:
+        payload = response.read()
+    return json.loads(payload) if payload else None
+
+
+def graphql(query, **variables):
+    result = request("POST", "https://api.github.com/graphql",
+                     {"query": query, "variables": variables},
+                     token=get_read_token())
+    if not isinstance(result, dict):
+        raise RuntimeError("Unexpected GraphQL response: %r" % (result,))
+    if result.get("errors"):
+        raise RuntimeError("; ".join(
+            e.get("message", str(e)) if isinstance(e, dict) else str(e)
+            for e in result["errors"]))
+    data = result.get("data")
+    if not isinstance(data, dict):
+        raise RuntimeError("GraphQL response missing data")
+    return data
+
+
+def fetch_open_prs():
+    """Returns (default_branch, list_of_open_prs) for REPO."""
+    owner, name = REPO.split("/")
+    prs, cursor, default_branch = [], None, "main"
+    while True:
+        data = graphql(OPEN_PRS_QUERY, owner=owner, name=name, cursor=cursor)
+        repo = data.get("repository")
+        if not repo:
+            raise RuntimeError("Repository %s not found" % REPO)
+        if repo.get("defaultBranchRef") and repo["defaultBranchRef"].get("name"):
+            default_branch = repo["defaultBranchRef"]["name"]
+        page = repo.get("pullRequests") or {}
+        prs.extend(node for node in (page.get("nodes") or []) if node)
+        page_info = page.get("pageInfo") or {}
+        if not page_info.get("hasNextPage"):
+            return default_branch, prs
+        cursor = page_info.get("endCursor")
+        if not cursor:
+            return default_branch, prs
+
+
+def _extract_contexts_from_commit(commit_node):
+    rollup = (commit_node or {}).get("statusCheckRollup") or {}
+    contexts = rollup.get("contexts") or {}
+    nodes = [n for n in (contexts.get("nodes") or []) if n]
+    return nodes, contexts.get("pageInfo") or {}
+
+
+def _extract_contexts_page(pr_node):
+    commits = [c for c in ((pr_node.get("commits") or {}).get("nodes") or []) if c]
+    if not commits:
+        return [], {}
+    return _extract_contexts_from_commit(commits[-1].get("commit"))
+
+
+def fetch_pr_details(owner, name, number):
+    """Fetches paginated reviewThreads and head commit required check contexts
+    for a single PR, returning a detail dict or None if no longer open."""
+    data = graphql(PR_DETAILS_QUERY, owner=owner, name=name, number=number)
+    pr_node = (data.get("repository") or {}).get("pullRequest")
+    if not pr_node or pr_node.get("state") != "OPEN":
+        return None
+
+    threads_page = pr_node.get("reviewThreads") or {}
+    threads = [t for t in (threads_page.get("nodes") or []) if t]
+    threads_info = threads_page.get("pageInfo") or {}
+    while threads_info.get("hasNextPage") and threads_info.get("endCursor"):
+        extra = graphql(PR_REVIEW_THREADS_QUERY, owner=owner, name=name,
+                        number=number, cursor=threads_info["endCursor"])
+        extra_pr = (extra.get("repository") or {}).get("pullRequest") or {}
+        extra_page = extra_pr.get("reviewThreads") or {}
+        threads.extend(t for t in (extra_page.get("nodes") or []) if t)
+        threads_info = extra_page.get("pageInfo") or {}
+
+    head_oid = pr_node.get("headRefOid")
+    contexts, contexts_info = _extract_contexts_page(pr_node)
+    while head_oid and contexts_info.get("hasNextPage") and contexts_info.get("endCursor"):
+        extra = graphql(PR_CHECK_CONTEXTS_QUERY, owner=owner, name=name,
+                        number=number, oid=head_oid, cursor=contexts_info["endCursor"])
+        commit_obj = (extra.get("repository") or {}).get("object")
+        more_contexts, contexts_info = _extract_contexts_from_commit(commit_obj)
+        contexts.extend(more_contexts)
+
+    return {
+        "isDraft": pr_node.get("isDraft"),
+        "baseRefName": pr_node.get("baseRefName"),
+        "headRefOid": pr_node.get("headRefOid"),
+        "mergeable": pr_node.get("mergeable"),
+        "mergeStateStatus": pr_node.get("mergeStateStatus"),
+        "reviewDecision": pr_node.get("reviewDecision"),
+        "autoMergeRequest": pr_node.get("autoMergeRequest"),
+        "reviewThreads": {"nodes": threads},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {
+            "contexts": {"nodes": contexts},
+        }}}]},
+    }
+
+
+def fetch_queued_prs(app_slug=APP_SLUG):
+    """Fetches open PRs and hydrates full thread/check details for candidates."""
+    default_branch, open_prs = fetch_open_prs()
+    owner, name = REPO.split("/")
+    candidates = sorted(
+        [pr for pr in open_prs if is_queue_candidate(pr, default_branch, app_slug)],
+        key=queue_sort_key,
+    )
+    hydrated = []
+    for pr in candidates:
+        details = fetch_pr_details(owner, name, pr["number"])
+        if details is None:
+            continue
+        merged = dict(pr)
+        merged.update(details)
+        hydrated.append(merged)
+    return default_branch, hydrated
+
+
+def fetch_with_retries(fetch_fn, app_slug=APP_SLUG, sleep_fn=time.sleep,
+                       retries=UNKNOWN_RETRIES, delay=UNKNOWN_RETRY_SECONDS):
+    """Fetches queued PRs, retrying briefly while GitHub computes merge states."""
+    default_branch, prs = fetch_fn()
+    for _ in range(retries):
+        if not needs_merge_state_retry(queue_order(prs, default_branch, app_slug)):
+            break
+        sleep_fn(delay)
+        default_branch, prs = fetch_fn()
+    return default_branch, prs
+
+
+def _format_api_error_item(item):
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        if isinstance(item.get("message"), str) and item["message"]:
+            return item["message"]
+        parts = [str(item[k]) for k in ("resource", "field", "code") if item.get(k)]
+        if parts:
+            return ": ".join(parts)
+    return str(item)
+
+
+def error_message(err):
+    try:
+        payload = err.read().decode("utf-8", errors="replace").strip()
+    except OSError:
+        return str(err)
+    if not payload:
+        return str(err)
+    try:
+        parsed = json.loads(payload)
+    except ValueError:
+        return payload
+    if isinstance(parsed, dict):
+        msg = parsed.get("message") if isinstance(parsed.get("message"), str) else ""
+        errors = parsed.get("errors")
+        details = ""
+        if isinstance(errors, list) and errors:
+            details = "; ".join(_format_api_error_item(item) for item in errors)
+        if msg and details:
+            return "%s (%s)" % (msg, details)
+        if msg:
+            return msg
+        if details:
+            return details
+    return payload
+
+
+def is_update_race_error(message):
+    """Whether a 422 response means the PR changed or is already up to date,
+    so the queue should wait rather than skip to the next PR."""
+    lower = message.lower()
+    return ("expected head sha" in lower
+            or "expected_head_sha" in lower
+            or "didn't match" in lower
+            or "does not match" in lower
+            or "no new commits" in lower
+            or "already up to date" in lower
+            or "already up-to-date" in lower)
+
+
+def is_workflow_permission_error(message):
+    return "workflow" in message.lower()
+
+
+def update_branch(pr):
+    """Calls GitHub's update-branch REST endpoint with expected_head_sha."""
+    url = "https://api.github.com/repos/%s/pulls/%d/update-branch" % (REPO, pr["number"])
+    try:
+        request("PUT", url, {"expected_head_sha": pr["headRefOid"]}, token=get_write_token())
+    except urllib.error.HTTPError as e:
+        msg = error_message(e)
+        if e.code == 422:
+            if is_update_race_error(msg):
+                raise UpdateRaceError("HTTP 422: %s" % msg) from e
+            raise UpdateSkippedError("HTTP 422: %s" % msg) from e
+        if e.code == 403 and is_workflow_permission_error(msg):
+            raise UpdateSkippedError("HTTP 403: %s" % msg) from e
+        raise RuntimeError("HTTP %d updating PR #%d: %s" % (e.code, pr["number"], msg)) from e
+
+
+def main():
+    if not get_read_token():
+        sys.exit("READ_TOKEN or GITHUB_TOKEN must be set")
+    if not DRY_RUN and not get_write_token():
+        sys.exit("GITHUB_TOKEN must be set")
+    try:
+        default_branch, prs = fetch_with_retries(
+            lambda: fetch_queued_prs(APP_SLUG), APP_SLUG)
+        advance_queue(prs, default_branch, APP_SLUG, update_branch, dry_run=DRY_RUN)
+    except urllib.error.HTTPError as e:
+        sys.exit("Failed to advance PR queue: HTTP %d: %s" % (e.code, error_message(e)))
+    except (OSError, http.client.HTTPException, ValueError, RuntimeError) as e:
+        sys.exit("Failed to advance PR queue: %s" % e)
+
+
+if __name__ == "__main__":
+    main()

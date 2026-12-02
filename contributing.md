@@ -318,6 +318,14 @@ and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
 
    1. Once a pull request is accepted and all automated integration tests are passing, we will merge it for you.
 
+### Auto-Merge Queue for Maintainers
+
+Because `main` requires branches to be up to date before merging, merging one PR leaves other ready PRs behind `main`. For same-repo PRs (not forks and not dependency bot PRs), click **Enable auto-merge** before or after approval to join the FIFO queue once approved:
+
+- The **Update queued PRs** workflow (`.github/workflows/update-queued-prs.yaml`, `scripts/update_queued_prs`) automatically updates the branch of one approved, queued PR at a time after merges to `main`, keeping existing approvals and letting GitHub squash-merge once checks pass.
+- PRs with merge conflicts, unresolved review threads, failed required checks, or branch updates that touch `.github/workflows/` (which the GitHub App token cannot update) are skipped so they do not block PRs behind them; update those branches manually.
+- PRs without **Enable auto-merge** are left untouched and continue to work manually.
+
 ### Reporting Issues (!)
 
 Another way we'd love for you to contribute is by flagging any issues you find. First check through the list of [existing issues](https://github.com/dataform-co/dataform/issues) for anything similar, in order to avoid duplicates. If not, then full steam ahead!
