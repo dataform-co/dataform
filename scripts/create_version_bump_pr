@@ -227,7 +227,8 @@ def refresh(pr):
             number, comparison["behind_by"], BASE_BRANCH))
         if not DRY_RUN:
             try:
-                api("PUT", "/pulls/%d/update-branch" % number, {})
+                api("PUT", "/pulls/%d/update-branch" % number,
+                    {"expected_head_sha": pr["head"]["sha"]})
             except urllib.error.URLError as error:
                 warn("could not update the branch of PR #%d: %s" % (number, describe(error)))
 

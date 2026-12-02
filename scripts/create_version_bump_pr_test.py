@@ -193,8 +193,9 @@ class MainTest(unittest.TestCase):
 
 
 class RunTest(unittest.TestCase):
-    def run_job(self, github, dry_run=False):
+    def run_job(self, github, dry_run=False, environ_overrides=None):
         environ = {"GITHUB_USER": USER, "GITHUB_EMAIL": EMAIL, "GITHUB_TOKEN": "token"}
+        environ.update(environ_overrides or {})
         output = io.StringIO()
         with mock.patch.dict(os.environ, environ), \
                 mock.patch.object(bump, "api", github.api), \
@@ -255,6 +256,8 @@ class RunTest(unittest.TestCase):
         self.assertEqual(github.auto_merge, ["node-7"])
         self.assertEqual(github.auto_merge_heads, ["head-7"])
         self.assertEqual(github.events, ["enable auto-merge", "PUT /pulls/7/update-branch"])
+        self.assertEqual(github.body("PUT", "/pulls/7/update-branch"),
+                         {"expected_head_sha": "head-7"})
 
     def test_kept_pr_with_other_changes_loses_auto_merge_and_is_left_alone(self):
         github = FakeGitHub(
@@ -288,12 +291,14 @@ class RunTest(unittest.TestCase):
         self.assertIn("Updating the branch of PR #7", output)
 
     def test_required_environment(self):
-        github = FakeGitHub()
-        with mock.patch.dict(os.environ, {"GITHUB_USER": ""}):
-            with self.assertRaisesRegex(ValueError, "are required"):
-                bump.run()
+        for name in ("GITHUB_TOKEN", "GITHUB_USER", "GITHUB_EMAIL"):
+            with self.subTest(name=name):
+                github = FakeGitHub()
+                with self.assertRaisesRegex(ValueError, "are required"):
+                    self.run_job(github, environ_overrides={name: ""})
 
-        self.assertEqual(github.gets, [])
+                self.assertEqual(github.gets, [])
+                self.assertEqual(github.mutations(), [])
 
     def test_failed_branch_update_of_kept_pr_is_only_a_warning(self):
         github = FakeGitHub(prs=[make_pr(7, "npm_version_3.1.11")], behind_by=3)
