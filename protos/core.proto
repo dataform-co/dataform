@@ -102,6 +102,9 @@ message Target {
   string schema = 1;
   string name = 2;
   bool include_dependent_assertions = 4;
+  // Set to true by core on a Lakehouse target: the target of an action that has
+  // a `lakehouse` block, and every copy of that target in the compiled graph.
+  bool is_lakehouse = 5;
 }
 
 enum FileFormat {

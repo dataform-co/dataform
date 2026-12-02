@@ -348,6 +348,7 @@ SELECT * FROM \${ref("src")}
         database: "p",
         schema: "c.n",
         name: "src",
+        isLakehouse: true,
       });
       const table = result.compile.compiledGraph.tables[0];
       expect(table.query.trim()).equals("SELECT * FROM `p.c.n.src`");
@@ -356,6 +357,7 @@ SELECT * FROM \${ref("src")}
           database: "p",
           schema: "c.n",
           name: "src",
+          isLakehouse: true,
         },
       ]);
     });

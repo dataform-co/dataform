@@ -265,6 +265,15 @@ export class Test extends ActionBuilder<dataform.Test> {
         return this.proto;
       }
       this.isLakehouseTarget = dataset.isLakehouse();
+      if (dataset.getTarget().isLakehouse) {
+        this.proto.target.isLakehouse = true;
+      }
+      if (
+        (dataset instanceof Table || dataset instanceof IncrementalTable) &&
+        dataset.getCanonicalTarget().isLakehouse
+      ) {
+        this.proto.canonicalTarget.isLakehouse = true;
+      }
       if (dataset.contextableQuery == null) {
         // JiT datasets (and datasets without a query) have no query to test.
         this.session.compileError(

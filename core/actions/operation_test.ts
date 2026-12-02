@@ -378,6 +378,7 @@ CREATE OR REPLACE TABLE \${self()} AS SELECT 1 AS id
         database: "p",
         schema: "c.n",
         name: "op_tbl",
+        isLakehouse: true,
       });
       expect(op.queries[0].trim()).equals(
         "CREATE OR REPLACE TABLE `p.c.n.op_tbl` AS SELECT 1 AS id",

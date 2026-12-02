@@ -537,6 +537,7 @@ SELECT * FROM \${ref("p", "c", "n", "t")} WHERE id IS NULL
           database: "p",
           schema: "c.n",
           name: "t",
+          isLakehouse: true,
         },
       ]);
     });

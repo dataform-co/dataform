@@ -100,6 +100,7 @@ export abstract class ActionBuilder<T> {
       name: targetFromConfig.name,
       schema: targetFromConfig.schema || defaultSchema || undefined,
       database: targetFromConfig.database || projectConfig.defaultDatabase || undefined,
+      ...(targetFromConfig.isLakehouse ? { isLakehouse: true } : {}),
     });
     if (options?.validateTarget) {
       this.validateTarget(targetFromConfig, target, fileName, options.validateFields);
