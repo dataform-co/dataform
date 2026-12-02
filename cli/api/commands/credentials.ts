@@ -58,6 +58,7 @@ export function read(credentialsPath: string): dataform.IBigQuery {
  */
 function assertUniverseDomainMatchesKey(credentials: dataform.IBigQuery): void {
   const configured = (credentials.universeDomain || "").trim();
+  credentials.universeDomain = configured;
   const fromKey = serviceAccountKeyUniverse(credentials.credentials || "");
   if (!fromKey) {
     return;
