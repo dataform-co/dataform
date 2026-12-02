@@ -43,6 +43,13 @@ export type ActionProto =
 /** A field of an action target that `ActionBuilder.applySessionToTarget` can validate. */
 export type TargetField = "name" | "schema" | "database";
 
+/** The target fields of an action proto that the fluent `.database()` and `.schema()` setters update. */
+interface ITargetedActionProto {
+  target?: dataform.ITarget | null;
+  canonicalTarget?: dataform.ITarget | null;
+  fileName?: string | null;
+}
+
 function legacyAliasConflictMessage(legacyKey: string, modernKey: string) {
   return (
     `'${legacyKey}' is a legacy alias for '${modernKey}'; cannot specify both at the same time. ` +
@@ -122,11 +129,7 @@ export abstract class ActionBuilder<T> {
   }
 
   protected setTargetDatabase(
-    proto: {
-      target?: dataform.ITarget | null;
-      canonicalTarget?: dataform.ITarget | null;
-      fileName?: string | null;
-    },
+    proto: ITargetedActionProto,
     database: string,
     useDefaultAssertionDataset = false,
   ) {
@@ -134,11 +137,7 @@ export abstract class ActionBuilder<T> {
   }
 
   protected setTargetSchema(
-    proto: {
-      target?: dataform.ITarget | null;
-      canonicalTarget?: dataform.ITarget | null;
-      fileName?: string | null;
-    },
+    proto: ITargetedActionProto,
     schema: string,
     useDefaultAssertionDataset = false,
   ) {
@@ -146,11 +145,7 @@ export abstract class ActionBuilder<T> {
   }
 
   private setTargetOverrides(
-    proto: {
-      target?: dataform.ITarget | null;
-      canonicalTarget?: dataform.ITarget | null;
-      fileName?: string | null;
-    },
+    proto: ITargetedActionProto,
     overrides: { database?: string; schema?: string },
     useDefaultAssertionDataset = false,
   ) {
