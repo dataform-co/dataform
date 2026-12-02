@@ -57,4 +57,12 @@ suite("@dataform/cli package", () => {
     expect(packageJson).to.not.have.property("pnpm");
     expect(packageJson).to.not.have.property("packageManager");
   });
+
+  test("package.json declares minimum Node.js engine", () => {
+    const packageJson = JSON.parse(
+      fs.readFileSync(path.join(PACKAGED_CLI_DIR, "package.json"), "utf8"),
+    ) as Record<string, unknown>;
+
+    expect(packageJson.engines).to.deep.equal({ node: ">=22.12.0" });
+  });
 });
