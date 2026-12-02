@@ -130,6 +130,25 @@ export abstract class ActionBuilder<T> {
   /** Creates the final protobuf representation. */
   public abstract compile(): T;
 
+  protected hasInlineAssertions(): boolean {
+    return this.uniqueKeyAssertions.length > 0 || !!this.rowConditionsAssertion;
+  }
+
+  protected checkNoExistingInlineAssertions(fileName: string, target: dataform.ITarget): boolean {
+    if (!this.hasInlineAssertions()) {
+      return true;
+    }
+    this.session.compileError(
+      new Error(
+        "Inline assertions have already been defined for this action. " +
+          "Combine all assertions into a single 'assertions' config or '.assertions()' call.",
+      ),
+      fileName,
+      target,
+    );
+    return false;
+  }
+
   protected generateInlineAssertions(
     tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig,
     proto: dataform.Table,

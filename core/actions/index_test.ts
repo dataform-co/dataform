@@ -741,6 +741,55 @@ WHERE NOT (idv2 IS NOT NULL)
 `);
     });
 
+    test(`${tableType} throws clear error when chained .assertions() is called twice`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}" })
+  .assertions({ uniqueKey: ["id"] })
+  .assertions({ nonNull: ["id"] })
+  .query("SELECT 1 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors.length).equals(1);
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors[0].message).contains(
+        "Inline assertions have already been defined for this action.",
+      );
+    });
+
+    test(`${tableType} throws clear error when .assertions() is called after config assertions`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}", assertions: { uniqueKey: ["id"] } })
+  .assertions({ nonNull: ["id"] })
+  .query("SELECT 1 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors.length).equals(1);
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors[0].message).contains(
+        "Inline assertions have already been defined for this action.",
+      );
+    });
+
     [
       { projectKey: "database", datasetKey: "schema" },
       { projectKey: "project", datasetKey: "dataset" },

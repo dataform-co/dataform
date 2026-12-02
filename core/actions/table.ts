@@ -530,6 +530,9 @@ export class Table extends ActionBuilder<dataform.Table> {
   public assertions(
     tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
   ): Table {
+    if (!this.checkNoExistingInlineAssertions(this.getFileName(), this.getTarget())) {
+      return this;
+    }
     return this.applyInlineAssertions(
       this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
     );

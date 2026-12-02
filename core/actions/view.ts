@@ -489,6 +489,9 @@ export class View extends ActionBuilder<dataform.Table> {
   public assertions(
     tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
   ): View {
+    if (!this.checkNoExistingInlineAssertions(this.getFileName(), this.getTarget())) {
+      return this;
+    }
     this.generateInlineAssertions(
       this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
       this.proto,
