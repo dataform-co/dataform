@@ -112,6 +112,11 @@ export abstract class ActionBuilder<T> {
   }
 
   /** @hidden */
+  public finalizeSchema(schema: string): string {
+    return this.session.finalizeSchema(schema, { isLakehouse: this.isLakehouseTarget });
+  }
+
+  /** @hidden */
   public isLakehouse(): boolean {
     return this.isLakehouseTarget;
   }

@@ -744,7 +744,7 @@ export class Session {
       try {
         const compiledChunk = action.compile();
         if (action.isLakehouse()) {
-          lakehouseCompiledActions.add(compiledChunk as unknown as ActionProto);
+          lakehouseCompiledActions.add(compiledChunk);
         }
         compiledChunks.push(compiledChunk as any);
       } catch (e) {

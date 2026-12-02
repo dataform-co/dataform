@@ -89,6 +89,7 @@ ts_test_suite(
         "actions/assertion_dependency_test.ts",
         "actions/assertion_test.ts",
         "actions/data_preparation_test.ts",
+        "actions/dataset_suffix_test.ts",
         "actions/declaration_test.ts",
         "actions/filename_override_test.ts",
         "actions/incremental_table_config_test.ts",
