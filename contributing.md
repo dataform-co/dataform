@@ -218,6 +218,7 @@ Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 - **Security updates:** Dependabot updates vulnerable direct dependencies, and the Security updates workflow fixes vulnerable transitive ones (`deps/security-updates`).
 - **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies, and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI. Bazel modules (`MODULE.bazel`) are updated by hand for now (see `.github/dependabot.yml`).
+- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates the Node.js and pnpm versions in `MODULE.bazel` and `package.json` within their current major version, and opens or updates a PR from `deps/toolchain-updates`.
 - **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand.
 
 `pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.

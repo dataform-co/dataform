@@ -108,7 +108,17 @@ export abstract class ActionBuilder<T> {
   }
 
   public finalizeTarget(targetFromConfig: dataform.Target): dataform.Target {
-    return this.session.finalizeTarget(targetFromConfig);
+    return this.session.finalizeTarget(targetFromConfig, { isLakehouse: this.isLakehouseTarget });
+  }
+
+  /** @hidden */
+  public finalizeSchema(schema: string): string {
+    return this.session.finalizeSchema(schema, { isLakehouse: this.isLakehouseTarget });
+  }
+
+  /** @hidden */
+  public isLakehouse(): boolean {
+    return this.isLakehouseTarget;
   }
 
   /** Retrieves the filename from the config. */
