@@ -61,6 +61,7 @@ export abstract class ActionBuilder<T> {
   public session: Session;
   public includeAssertionsForDependency: Map<string, boolean> = new Map();
   protected isLakehouseTarget = false;
+  private hasConfiguredInlineAssertions = false;
   private uniqueKeyAssertions: Assertion[] = [];
   private rowConditionsAssertion?: Assertion;
   /**
@@ -130,12 +131,8 @@ export abstract class ActionBuilder<T> {
   /** Creates the final protobuf representation. */
   public abstract compile(): T;
 
-  protected hasInlineAssertions(): boolean {
-    return this.uniqueKeyAssertions.length > 0 || !!this.rowConditionsAssertion;
-  }
-
-  protected checkNoExistingInlineAssertions(fileName: string, target: dataform.ITarget): boolean {
-    if (!this.hasInlineAssertions()) {
+  protected checkNoExistingInlineAssertions(): boolean {
+    if (!this.hasConfiguredInlineAssertions) {
       return true;
     }
     this.session.compileError(
@@ -143,8 +140,8 @@ export abstract class ActionBuilder<T> {
         "Inline assertions have already been defined for this action. " +
           "Combine all assertions into a single 'assertions' config or '.assertions()' call.",
       ),
-      fileName,
-      target,
+      this.getFileName(),
+      this.getTarget(),
     );
     return false;
   }
@@ -153,6 +150,7 @@ export abstract class ActionBuilder<T> {
     tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig,
     proto: dataform.Table,
   ) {
+    this.hasConfiguredInlineAssertions = true;
     this.uniqueKeyAssertions = [];
     this.rowConditionsAssertion = undefined;
     if (!!tableAssertionsConfig.uniqueKey?.length && !!tableAssertionsConfig.uniqueKeys?.length) {

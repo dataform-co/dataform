@@ -489,7 +489,7 @@ export class View extends ActionBuilder<dataform.Table> {
   public assertions(
     tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
   ): View {
-    if (!this.checkNoExistingInlineAssertions(this.getFileName(), this.getTarget())) {
+    if (!this.checkNoExistingInlineAssertions()) {
       return this;
     }
     this.generateInlineAssertions(
