@@ -1,23 +1,28 @@
 steps:
-# We have github personal access token stored in `github-token-access` secret in our GCP project.
-# This step downloads it and store it in token.txt file for later steps to use for authentication.
-- name: gcr.io/cloud-builders/gcloud
-  entrypoint: 'bash'
-  args: [ '-c', "gcloud secrets versions access latest --secret=github-token-access --format='get(payload.data)' | tr '_-' '/+' | base64 -d > token.txt" ]
 - name: gcr.io/cloud-builders/git
+  secretEnv: ["GITHUB_TOKEN"]
   entrypoint: 'bash'
   args:
   - '-c'
   - |
+    GITHUB_TOKEN="$(printf '%s' "${GITHUB_TOKEN}" | tr -d '\r\n')"
+    export GITHUB_TOKEN
     _GITHUB_USER=$_GITHUB_USER _GITHUB_EMAIL=$_GITHUB_EMAIL ./scripts/create_gh_pr
 - name: 'gcr.io/$PROJECT_ID/github'
+  secretEnv: ["GITHUB_TOKEN"]
   entrypoint: 'bash'
   args:
   - '-c'
   - |
     set -e
+    GITHUB_TOKEN="$(printf '%s' "${GITHUB_TOKEN}" | tr -d '\r\n')"
+    export GITHUB_TOKEN
     echo "Create PR..."
-    gh auth login --with-token < token.txt
     gh pr create -t "Publishing Dataform security patches" -b "Updating NPM package version to $(cat version.bzl | grep DF_VERSION | awk '{ print $3 }' | sed "s/\"//g")" -B $BRANCH_NAME -H $(cat git_branch_name.txt)
+availableSecrets:
+  secretManager:
+    - versionName: projects/$PROJECT_ID/secrets/github-token-access/versions/latest
+      env: "GITHUB_TOKEN"
+
 options:
   automapSubstitutions: true
