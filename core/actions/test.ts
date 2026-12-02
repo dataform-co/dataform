@@ -263,7 +263,9 @@ export class Test extends ActionBuilder<dataform.Test> {
           this.proto.fileName,
         );
         return this.proto;
-      } else if (dataset.contextableQuery == null) {
+      }
+      this.isLakehouseTarget = dataset.isLakehouse();
+      if (dataset.contextableQuery == null) {
         // JiT datasets (and datasets without a query) have no query to test.
         this.session.compileError(
           new Error(
