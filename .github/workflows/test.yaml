@@ -105,8 +105,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Oldest supported Node.js LTS and the current one (also used by the Bazel toolchain).
-        node-version: [22, 24]
+        # Minimum supported Node.js version and the current LTS (also used by the Bazel toolchain).
+        node-version: ["22.12.0", 24]
     permissions:
       contents: read
     steps:
@@ -144,3 +144,41 @@ jobs:
       - name: Run Windows smoke tests in cmd.exe
         run: |
           node dist/smoke/smoke_test_bundle.js --shell cmd --core-tarball dist/core/package.tar.gz
+
+  test-unsupported-node:
+    name: CLI unsupported Node check (Linux, Node 20.18.3)
+    needs: build-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20.18.3"
+
+      - name: Download CLI tarball
+        uses: actions/download-artifact@cc203385981b70ca67e1cc392babf9cc229d5806 # v4.1.9
+        with:
+          name: dataform-cli-tarball
+          path: dist/cli
+
+      - name: Verify @dataform/cli fails clearly on Node 20.18.3
+        run: |
+          npm install -g --engine-strict=false dist/cli/package.tar.gz
+          set +e
+          output=$(dataform --help 2>&1)
+          status=$?
+          set -e
+          echo "$output"
+          if [ "$status" -eq 0 ]; then
+            echo "Expected dataform to exit non-zero on Node 20.18.3"
+            exit 1
+          fi
+          echo "$output" | grep -q "22.12.0"
+          echo "$output" | grep -q "20.18.3"
+          if echo "$output" | grep -q "ERR_REQUIRE_ESM"; then
+            echo "Unexpected ERR_REQUIRE_ESM failure before Node version check"
+            exit 1
+          fi

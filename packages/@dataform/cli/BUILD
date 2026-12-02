@@ -76,9 +76,19 @@ pkg_bundle(
     ],
 )
 
+genrule(
+    name = "bundle_with_node_check",
+    srcs = [
+        "node_version_guard.js",
+        ":bundle_no_license",
+    ],
+    outs = ["bundle_guarded.js"],
+    cmd = "cat $(location node_version_guard.js) $(location :bundle_no_license) > $(location bundle_guarded.js)",
+)
+
 add_license_header_to_file(
     name = "bundle",
-    from_file = ":bundle_no_license",
+    from_file = ":bundle_with_node_check",
     to_file = "bundle.js",
     use_shebang = True,
 )
