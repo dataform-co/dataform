@@ -225,6 +225,20 @@ Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
 
+### Automated Version Bumps
+
+Merging a change of `DF_VERSION` in `version.bzl` to `main` publishes the npm packages. Every week a scheduled Cloud Build trigger runs `cloudbuild-version.yaml` (`scripts/create_version_bump_pr`), which opens a PR titled `chore: bump DF_VERSION from X to Y (automated)` from the branch `npm_version_<version>` that increases the patch version:
+
+- If `main` has no commits since the last change of `version.bzl`, there is nothing to release and no PR is opened.
+- If an automated bump PR for the next version is already open, it is kept and its branch is brought up to date with `main`. If it changes anything other than `version.bzl`, the job disables auto-merge on it and leaves it alone.
+- Automated bump PRs for any other version (for example after a manual version bump was merged) are closed and their branches are deleted.
+
+To release, check that the PR only changes the version in `version.bzl` and approve it. Auto-merge is normally already enabled (the job logs a warning if it couldn't enable it), so GitHub merges the PR once the required checks pass and its branch is up to date with `main`. If `main` moves ahead before that, update the branch or wait for the next run of the job. To release at any other time, or to bump the minor or major version, open a version bump PR by hand.
+
+To hold a release, don't approve the PR. Turning auto-merge off or closing the PR doesn't hold it: the next run enables auto-merge again or opens a new PR. Don't push other changes to an `npm_version_<version>` branch, since the job resets such a branch when no open PR uses it.
+
+The trigger sets the GitHub account that owns these PRs in the `_GITHUB_USER` and `_GITHUB_EMAIL` substitutions. Run it with `_DRY_RUN=true` to only log what the job would do.
+
 ## Windows Support
 
 The Dataform CLI is supported on Windows 10 and 11 in both **Command Prompt (`cmd.exe`)** and **PowerShell**.
