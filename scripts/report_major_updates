@@ -13,8 +13,8 @@ plan each upgrade as a separate change:
   - direct npm dependencies (package.json), from the npm registry. @types/node
     is compared with the Node.js toolchain major instead of its latest version.
 
-Lookups that fail are listed in the report instead of failing the script: an
-incomplete report is better than none.
+Versions in use that can't be read and lookups that fail are listed in the
+report instead of failing the script: an incomplete report is better than none.
 
 Usage:
   ./scripts/report_major_updates [--output FILE]
@@ -119,17 +119,53 @@ def eol_note(eol, cycle):
     return ""
 
 
-def toolchain_majors(module, bazel_version, sources, errors):
+def pnpm_in_use(module, package_json):
+    """The pnpm version: pnpm_version in MODULE.bazel, or "packageManager" in
+    package.json when MODULE.bazel reads it from there (pnpm_version_from)."""
+    if "pnpm_version_from" in module:
+        return toolchain.package_manager_version(package_json)
+    return toolchain.pnpm_version(module)
+
+
+def toolchain_versions(module, package_json, bazel_version, errors):
+    """{name: (major, minor, patch) or None} of the toolchain in use. A version
+    that can't be read is recorded in errors, so that format changes show up in
+    the report instead of silently dropping a row."""
+    found = {
+        "Bazel": (bazel_version, BAZEL_VERSION_FILE),
+        "Node.js": (toolchain.node_version(module), "node.toolchain(node_version) in MODULE.bazel"),
+        "pnpm": (pnpm_in_use(module, package_json),
+                 "the pnpm version in MODULE.bazel or package.json"),
+    }
+    versions = {}
+    for name, (text, where) in found.items():
+        versions[name] = parse_version(text or "")
+        if not versions[name]:
+            errors.append("%s version in use: can't read %s (got %r)" % (name, where, text))
+    return versions
+
+
+def is_lts(entry, today):
+    """endoflife.date sets "lts" to the LTS start date as soon as a cycle is
+    released, so a date in the future isn't LTS yet."""
+    lts = entry.get("lts")
+    return lts is True or (isinstance(lts, str) and lts <= today)
+
+
+def toolchain_majors(versions, sources, errors, today):
     """Rows (name, in use, newest in this major, newest major, note) for the
-    toolchain components that have a newer version."""
+    toolchain components that have a newer version. For the components that
+    are updated automatically within their major, only a newer major counts
+    (the newest release of the current major is proposed after a cooldown)."""
     rows = []
     auto = "updated automatically within the major"
     components = [
-        ("Bazel", "bazel", parse_version(bazel_version or ""), False, ""),
-        ("Node.js", "nodejs", parse_version(toolchain.node_version(module) or ""), True, auto),
-        ("pnpm", "pnpm", parse_version(toolchain.pnpm_version(module) or ""), False, auto),
+        ("Bazel", "bazel", False, ""),
+        ("Node.js", "nodejs", True, auto),
+        ("pnpm", "pnpm", False, auto),
     ]
-    for name, product, current, lts_only, extra in components:
+    for name, product, lts_only, extra in components:
+        current = versions.get(name)
         if not current:
             continue
         try:
@@ -139,11 +175,11 @@ def toolchain_majors(module, bazel_version, sources, errors):
             continue
         same = parse_version((eol.get(str(current[0])) or {}).get("latest") or "")
         latest = [parse_version(e.get("latest") or "") for e in eol.values()
-                  if e.get("lts") or not lts_only]
+                  if not lts_only or is_lts(e, today)]
         newest = max((v for v in latest if v), default=None)
         same = same if same and same > current else None
         newest = newest if newest and newest[0] > current[0] else None
-        if same or newest:
+        if newest or (same and not extra):
             note = "; ".join(n for n in (eol_note(eol, current[0]), extra) if n)
             rows.append((name + (" (LTS)" if lts_only else ""), fmt(current),
                          fmt(same) if same else "", fmt(newest) if newest else "", note))
@@ -232,8 +268,9 @@ def render(toolchain_rows, module_rows, npm_rows, errors, now):
 
 def report(module, package_json, bazel_version, sources, now):
     errors = []
-    node = parse_version(toolchain.node_version(module) or "")
-    return render(toolchain_majors(module, bazel_version, sources, errors),
+    versions = toolchain_versions(module, package_json, bazel_version, errors)
+    node = versions["Node.js"]
+    return render(toolchain_majors(versions, sources, errors, now.date().isoformat()),
                   bazel_module_majors(module, sources, errors),
                   npm_majors(package_json, node[0] if node else None, sources, errors),
                   errors, now)
@@ -251,7 +288,8 @@ def main():
                   datetime.datetime.now(datetime.timezone.utc))
     if args.output:
         toolchain.write(args.output, text)
-    sys.stdout.write(text)
+    else:
+        sys.stdout.write(text)
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ jobs:
 
       - name: Write the report
         run: |
-          ./scripts/report_major_updates --output "${RUNNER_TEMP}/report.md" > /dev/null
+          ./scripts/report_major_updates --output "${RUNNER_TEMP}/report.md"
           cat "${RUNNER_TEMP}/report.md" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Create or update the issue
@@ -59,7 +59,7 @@ jobs:
           gh label create "${LABEL}" --color 5319e7 \
             --description "Major versions of dependencies newer than the ones in use" 2>/dev/null || true
           existing="$(gh issue list --label "${LABEL}" --state open --author app/github-actions \
-            --json number,body --jq 'map(select(.body | contains(env.MARKER))) | .[0].number // empty')"
+            --json number,body --jq 'map(select((.body // "") | contains(env.MARKER))) | .[0].number // empty')"
           if [[ -n "${existing}" ]]; then
             gh issue edit "${existing}" --title "${title}" --body-file "${RUNNER_TEMP}/report.md"
           else

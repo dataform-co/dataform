@@ -32,6 +32,7 @@ pnpm.pnpm(pnpm_version = "9.7.1")
 '''
 
 PACKAGE_JSON = '''{
+  "packageManager": "pnpm@9.7.1",
   "dependencies": {"yargs": "^16.2.0", "chokidar": "^4.0.3", "local": "file:../x"},
   "devDependencies": {"@types/node": "^16.16.0", "typescript": "5.5.4"}
 }'''
@@ -74,11 +75,14 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(tool.spec_version("file:../x"))
 
 
+VERSIONS = {"Bazel": (7, 3, 2), "Node.js": (24, 13, 0), "pnpm": (9, 7, 1)}
+
+
 class ToolchainTest(unittest.TestCase):
 
-    def rows(self, **kwargs):
+    def rows(self, versions=VERSIONS, today="2026-12-01", **kwargs):
         errors = []
-        return tool.toolchain_majors(MODULE, "7.3.2", sources(**kwargs), errors), errors
+        return tool.toolchain_majors(versions, sources(**kwargs), errors, today), errors
 
     def test_rows(self):
         rows, errors = self.rows()
@@ -92,10 +96,53 @@ class ToolchainTest(unittest.TestCase):
              "end of life 2026-04-30; updated automatically within the major"),
         ])
 
+    def test_future_lts_date_is_not_lts_yet(self):
+        # In June 26.x is released but its LTS starts in October: Node.js 24
+        # is on the newest LTS line, and its newer patch is proposed by the
+        # Toolchain updates workflow, so there's no row.
+        rows, _ = self.rows(today="2026-06-01")
+        self.assertNotIn("Node.js (LTS)", [r[0] for r in rows])
+
+    def test_auto_updated_patch_only_is_not_reported(self):
+        versions = dict(VERSIONS, pnpm=(12, 19, 0))
+        rows, _ = self.rows(versions=versions)
+        self.assertNotIn("pnpm", [r[0] for r in rows])
+
+    def test_bazel_patch_only_is_reported(self):
+        rows, _ = self.rows(versions=dict(VERSIONS, Bazel=(9, 1, 0)))
+        self.assertIn(("Bazel", "9.1.0", "9.3.3", "", "end of life 2028-12-31"), rows)
+
     def test_lookup_error_is_reported(self):
         rows, errors = self.rows(fail=("nodejs",))
         self.assertEqual([r[0] for r in rows], ["Bazel", "pnpm"])
         self.assertIn("Node.js end-of-life data", errors[0])
+
+
+class VersionsTest(unittest.TestCase):
+
+    def test_versions(self):
+        errors = []
+        versions = tool.toolchain_versions(MODULE, PACKAGE_JSON, "7.3.2", errors)
+        self.assertEqual(versions, VERSIONS)
+        self.assertEqual(errors, [])
+
+    def test_unreadable_versions_are_reported(self):
+        errors = []
+        module = MODULE.replace('node_version = "24.13.0"', 'node_version = NODE')
+        versions = tool.toolchain_versions(module, PACKAGE_JSON, None, errors)
+        self.assertIsNone(versions["Bazel"])
+        self.assertIsNone(versions["Node.js"])
+        self.assertEqual(len(errors), 2)
+        self.assertIn(".bazelversion", errors[0])
+        self.assertIn("node_version", errors[1])
+
+    def test_pnpm_version_from_package_json(self):
+        module = MODULE.replace('pnpm_version = "9.7.1"', 'pnpm_version_from = "//:package.json"')
+        package_json = '{"packageManager": "pnpm@12.19.0"}'
+        errors = []
+        versions = tool.toolchain_versions(module, package_json, "7.3.2", errors)
+        self.assertEqual(versions["pnpm"], (12, 19, 0))
+        self.assertEqual(errors, [])
 
 
 class ModulesAndNpmTest(unittest.TestCase):
@@ -147,6 +194,11 @@ class ReportTest(unittest.TestCase):
     def test_report_lists_errors(self):
         text = tool.report(MODULE, PACKAGE_JSON, "7.3.2", sources(fail=("yargs", "bazel")), NOW)
         self.assertIn("Couldn't check 2 item(s)", text)
+
+    def test_report_lists_unreadable_versions(self):
+        text = tool.report(MODULE, PACKAGE_JSON, None, sources(), NOW)
+        self.assertIn("Couldn't check 1 item(s)", text)
+        self.assertIn("Bazel version in use", text)
 
     def test_nothing_to_report(self):
         self.assertIn("newest major", tool.render([], [], [], [], NOW))
