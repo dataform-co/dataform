@@ -2,7 +2,7 @@ import { verifyObjectMatchesProto, VerifyProtoErrorBehaviour } from "df/common/p
 import {
   ActionBuilder,
   ILegacyBigQueryOptions,
-  LegacyConfigConverter,
+  ILegacyTableAssertions,
   TableType,
 } from "df/core/actions";
 import { IncrementalTable } from "df/core/actions/incremental_table";
@@ -196,10 +196,13 @@ export class View extends ActionBuilder<dataform.Table> {
     if (config.dataset) {
       this.schema(config.dataset);
     }
-    // Must run before `this.assertions(...)` so built-in assertions inherit the resolved `jobLabels`.
+    // Must run before `this.generateInlineAssertions(...)` so built-in assertions inherit the resolved `jobLabels`.
     setActionJobLabels(this.proto, config.jobLabels, this.session);
     if (config.assertions) {
-      this.assertions(dataform.ActionConfig.TableAssertionsConfig.create(config.assertions));
+      this.generateInlineAssertions(
+        dataform.ActionConfig.TableAssertionsConfig.create(config.assertions),
+        this.proto,
+      );
     }
     if (config.materialized) {
       this.materialized(config.materialized);
@@ -482,13 +485,14 @@ export class View extends ActionBuilder<dataform.Table> {
    * [ViewConfig.assertions](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets in-line assertions for this view.
-   *
-   * <!-- Note: this both applies in-line assertions, and acts as a method available via the JS API.
-   * Usage of it via the JS API is deprecated, but the way it applies in-line assertions is still
-   * needed -->
    */
-  public assertions(tableAssertionsConfig: dataform.ActionConfig.TableAssertionsConfig): View {
-    this.generateInlineAssertions(tableAssertionsConfig, this.proto);
+  public assertions(
+    tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
+  ): View {
+    this.generateInlineAssertions(
+      this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
+      this.proto,
+    );
     return this;
   }
 
@@ -629,8 +633,6 @@ export class View extends ActionBuilder<dataform.Table> {
     if (unverifiedConfig.columns) {
       unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(unverifiedConfig.columns);
     }
-    unverifiedConfig =
-      LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
     if (unverifiedConfig?.bigquery) {
       checkExcessProperties(
         (e: Error) => {

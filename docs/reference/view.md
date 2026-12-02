@@ -71,22 +71,18 @@ This is where `query` comes from.
 
 ### assertions
 
-▸ **assertions**(`tableAssertionsConfig`: `dataform.ActionConfig.TableAssertionsConfig`): [View](view.md)
+▸ **assertions**(`tableAssertionsConfig`: `dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions`): [View](view.md)
 
 **`deprecated`** Deprecated in favor of
 [ViewConfig.assertions](configs.md#dataform-ActionConfig-ViewConfig).
 
 Sets in-line assertions for this view.
 
-<!-- Note: this both applies in-line assertions, and acts as a method available via the JS API.
-Usage of it via the JS API is deprecated, but the way it applies in-line assertions is still
-needed -->
-
 **Parameters:**
 
-| Name                    | Type                                          |
-| ----------------------- | --------------------------------------------- |
-| `tableAssertionsConfig` | `dataform.ActionConfig.TableAssertionsConfig` |
+| Name                    | Type                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `tableAssertionsConfig` | <code>dataform.ActionConfig.ITableAssertionsConfig &#124; ILegacyTableAssertions</code> |
 
 **Returns:** [View](view.md)
 

@@ -666,6 +666,81 @@ assert("customDataset_name_assertions_rowConditions", {
       });
     });
 
+    test(`${tableType} chained .assertions() supports legacy uniqueKeys, uniqueKey, and nonNull shapes`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("with_unique_keys", { type: "${tableType}" })
+  .assertions({ uniqueKeys: [["id"], ["idv2"]] })
+  .query("SELECT 1 AS id, 2 AS idv2");
+
+publish("with_string_fields", { type: "${tableType}" })
+  .assertions({ uniqueKey: "id", nonNull: "idv2" })
+  .query("SELECT 1 AS id, 2 AS idv2");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      const assertionsByName = new Map(
+        result.compile.compiledGraph.assertions.map((a) => [a.target.name, a.query]),
+      );
+      expect(assertionsByName.get("defaultDataset_with_unique_keys_assertions_uniqueKey_0"))
+        .equals(`
+SELECT
+  *
+FROM (
+  SELECT
+    id,
+    COUNT(1) AS index_row_count
+  FROM \`defaultProject.defaultDataset.with_unique_keys\`
+  GROUP BY id
+  ) AS data
+WHERE index_row_count > 1
+`);
+      expect(assertionsByName.get("defaultDataset_with_unique_keys_assertions_uniqueKey_1"))
+        .equals(`
+SELECT
+  *
+FROM (
+  SELECT
+    idv2,
+    COUNT(1) AS index_row_count
+  FROM \`defaultProject.defaultDataset.with_unique_keys\`
+  GROUP BY idv2
+  ) AS data
+WHERE index_row_count > 1
+`);
+      expect(assertionsByName.get("defaultDataset_with_string_fields_assertions_uniqueKey_0"))
+        .equals(`
+SELECT
+  *
+FROM (
+  SELECT
+    id,
+    COUNT(1) AS index_row_count
+  FROM \`defaultProject.defaultDataset.with_string_fields\`
+  GROUP BY id
+  ) AS data
+WHERE index_row_count > 1
+`);
+      expect(assertionsByName.get("defaultDataset_with_string_fields_assertions_rowConditions"))
+        .equals(`
+SELECT
+  'idv2 IS NOT NULL' AS failing_row_condition,
+  *
+FROM \`defaultProject.defaultDataset.with_string_fields\`
+WHERE NOT (idv2 IS NOT NULL)
+`);
+    });
+
     [
       { projectKey: "database", datasetKey: "schema" },
       { projectKey: "project", datasetKey: "dataset" },
