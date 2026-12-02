@@ -25,6 +25,12 @@ updates:
       # Keep @types/node at the major of the Node.js toolchain in MODULE.bazel.
       - dependency-name: "@types/node"
         versions: [">=25"]
+      # google-gax 5.x (used by @google-cloud/dataplex and @google-cloud/lineage)
+      # pins google-auth-library to exactly 10.5.0. Another version adds a second
+      # copy whose AuthClient type doesn't match, and the TypeScript build fails.
+      # Remove this once those packages are on google-gax 6 (their next majors).
+      - dependency-name: "google-auth-library"
+        versions: [">10.5.0"]
     groups:
       npm-security-updates:
         applies-to: security-updates
@@ -37,12 +43,24 @@ updates:
         dependency-type: "development"
         update-types: ["minor", "patch"]
 
-  # Bazel modules (MODULE.bazel) aren't updated by Dependabot yet: it refreshes
-  # MODULE.bazel.lock with `bazel mod tidy`, which fails with the current rules
-  # (the npm extension of aspect_rules_js 2.0.1 requires ~/.npmrc because of
-  # use_home_npmrc, and an unused extension of aspect_rules_rollup 2.0.0 is
-  # broken). Add the "bazel" ecosystem back once the rules are upgraded (#2527);
-  # `bazel mod tidy` works there without ~/.npmrc.
+  # Bazel modules (bazel_dep in MODULE.bazel, with MODULE.bazel.lock): minor
+  # and patch versions in one PR. Node.js and pnpm are updated by the Toolchain
+  # updates workflow, and Bazel itself by hand.
+  - package-ecosystem: "bazel"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "02:00"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      bazel-modules:
+        patterns:
+          - "*"
+        update-types: ["minor", "patch"]
 
   # GitHub Actions used by the workflows (pinned to commit SHAs).
   - package-ecosystem: "github-actions"
