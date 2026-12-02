@@ -79,7 +79,12 @@ jobs:
         run: |
           set -euo pipefail
           title="Update vulnerable npm dependencies"
-          existing="$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          # Only this repo's PR opened by the App (not one from a fork with the
+          # same branch name).
+          existing="$(APP_AUTHOR="app/${APP_SLUG}" gh pr list --head "${BRANCH}" --state open \
+            --json number,author,isCrossRepository \
+            --jq 'map(select((.isCrossRepository | not) and .author.login == env.APP_AUTHOR))
+                  | .[0].number // empty')"
 
           if git diff --quiet -- package.json pnpm-lock.yaml; then
             echo "No updates."
@@ -98,6 +103,30 @@ jobs:
             echo "The PR is up to date; only updating its description."
             gh pr edit "${existing}" --body-file "${RUNNER_TEMP}/summary.md"
             exit 0
+          fi
+
+          # Don't change a PR that is already approved at its current commit:
+          # the reviewer approved these versions, and newer ones would only
+          # dismiss the approval. They follow in a new PR after this one is
+          # merged.
+          # Only the latest review of each user with write access counts (anyone
+          # can review on a public repo), as in branch protection.
+          if [[ -n "${existing}" ]]; then
+            approved="$(gh api graphql -F number="${existing}" \
+              -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -f query='
+                query($owner: String!, $name: String!, $number: Int!) {
+                  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                    headRefOid
+                    latestOpinionatedReviews(first: 100) {
+                      nodes { state authorCanPushToRepository commit { oid } } } } } }' \
+              --jq '.data.repository.pullRequest | .headRefOid as $head
+                | [.latestOpinionatedReviews.nodes[] | select(.authorCanPushToRepository)]
+                | select(any(.state == "APPROVED" and .commit.oid == $head)
+                         and all(.state != "CHANGES_REQUESTED")) | $head')"
+            if [[ -n "${approved}" ]]; then
+              echo "The PR is approved at ${approved}; not updating it until it's merged."
+              exit 0
+            fi
           fi
 
           # Commit as the GitHub App's bot user.

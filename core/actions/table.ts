@@ -3,6 +3,7 @@ import {
   ActionBuilder,
   checkConfigAdditionalOptionsOverlap,
   ILegacyBigQueryOptions,
+  ILegacyTableAssertions,
   ILegacyTableConfig,
   LegacyConfigConverter,
   TableType,
@@ -203,10 +204,12 @@ export class Table extends ActionBuilder<dataform.Table> {
         ),
       );
     }
-    // Must run before `this.assertions(...)` so built-in assertions inherit the resolved `jobLabels`.
+    // Must run before `this.applyInlineAssertions(...)` so built-in assertions inherit the resolved `jobLabels`.
     setActionJobLabels(this.proto, config.jobLabels, this.session);
     if (config.assertions) {
-      this.assertions(dataform.ActionConfig.TableAssertionsConfig.create(config.assertions));
+      this.applyInlineAssertions(
+        dataform.ActionConfig.TableAssertionsConfig.create(config.assertions),
+      );
     }
     if (config.preOperations) {
       this.preOps(config.preOperations);
@@ -523,12 +526,18 @@ export class Table extends ActionBuilder<dataform.Table> {
    * [TableConfig.assertions](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets in-line assertions for this table.
-   *
-   * <!-- Note: this both applies in-line assertions, and acts as a method available via the JS API.
-   * Usage of it via the JS API is deprecated, but the way it applies in-line assertions is still
-   * needed -->
    */
-  public assertions(tableAssertionsConfig: dataform.ActionConfig.TableAssertionsConfig): Table {
+  public assertions(
+    tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
+  ): Table {
+    return this.applyInlineAssertions(
+      this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
+    );
+  }
+
+  private applyInlineAssertions(
+    tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig,
+  ): Table {
     if (this.isLakehouseTarget) {
       this.session.compileError(
         new Error("Inline assertions are not supported for Lakehouse (4-part) targets"),
@@ -690,8 +699,6 @@ export class Table extends ActionBuilder<dataform.Table> {
       unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(unverifiedConfig.columns);
     }
 
-    unverifiedConfig =
-      LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
     unverifiedConfig =
       LegacyConfigConverter.insertLegacyBigQueryOptionsToConfigProto(unverifiedConfig);
     if (unverifiedConfig.bigquery) {
