@@ -15,8 +15,9 @@ versions that the Bazel build downloads itself. This script updates:
     only knows the integrity of the pnpm versions that existed when it was
     released.
 
-Major versions are never updated. Bazel itself isn't updated either: the Cloud
-Build image (gcr.io/cloud-builders/bazel) only exists for a few Bazel versions.
+Major versions are never updated. Bazel itself isn't updated yet: .bazelversion
+and the gcr.io/bazel-public/bazel image tags in the cloudbuild*.yaml files have
+to change together, which is left for a follow-up.
 
 If a lookup fails (network error, unexpected data, invalid integrity), the
 script prints the errors and exits with 1 without changing any files, so that

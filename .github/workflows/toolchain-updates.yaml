@@ -61,9 +61,10 @@ jobs:
       - name: Setup Bazelisk
         uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
 
-      # `bazel mod deps` fails on an unused module extension of
-      # aspect_rules_rollup, so the lockfile is refreshed by loading all targets.
-      # MODULE.bazel sets `use_home_npmrc = True`, which requires ~/.npmrc.
+      # Refreshes the lockfile by loading all targets (without building them),
+      # then checks that it's complete. MODULE.bazel sets
+      # `use_home_npmrc = True`; the empty ~/.npmrc keeps the npm extension
+      # independent of whether the runner has one.
       - name: Refresh MODULE.bazel.lock
         run: |
           if git diff --quiet -- MODULE.bazel; then
