@@ -156,6 +156,8 @@ Inside the SQL body and operation blocks of a `.sqlx` file (or via the `ctx` arg
 | `incremental` | `incremental()` | Returns `true` when compiling the incremental update query of an `incremental` table, or `false` when compiling its initial/full-refresh query (`table`, `incremental`, `view`, `dataPreparation`). |
 <!-- END GENERATED: sqlx-context-functions -->
 
+`ref()` and `resolve()` match actions and declarations compiled in the **same repository** case-sensitively at compile time (they do not query BigQuery). Omitted `database` or `schema` arguments match any project or dataset in the repository rather than defaulting to `defaultProject` or `defaultDataset`. Compilation fails with `Could not resolve` if zero actions match, or `Ambiguous Action name` if multiple actions match.
+
 ---
 
 ## Action Types Reference
@@ -420,7 +422,7 @@ Inside `definitions/**/*.js` files (and `js {}` blocks in `.sqlx` files), Datafo
 | `publish` | `publish(name, queryOrConfig?)` | Creates a `table`, `view` (default if `type` is omitted), or `incremental` action. Returns a `Table`, `View`, or `IncrementalTable` builder (`.query(ctx => ...)`). |
 | `operate` | `operate(name, queriesOrConfig?)` | Creates an `operations` action. Returns an `Operation` builder (`.queries(ctx => ...)`). |
 | `assert` | `assert(name, queryOrConfig?)` | Creates an `assertion` action. Returns an `Assertion` builder (`.query(ctx => ...)`). |
-| `declare` | `declare(config)` | Declares an external data source (`{ database?, schema?, name, description?, columns? }`). |
+| `declare` | `declare(config)` | Declares an external data source (`{ database?, schema?, name, description?, columns?, tags? }`, or `project?` / `dataset?` aliases). |
 | `test` | `test(name)` | Creates a unit test action (`.dataset(target).input(refName, sql).expect(sql)`). |
 | `notebook` | `notebook(config)` | Creates a `Notebook` action (`{ name?, filename, location?, project?, dependencyTargets?, tags?, disabled?, description? }`). |
 | `getContents` | `getContents(relativeMdPath)` | Reads a `.md` file inside the project directory (resolved relative to the caller file) and returns its contents as a string for `description` fields. |

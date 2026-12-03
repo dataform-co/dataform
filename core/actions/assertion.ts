@@ -67,7 +67,7 @@ export type JitAssertionResult = string | { query: string };
  * # definitions/actions.yaml
  * actions:
  * - assertion:
- *   filename: name.sql
+ *     filename: name.sql
  * ```
  *
  * ```sql
