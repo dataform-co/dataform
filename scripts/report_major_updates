@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Reports major versions that are newer than the ones in use.
+
+Majors are never updated automatically (Dependabot and the Toolchain updates
+workflow only propose minor and patch versions), so this script lists them, to
+plan each upgrade as a separate change:
+
+  - toolchain: Bazel (.bazelversion), Node.js and pnpm (MODULE.bazel), with the
+    newest version of the current major, the newest major (for Node.js, the
+    newest LTS line) and the end-of-life date of the current major, from
+    endoflife.date;
+  - Bazel modules (bazel_dep in MODULE.bazel), from the Bazel Central Registry;
+  - direct npm dependencies (package.json), from the npm registry. @types/node
+    is compared with the Node.js toolchain major instead of its latest version.
+
+Versions in use that can't be read and lookups that fail are listed in the
+report instead of failing the script: an incomplete report is better than none.
+
+Usage:
+  ./scripts/report_major_updates [--output FILE]
+
+Writes the report (markdown, for the "Major updates available" issue) to
+--output, or to stdout.
+"""
+
+import argparse
+import concurrent.futures
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+import urllib.parse
+
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader(
+    "update_toolchain_versions", os.path.join(SCRIPTS, "update_toolchain_versions"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+toolchain = importlib.util.module_from_spec(_spec)
+_loader.exec_module(toolchain)
+
+parse_version, major_line, fmt = toolchain.parse_version, toolchain.major_line, toolchain.fmt
+FETCH_ERRORS = toolchain.FETCH_ERRORS
+
+BAZEL_VERSION_FILE = ".bazelversion"
+BCR_METADATA = "https://bcr.bazel.build/modules/%s/metadata.json"
+EOL_API = "https://endoflife.date/api/%s.json"
+MARKER = "<!-- report-major-updates -->"
+BAZEL_DEP = re.compile(r'bazel_dep\(\s*name\s*=\s*"([^"]+)"\s*,\s*version\s*=\s*"([^"]+)"')
+
+
+# --- Parsing -------------------------------------------------------------------
+
+def parse_loose_version(text):
+    """Returns a tuple of numbers for versions like "27.3", "0.0.10" or
+    "36.1.bcr.1" (BCR patch suffix ignored), or None for pre-releases."""
+    text = re.sub(r"\.bcr\.\d+$", "", text.strip())
+    if not re.fullmatch(r"\d+(\.\d+)*", text):
+        return None
+    return tuple(int(n) for n in text.split("."))
+
+
+def spec_version(spec):
+    """Returns the lowest version a range like "^1.2.3", "~1.2" or "1.2.3"
+    allows, or None for anything else (URLs, tags, workspace:, ...)."""
+    match = re.fullmatch(r"[\^~]?(\d+)(?:\.(\d+))?(?:\.(\d+))?", spec.strip())
+    if not match:
+        return None
+    return tuple(int(n or 0) for n in match.groups())
+
+
+def bazel_deps(module):
+    return BAZEL_DEP.findall(module)
+
+
+def npm_dependencies(package_json):
+    """Returns (name, spec) of the direct dependencies in package.json."""
+    data = json.loads(package_json)
+    deps = []
+    for field in ("dependencies", "devDependencies"):
+        deps.extend((data.get(field) or {}).items())
+    return deps
+
+
+# --- Data sources (injectable for tests) ---------------------------------------
+
+def end_of_life(product):
+    """Returns {cycle: entry} from endoflife.date."""
+    return {str(entry["cycle"]): entry for entry in toolchain.fetch_json(EOL_API % product)}
+
+
+def bcr_versions(name):
+    """The versions of a module in the Bazel Central Registry, without the
+    yanked ones (they stay in "versions", e.g. protobuf 36.0)."""
+    data = toolchain.fetch_json(BCR_METADATA % name)
+    yanked = data.get("yanked_versions") or {}
+    return [v for v in data["versions"] if v not in yanked]
+
+
+def npm_latest(name):
+    """The version of the npm "latest" dist-tag (from the small dist-tags
+    endpoint: full package documents can be tens of megabytes)."""
+    url = toolchain.NPM_REGISTRY + "-/package/%s/dist-tags" % urllib.parse.quote(name, safe="@")
+    return toolchain.fetch_json(url)["latest"]
+
+
+class Sources:
+    def __init__(self, eol=end_of_life, bcr=bcr_versions, npm=npm_latest):
+        self.eol, self.bcr, self.npm = eol, bcr, npm
+
+
+# --- Report rows ---------------------------------------------------------------
+
+def eol_note(eol, cycle):
+    value = (eol.get(str(cycle)) or {}).get("eol")
+    if value is True:
+        return "end of life"
+    if value:
+        return "end of life %s" % value
+    return ""
+
+
+def pnpm_in_use(module, package_json):
+    """The pnpm version: pnpm_version in MODULE.bazel, or "packageManager" in
+    package.json when MODULE.bazel reads it from there (pnpm_version_from)."""
+    call = toolchain.PNPM_CALL.search(module)
+    if call and re.search(r"\bpnpm_version_from\b", call.group("args")):
+        version = toolchain.package_manager_version(package_json)
+        # "pnpm@x.y.z+sha512.<hash>": drop the hash, as update_vulnerable_deps.
+        return version.split("+")[0] if version else None
+    return toolchain.pnpm_version(module)
+
+
+def toolchain_versions(module, package_json, bazel_version, errors):
+    """{name: (major, minor, patch) or None} of the toolchain in use. A version
+    that can't be read is recorded in errors, so that format changes show up in
+    the report instead of silently dropping a row."""
+    found = {
+        "Bazel": (bazel_version, BAZEL_VERSION_FILE),
+        "Node.js": (toolchain.node_version(module), "node.toolchain(node_version) in MODULE.bazel"),
+        "pnpm": (pnpm_in_use(module, package_json),
+                 "the pnpm version in MODULE.bazel or package.json"),
+    }
+    versions = {}
+    for name, (text, where) in found.items():
+        versions[name] = parse_version(text or "")
+        if not versions[name]:
+            errors.append("%s version in use: can't read %s (got %r)" % (name, where, text))
+    return versions
+
+
+def is_lts(entry, today):
+    """endoflife.date sets "lts" to the LTS start date as soon as a cycle is
+    released, so a date in the future isn't LTS yet."""
+    lts = entry.get("lts")
+    return lts is True or (isinstance(lts, str) and lts <= today)
+
+
+def toolchain_majors(versions, sources, errors, today):
+    """Rows (name, in use, newest in this major, newest major, note) for the
+    toolchain components that have a newer version. For the components that
+    are updated automatically within their major, only a newer major counts
+    (the newest release of the current major is proposed after a cooldown)."""
+    rows = []
+    auto = "updated automatically within the major"
+    components = [
+        ("Bazel", "bazel", False, ""),
+        ("Node.js", "nodejs", True, auto),
+        ("pnpm", "pnpm", False, auto),
+    ]
+    for name, product, lts_only, extra in components:
+        current = versions.get(name)
+        if not current:
+            continue
+        try:
+            eol = sources.eol(product)
+        except FETCH_ERRORS as e:
+            errors.append("%s end-of-life data: %r" % (name, e))
+            continue
+        same = parse_version((eol.get(str(current[0])) or {}).get("latest") or "")
+        latest = [parse_version(e.get("latest") or "") for e in eol.values()
+                  if not lts_only or is_lts(e, today)]
+        newest = max((v for v in latest if v), default=None)
+        same = same if same and same > current else None
+        newest = newest if newest and newest[0] > current[0] else None
+        if newest or (same and not extra):
+            note = "; ".join(n for n in (eol_note(eol, current[0]), extra) if n)
+            rows.append((name + (" (LTS)" if lts_only else ""), fmt(current),
+                         fmt(same) if same else "", fmt(newest) if newest else "", note))
+    return rows
+
+
+def bazel_module_majors(module, sources, errors):
+    """Rows (name, in use, newest) of Bazel modules with a newer major."""
+    def check(dep):
+        name, version = dep
+        try:
+            versions = sources.bcr(name)
+        except FETCH_ERRORS as e:
+            errors.append("Bazel module %s: %r" % (name, e))
+            return None
+        current = parse_loose_version(version)
+        newest = max((v for v in map(parse_loose_version, versions) if v), default=None)
+        if current and newest and major_line(newest) > major_line(current):
+            return (name, version, fmt(newest))
+        return None
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        return [r for r in pool.map(check, bazel_deps(module)) if r]
+
+
+def npm_majors(package_json, node_major, sources, errors):
+    """Rows (name, in use, latest) of npm dependencies with a newer major.
+    @types/node is compared with the Node.js toolchain major, without fetching."""
+    def check(dep):
+        name, spec = dep
+        current = spec_version(spec)
+        if not current:
+            return None
+        if name == "@types/node":
+            if node_major and current[0] < node_major:
+                return (name, spec, "%d.x (the Node.js toolchain major)" % node_major)
+            return None
+        try:
+            latest = sources.npm(name)
+        except FETCH_ERRORS as e:
+            errors.append("npm package %s: %r" % (name, e))
+            return None
+        version = parse_version(latest)
+        if version and major_line(version) > major_line(current):
+            return (name, spec, latest)
+        return None
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        return sorted(r for r in pool.map(check, npm_dependencies(package_json)) if r)
+
+
+def render(toolchain_rows, module_rows, npm_rows, errors, now):
+    lines = [
+        "Major versions newer than the ones in use. They aren't updated automatically "
+        "(Dependabot and the Toolchain updates workflow only propose minor and patch versions): "
+        "plan each upgrade as a separate change. This issue is updated weekly by the Major "
+        "updates report workflow (`scripts/report_major_updates`).",
+        "",
+        "_Last updated: %s_" % now.date().isoformat(),
+        "",
+    ]
+    if toolchain_rows:
+        lines += ["### Toolchain", "",
+                  "| Toolchain | In use | Newest in this major | Newest major | Notes |",
+                  "|---|---|---|---|---|"]
+        lines += ["| %s | `%s` | %s | %s | %s |" % (name, cur, "`%s`" % same if same else "-",
+                                                    "`%s`" % new if new else "-", note or "-")
+                  for name, cur, same, new, note in toolchain_rows]
+        lines.append("")
+    if module_rows:
+        lines += ["### Bazel modules (`MODULE.bazel`)", "", "| Module | In use | Newest |",
+                  "|---|---|---|"]
+        lines += ["| `%s` | `%s` | `%s` |" % row for row in module_rows]
+        lines.append("")
+    if npm_rows:
+        lines += ["### npm (`package.json`)", "", "| Package | In use | Latest |", "|---|---|---|"]
+        lines += ["| `%s` | `%s` | `%s` |" % row for row in npm_rows]
+        lines.append("")
+    if not (toolchain_rows or module_rows or npm_rows):
+        lines += ["Everything is on the newest major version.", ""]
+    if errors:
+        lines += ["<details><summary>Couldn't check %d item(s)</summary>" % len(errors), ""]
+        lines += ["- %s" % e for e in sorted(errors)]
+        lines += ["", "</details>", ""]
+    lines.append(MARKER)
+    return "\n".join(lines) + "\n"
+
+
+def report(module, package_json, bazel_version, sources, now):
+    errors = []
+    versions = toolchain_versions(module, package_json, bazel_version, errors)
+    node = versions["Node.js"]
+    return render(toolchain_majors(versions, sources, errors, now.date().isoformat()),
+                  bazel_module_majors(module, sources, errors),
+                  npm_majors(package_json, node[0] if node else None, sources, errors),
+                  errors, now)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--output", help="Write the report here instead of stdout.")
+    args = parser.parse_args()
+    module = toolchain.read(toolchain.MODULE_BAZEL)
+    package_json = toolchain.read(toolchain.PACKAGE_JSON)
+    bazel_version = toolchain.read(BAZEL_VERSION_FILE).strip() \
+        if os.path.exists(BAZEL_VERSION_FILE) else None
+    text = report(module, package_json, bazel_version, Sources(),
+                  datetime.datetime.now(datetime.timezone.utc))
+    if args.output:
+        toolchain.write(args.output, text)
+    else:
+        sys.stdout.write(text)
+
+
+if __name__ == "__main__":
+    main()
