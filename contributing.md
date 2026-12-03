@@ -217,12 +217,27 @@ Prefer a range (for example `"^3.1.9"`) over an exact version in overrides, so l
 Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 - **Security updates:** Dependabot updates vulnerable direct dependencies, and the Security updates workflow fixes vulnerable transitive ones (`deps/security-updates`).
-- **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies, and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI. Bazel modules (`MODULE.bazel`) are updated by hand for now (see `.github/dependabot.yml`).
+- **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies and Bazel modules (`MODULE.bazel`), and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, Bazel modules, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI.
+- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates the Node.js and pnpm versions in `MODULE.bazel` and `package.json` within their current major version, and opens or updates a PR from `deps/toolchain-updates`.
 - **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand.
 
 `pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.
 
-The Dependency PR auto-merge workflow enables auto-merge on these PRs. To merge one, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). GitHub merges the PR once the checks pass. If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
+To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
+
+### Automated Version Bumps
+
+Merging a change of `DF_VERSION` in `version.bzl` to `main` publishes the npm packages. Every week a scheduled Cloud Build trigger runs `cloudbuild-version.yaml` (`scripts/create_version_bump_pr`), which opens a PR titled `chore: bump DF_VERSION from X to Y (automated)` from the branch `npm_version_<version>` that increases the patch version:
+
+- If `main` has no commits since the last change of `version.bzl`, there is nothing to release and no PR is opened.
+- If an automated bump PR for the next version is already open, it is kept and its branch is brought up to date with `main`. If it changes anything other than `version.bzl`, the job disables auto-merge on it and leaves it alone.
+- Automated bump PRs for any other version (for example after a manual version bump was merged) are closed and their branches are deleted.
+
+To release, check that the PR only changes the version in `version.bzl` and approve it. Auto-merge is normally already enabled (the job logs a warning if it couldn't enable it), so GitHub merges the PR once the required checks pass and its branch is up to date with `main`. If `main` moves ahead before that, update the branch or wait for the next run of the job. To release at any other time, or to bump the minor or major version, open a version bump PR by hand.
+
+To hold a release, don't approve the PR. Turning auto-merge off or closing the PR doesn't hold it: the next run enables auto-merge again or opens a new PR. Don't push other changes to an `npm_version_<version>` branch, since the job resets such a branch when no open PR uses it.
+
+The trigger sets the GitHub account that owns these PRs in the `_GITHUB_USER` and `_GITHUB_EMAIL` substitutions. Run it with `_DRY_RUN=true` to only log what the job would do.
 
 ## Windows Support
 
@@ -230,7 +245,7 @@ The Dataform CLI is supported on Windows 10 and 11 in both **Command Prompt (`cm
 
 ### Prerequisites & Setup
 
-- **Node.js**: Node 22+ LTS is required.
+- **Node.js**: Node 22.12+ LTS is required.
 - **Git line endings**: This repository includes a `.gitattributes` file (`* text=auto eol=lf`) that enforces LF line endings automatically without changing your global Git configuration. For user Dataform projects checked out with CRLF (`core.autocrlf=true`), `dataform format` and `dataform format --check` are CRLF-aware and normalize line endings before comparing.
 - **Symlinks & Long Paths**: If using Bazel or deep `node_modules` hierarchies on Windows, enable [Windows Developer Mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development) or enable `core.longpaths` for this repository:
   ```bash
@@ -275,8 +290,9 @@ the `dataform.cmd` launcher), which also works on Linux and macOS.
 
 ### Windows CI on GitHub Actions
 
-All pull requests run the `CLI smoke tests (Windows, Node 22)` and
-`CLI smoke tests (Windows, Node 24)` jobs on `windows-latest` via `.github/workflows/test.yaml`.
+All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)` and
+`CLI smoke tests (Windows, Node 24)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
+as well as `CLI unsupported Node check (Linux, Node 20.18.3)` on `ubuntu-latest`.
 Each installs the CLI tarball built by the Linux job and runs the smoke tests under both PowerShell
 and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
 

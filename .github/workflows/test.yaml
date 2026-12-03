@@ -18,7 +18,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout code
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -44,6 +44,15 @@ jobs:
       - name: Run dependency PR status script tests
         run: ./scripts/dependency_pr_status_test.py
 
+      - name: Run toolchain updates script tests
+        run: ./scripts/update_toolchain_versions_test.py
+
+      - name: Run dependency PR auto-merge script tests
+        run: ./scripts/bot_pr_auto_merge_test.py
+
+      - name: Run version bump PR script tests
+        run: ./scripts/create_version_bump_pr_test.py
+
   # Unit and integration tests run on Cloud Build (cloudbuild-test.yaml); this job only
   # builds the packages and the smoke test bundle that the Windows job needs.
   build-linux:
@@ -54,7 +63,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout code
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -74,19 +83,19 @@ jobs:
             //cli/tests/windows:smoke_test_bundle
 
       - name: Upload CLI tarball
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dataform-cli-tarball
           path: bazel-bin/packages/@dataform/cli/package.tar.gz
 
       - name: Upload Core tarball
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dataform-core-tarball
           path: bazel-bin/packages/@dataform/core/package.tar.gz
 
       - name: Upload Windows smoke test bundle
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-smoke-test
           path: bazel-bin/cli/tests/windows/smoke_test_bundle.js
@@ -99,30 +108,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Oldest supported Node.js LTS and the current one (also used by the Bazel toolchain).
-        node-version: [22, 24]
+        # Minimum supported Node.js version and the current LTS (also used by the Bazel toolchain).
+        node-version: ["22.12.0", 24]
     permissions:
       contents: read
     steps:
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node-version }}
 
       - name: Download CLI tarball
-        uses: actions/download-artifact@cc203385981b70ca67e1cc392babf9cc229d5806 # v4.1.9
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dataform-cli-tarball
           path: dist/cli
 
       - name: Download Core tarball
-        uses: actions/download-artifact@cc203385981b70ca67e1cc392babf9cc229d5806 # v4.1.9
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dataform-core-tarball
           path: dist/core
 
       - name: Download Windows smoke test bundle
-        uses: actions/download-artifact@cc203385981b70ca67e1cc392babf9cc229d5806 # v4.1.9
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-smoke-test
           path: dist/smoke
@@ -138,3 +147,41 @@ jobs:
       - name: Run Windows smoke tests in cmd.exe
         run: |
           node dist/smoke/smoke_test_bundle.js --shell cmd --core-tarball dist/core/package.tar.gz
+
+  test-unsupported-node:
+    name: CLI unsupported Node check (Linux, Node 20.18.3)
+    needs: build-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20.18.3"
+
+      - name: Download CLI tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dataform-cli-tarball
+          path: dist/cli
+
+      - name: Verify @dataform/cli fails clearly on Node 20.18.3
+        run: |
+          npm install -g --engine-strict=false dist/cli/package.tar.gz
+          set +e
+          output=$(dataform --help 2>&1)
+          status=$?
+          set -e
+          echo "$output"
+          if [ "$status" -eq 0 ]; then
+            echo "Expected dataform to exit non-zero on Node 20.18.3"
+            exit 1
+          fi
+          echo "$output" | grep -q "22.12.0"
+          echo "$output" | grep -q "20.18.3"
+          if echo "$output" | grep -q "ERR_REQUIRE_ESM"; then
+            echo "Unexpected ERR_REQUIRE_ESM failure before Node version check"
+            exit 1
+          fi
