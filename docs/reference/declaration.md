@@ -14,7 +14,7 @@ Declaring data sources is optional, but can be useful when you want to do the fo
 
 You can create declarations in the following ways. Available config options are defined in
 [DeclarationConfig](configs.md#dataform-ActionConfig-DeclarationConfig), and are shared across all
-the followiing ways of creating declarations.
+the following ways of creating declarations.
 
 **Using a SQLX file:**
 
@@ -31,15 +31,15 @@ config {
 ```yaml
 # definitions/actions.yaml
 actions:
-- declare:
-  name: name
+- declaration:
+    name: name
 ```
 
 **Using the Javascript API:**
 
 ```js
 // definitions/file.js
-declare("name")
+declare({ name: "name" })
 ```
 
 ## Index

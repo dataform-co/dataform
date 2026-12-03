@@ -74,7 +74,7 @@ export type JitTableResult = string | dataform.IJitTableResult;
  * # definitions/actions.yaml
  * actions:
  * - table:
- *   filename: name.sql
+ *     filename: name.sql
  * ```
  *
  * ```sql
@@ -86,7 +86,7 @@ export type JitTableResult = string | dataform.IJitTableResult;
  *
  * ```js
  * // definitions/file.js
- * table("name", { type: "table" }).query("SELECT 1 AS TEST")
+ * publish("name", { type: "table" }).query("SELECT 1 AS TEST")
  * ```
  *
  * Note: When using the Javascript API, methods in this class can be accessed by the returned value.
