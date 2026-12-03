@@ -135,13 +135,13 @@ class ApplyFixTests(unittest.TestCase):
             "pnpm", "install", "--lockfile-only",
             "--trust-lockfile", "--config.minimum-release-age=20160",
         ]])
-        _, _, _, entries = tool.read_overrides()
+        _, entries = tool.read_overrides()
         self.assertEqual(entries["fast-uri"][1], "^3.1.9")
 
     def test_tilde_and_gte_overrides_preserve_prefix(self):
         self.run_apply("lodash", "4.17.21")
         self.run_apply("semver", "7.5.4")
-        _, _, _, entries = tool.read_overrides()
+        _, entries = tool.read_overrides()
         self.assertEqual(entries["lodash"][1], "~4.17.21")
         self.assertEqual(entries["semver"][1], ">=7.5.4")
 
@@ -157,7 +157,7 @@ class ApplyFixTests(unittest.TestCase):
             "--lockfile-only", "--depth", "Infinity", "--no-save",
             "--trust-lockfile", "--config.minimum-release-age=20160",
         ]])
-        _, _, _, entries = tool.read_overrides()
+        _, entries = tool.read_overrides()
         self.assertEqual(entries["fast-uri"][1], "^3.1.7")
 
     def test_exact_override_stays_pinned_at_fix(self):
@@ -166,13 +166,28 @@ class ApplyFixTests(unittest.TestCase):
             "pnpm", "install", "--lockfile-only",
             "--trust-lockfile", "--config.minimum-release-age=20160",
         ]])
-        _, _, _, entries = tool.read_overrides()
+        _, entries = tool.read_overrides()
         self.assertEqual(entries["brace-expansion"][1], "5.0.14")
 
     def test_unsupported_overrides_raise(self):
         for name in ("compound", "ref-pkg"):
             with self.assertRaises(RuntimeError):
                 self.run_apply(name, "1.2.3")
+
+    def test_missing_overrides_block_returns_empty_and_updates(self):
+        ws = "packages:\n  - \".\"\n"
+        with open(tool.PNPM_WORKSPACE, "w") as f:
+            f.write(ws)
+        _, entries = tool.read_overrides()
+        self.assertEqual(entries, {})
+        calls = self.run_apply("minimist", "1.2.8")
+        self.assertEqual(calls, [[
+            "pnpm", "update", "minimist",
+            "--lockfile-only", "--depth", "Infinity", "--no-save",
+            "--trust-lockfile", "--config.minimum-release-age=20160",
+        ]])
+        with open(tool.PNPM_WORKSPACE) as f:
+            self.assertEqual(f.read(), ws)
 
 
 class VerifyUpdateTests(unittest.TestCase):
@@ -324,6 +339,48 @@ class MainAndSummaryTests(unittest.TestCase):
         self.assertEqual(final_pkgs["delta"], {"4.0.0"})
         with open(tool.PACKAGE_JSON) as f:
             self.assertEqual(f.read(), PACKAGE_JSON)
+
+    def test_main_catches_partial_bump_from_earlier_iteration(self):
+        with open(tool.LOCKFILE, "w") as f:
+            f.write(make_lockfile({
+                "alpha": {"1.0.0"},
+                "beta": {"2.0.0", "3.0.0"},
+            }))
+        planned = [
+            {"name": "alpha", "fix": "1.0.2", "from": "1.0.0", "vulnerable": {"1.0.0"},
+             "ids": ["GHSA-aaaa"]},
+            {"name": "beta", "fix": "2.0.5", "from": "2.0.0", "vulnerable": {"2.0.0"},
+             "ids": ["GHSA-bbbb"]},
+        ]
+
+        def fake_apply(name, fix):
+            pkgs = tool.locked_packages()
+            if name == "alpha":
+                pkgs["alpha"] = {"1.0.2"}
+                # Transitively bumps beta@2.0.0 -> 2.0.3 (still below fix 2.0.5).
+                pkgs["beta"] = {"2.0.3", "3.0.0"}
+            with open(tool.LOCKFILE, "w") as f:
+                f.write(make_lockfile(pkgs))
+
+        old_date = tool.datetime.datetime(2025, 1, 1, tzinfo=tool.datetime.timezone.utc)
+        summary_path = os.path.join(self.tmp, "summary.md")
+        with mock.patch.object(sys, "argv", ["update_vulnerable_deps", "--summary", summary_path]), \
+                mock.patch.object(tool, "advisory_fixes", return_value=({}, [])), \
+                mock.patch.object(tool, "plan_updates", return_value=(planned, [])), \
+                mock.patch.object(tool, "packages_changed_by_open_prs", return_value={}), \
+                mock.patch.object(tool, "apply_fix", side_effect=fake_apply), \
+                mock.patch.object(tool, "published", return_value=old_date), \
+                mock.patch.object(sys, "stdout", new_callable=io.StringIO), \
+                mock.patch.object(sys, "stderr", new_callable=io.StringIO):
+            tool.main()
+
+        with open(summary_path) as f:
+            summary = f.read()
+
+        self.assertIn("| `alpha` | 1.0.0 | 1.0.2 |", summary)
+        self.assertNotIn("| `beta` | 2.0.0 | 3.0.0", summary)
+        self.assertIn("| `beta` | 2.0.0 | 2.0.5 |", summary)
+        self.assertIn("locked version is still below the fixed version 2.0.5 (2.0.3 locked)", summary)
 
 
 if __name__ == "__main__":
