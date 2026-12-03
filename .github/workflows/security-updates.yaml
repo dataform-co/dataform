@@ -1,11 +1,12 @@
 name: Security updates
 
-# Updates npm dependencies affected by security advisories to fixed versions
-# released at least 14 days ago (see scripts/update_vulnerable_deps) and opens
-# or updates a PR from the deps/security-updates branch. The branch is
-# rewritten when the updates change, so don't push changes to it. The run
-# summary lists the updated packages and the vulnerable ones that are waiting,
-# changed in other PRs or need a manual update.
+# Updates npm dependencies affected by security advisories to the latest
+# compatible version (at least the fixed version) released at least 14 days ago
+# (see scripts/update_vulnerable_deps) and opens or updates a PR from the
+# deps/security-updates branch. The branch is rewritten when the updates change,
+# so don't push changes to it. The run summary lists the updated packages and
+# the vulnerable ones that are waiting, changed in other PRs or need a manual
+# update.
 #
 # The branch is pushed and the PR opened with an installation token of the
 # dataform-security-updates GitHub App (repo secrets SECURITY_UPDATES_APP_ID
