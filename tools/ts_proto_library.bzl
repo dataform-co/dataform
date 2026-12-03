@@ -1,4 +1,5 @@
 load("@aspect_rules_js//js:providers.bzl", "js_info")
+load("@com_google_protobuf//bazel/common:proto_info.bzl", "ProtoInfo")
 
 def _ts_proto_library_impl(ctx):
     # Collect all plain-text .proto source files from dependencies

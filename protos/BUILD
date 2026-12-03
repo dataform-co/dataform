@@ -1,4 +1,4 @@
-load("@rules_proto//proto:defs.bzl", "proto_library")
+load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
 load("//testing:build_test.bzl", "build_test")
 load("//tools:ts_proto_library.bzl", "ts_proto_library")
 
