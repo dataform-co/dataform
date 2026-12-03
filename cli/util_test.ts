@@ -265,6 +265,59 @@ suite("formatDatasetWarehouseState", () => {
       }),
     ).equals("(type: view -> table, last modified: 2026-11-04 14:08:23 UTC)");
   });
+
+  test("handles materialized views and non-replaceable BigQuery object types", () => {
+    expect(
+      formatDatasetWarehouseState(
+        "view",
+        {
+          type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+          lastUpdatedMillis: timestampMillis,
+        },
+        true,
+      ),
+    ).equals("(last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState(
+        "view",
+        {
+          type: dataform.TableMetadata.Type.VIEW,
+          lastUpdatedMillis: timestampMillis,
+        },
+        true,
+      ),
+    ).equals("(type: view -> materialized view, last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("table", {
+        type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(type: materialized view -> table, last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("table", {
+        type: dataform.TableMetadata.Type.EXTERNAL,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(type: external, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("view", {
+        type: dataform.TableMetadata.Type.SNAPSHOT,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(type: snapshot, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("table", {
+        type: dataform.TableMetadata.Type.UNKNOWN,
+        bigquery: { rawType: "FUTURE_TYPE" },
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(type: future_type, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
+  });
 });
 
 suite("warnAboutSetDatasetIdWithoutLocation", ({ beforeEach, afterEach }) => {

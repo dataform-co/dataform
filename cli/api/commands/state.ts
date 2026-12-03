@@ -7,13 +7,7 @@ export async function state(
 ): Promise<dataform.IWarehouseState> {
   const allTables = await Promise.all(targets.map(async (target) => dbadapter.table(target)));
 
-  // Filter out datasets that don't exist. Keep only TABLE and VIEW until ExecutionSql
-  // stops emitting type-change DROP statements based on WarehouseState.
-  const tablesWithValues = allTables.filter(
-    (table) =>
-      !!table &&
-      (table.type === dataform.TableMetadata.Type.TABLE ||
-        table.type === dataform.TableMetadata.Type.VIEW),
-  );
+  // Filter out datasets that don't exist. Keep objects of any type (including UNKNOWN = 0).
+  const tablesWithValues = allTables.filter((table) => !!table);
   return { tables: tablesWithValues };
 }

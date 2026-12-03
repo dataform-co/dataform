@@ -390,7 +390,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
             datasetAction.target,
             datasetType,
             datasetAction.tasks.length === 0,
-          )} ${formatDatasetWarehouseState(datasetType, tableMetadata)}`,
+          )} ${formatDatasetWarehouseState(datasetType, tableMetadata, datasetAction.materialized)}`,
           1,
         );
       });
