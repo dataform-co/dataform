@@ -48,6 +48,8 @@ concurrency:
 
 jobs:
   auto-merge:
+    # The script ignores this check by name (SELF_CHECK) when it looks at the
+    # PR's checks, so keep them in sync.
     name: Update auto-merge on dependency PRs
     # On PR events, only the bots' branches in this repo (the script checks the
     # PR authors too), so human PRs don't start a run or get a token.

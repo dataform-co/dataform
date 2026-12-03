@@ -28,6 +28,7 @@ Environment:
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -40,6 +41,18 @@ DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
 DEPENDABOT = "dependabot[bot]"
 # Branches of the Security updates and Toolchain updates workflows.
 BOT_BRANCHES = {"deps/security-updates", "deps/toolchain-updates"}
+# GitHub refuses to enable auto-merge on a PR that can already be merged: all
+# checks passed (CLEAN), the required ones passed but another one isn't green
+# (UNSTABLE) or there are pending hooks (HAS_HOOKS). See enable_auto_merge.
+ALREADY_MERGEABLE = re.compile(r"is in (clean|unstable|has_hooks) status", re.IGNORECASE)
+# Check conclusions that don't block a merge. "neutral" is what the CodeQL
+# summary check reports on some Dependabot PRs when the analyses didn't run on
+# that commit ("configurations not found"): no information, not a finding (new
+# alerts make it fail).
+PASSING = {"success", "neutral", "skipped"}
+# This workflow's own check: in progress while it runs, and possibly failed
+# from an earlier run.
+SELF_CHECK = "Update auto-merge on dependency PRs"
 DISMISS_MESSAGE = ("New commits were pushed after this approval; please review the new "
                    "changes and approve again.")
 
@@ -116,19 +129,65 @@ def graphql(query, **variables):
     return result["data"]
 
 
+def blocking_checks(check_runs, statuses):
+    """Returns (failing, pending) check names on a commit: the latest run of
+    each check that isn't passing (see PASSING) or hasn't finished, and the
+    commit statuses that aren't "success", ignoring this workflow's own check."""
+    latest = {}
+    for run in sorted(check_runs, key=lambda r: r["id"]):
+        if run["name"] != SELF_CHECK:
+            latest[run["name"]] = run
+    failing, pending = [], []
+    for name, run in latest.items():
+        if run["status"] != "completed":
+            pending.append(name)
+        elif run["conclusion"] not in PASSING:
+            failing.append(name)
+    for status in statuses:
+        if status["state"] == "pending":
+            pending.append(status["context"])
+        elif status["state"] != "success":
+            failing.append(status["context"])
+    return sorted(failing), sorted(pending)
+
+
+def fetch_checks(pr):
+    sha = pr["head"]["sha"]
+    runs = api("GET", "/repos/%s/commits/%s/check-runs?per_page=100" % (REPO, sha))
+    status = api("GET", "/repos/%s/commits/%s/status?per_page=100" % (REPO, sha))
+    return runs["check_runs"], status["statuses"]
+
+
 def enable_auto_merge(pr):
+    """Enables auto-merge (squash) at the approved head commit. If the PR can
+    already be merged, GitHub refuses that, so the PR is merged right away
+    instead, but only if no check failed: in the UNSTABLE state the required
+    checks passed, but another one isn't green, which may be a harmless
+    "neutral" or a real failure of a check that isn't required. GitHub's own
+    auto-merge would merge in both cases; this only merges in the first one."""
     try:
         graphql("mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: "
                 "{pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $head}) "
                 "{ clientMutationId } }", id=pr["node_id"], head=pr["head"]["sha"])
+        return
     except RuntimeError as e:
-        if "clean status" not in str(e):
+        state = ALREADY_MERGEABLE.search(str(e))
+        if not state:
             raise
-        # The PR can already be merged (approved and all checks passed), so
-        # auto-merge can't be enabled; merge it now, at the approved commit.
-        api("PUT", "/repos/%s/pulls/%d/merge" % (REPO, pr["number"]),
-            {"merge_method": "squash", "sha": pr["head"]["sha"]})
-        print("  merged")
+    if state.group(1).lower() != "clean":
+        failing, pending = blocking_checks(*fetch_checks(pr))
+        if failing:
+            print("::warning::PR #%d: approved, but not merged because these checks didn't "
+                  "pass: %s. Fix them or merge by hand." % (pr["number"], ", ".join(failing)))
+            return
+        if pending:
+            print("  not merged yet, waiting for: %s (retried on the next run)"
+                  % ", ".join(pending))
+            return
+    # Merge at the approved commit: fails if the head moved since.
+    api("PUT", "/repos/%s/pulls/%d/merge" % (REPO, pr["number"]),
+        {"merge_method": "squash", "sha": pr["head"]["sha"]})
+    print("  merged")
 
 
 def disable_auto_merge(pr):
