@@ -4,6 +4,7 @@
 Usage: ./scripts/update_toolchain_versions_test.py
 """
 
+import base64
 import datetime
 import importlib.machinery
 import importlib.util
@@ -133,6 +134,56 @@ class EditTest(unittest.TestCase):
         for integrity in ('sha512-abc"; evil()', "sha1-abc=", "", "sha512-abc==\n"):
             with self.assertRaises(ValueError, msg=integrity):
                 tool.set_pnpm_version(MODULE, "9.15.9", integrity)
+
+
+MODULE_FROM = MODULE.replace('pnpm.pnpm(pnpm_version = "9.7.1")',
+                             'pnpm.pnpm(pnpm_version_from = "//:package.json")')
+PACKAGE_JSON_HASH = PACKAGE_JSON.replace('"pnpm@9.7.1"', '"pnpm@9.7.1+sha512.abcdef"')
+
+
+class PnpmVersionFromTest(unittest.TestCase):
+
+    def test_layout(self):
+        self.assertNotEqual(MODULE_FROM, MODULE)
+        self.assertTrue(tool.uses_pnpm_version_from(MODULE_FROM))
+        self.assertFalse(tool.uses_pnpm_version_from(MODULE))
+        # A mention outside the pnpm.pnpm(...) call doesn't count.
+        self.assertFalse(tool.uses_pnpm_version_from("# pnpm_version_from = later\n" + MODULE))
+
+    def test_current_version(self):
+        self.assertEqual(tool.current_pnpm_version(MODULE_FROM, PACKAGE_JSON_HASH), "9.7.1")
+        self.assertEqual(tool.current_pnpm_version(MODULE, PACKAGE_JSON_HASH), "9.7.1")
+        self.assertIsNone(tool.current_pnpm_version(MODULE_FROM, "{}"))
+
+    def test_corepack_hash(self):
+        digest = base64.b64decode(INTEGRITY[len("sha512-"):])
+        self.assertEqual(tool.corepack_hash(INTEGRITY), "sha512." + digest.hex())
+        # aspect_rules_js converts the hex back to the npm integrity.
+        hex_part = tool.corepack_hash(INTEGRITY)[len("sha512."):]
+        self.assertEqual("sha512-" + base64.b64encode(bytes.fromhex(hex_part)).decode(), INTEGRITY)
+        with self.assertRaises(ValueError):
+            tool.corepack_hash("sha1-abc=")
+
+    def test_plan_updates(self):
+        updates, errors = tool.plan_updates(MODULE_FROM, NOW, fetch_node_releases=lambda: [],
+                                            fetch_pnpm=lambda: pnpm_doc(),
+                                            package_json=PACKAGE_JSON_HASH)
+        self.assertEqual(errors, [])
+        self.assertEqual([(u["name"], u["current"], u["new"]) for u in updates],
+                         [("pnpm", "9.7.1", "9.15.9")])
+
+    def test_missing_version_is_an_error(self):
+        _, errors = tool.plan_updates(MODULE_FROM, NOW, fetch_node_releases=lambda: [],
+                                      fetch_pnpm=lambda: pnpm_doc(), package_json="{}")
+        self.assertIn("no pnpm version", errors[0])
+
+    def test_apply_updates_only_changes_package_manager(self):
+        updates = [{"name": "pnpm", "new": "9.15.9", "integrity": INTEGRITY}]
+        module, package_json = tool.apply_updates(MODULE_FROM, PACKAGE_JSON_HASH, updates)
+        self.assertEqual(module, MODULE_FROM)
+        self.assertIn('"packageManager": "pnpm@9.15.9+%s"' % tool.corepack_hash(INTEGRITY),
+                      package_json)
+        self.assertEqual(tool.package_manager_version(package_json), "9.15.9")
 
 
 class PlanUpdatesTest(unittest.TestCase):
