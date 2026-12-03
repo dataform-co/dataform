@@ -2,28 +2,35 @@
 """Updates vulnerable npm dependencies in pnpm-lock.yaml to fixed versions.
 
 For every package version in pnpm-lock.yaml that is affected by a security
-advisory in the public GitHub Advisory Database, picks the highest fixed version
-of the matching release line that was published at least COOLDOWN_DAYS ago and
-pins it in the lockfile:
+advisory in the public GitHub Advisory Database, finds the highest fixed version
+of the matching release line that was published at least COOLDOWN_DAYS ago, then
+updates the lockfile using pnpm with `--config.minimum-release-age` set to
+COOLDOWN_DAYS (and `--trust-lockfile` so unrelated younger locked entries don't
+block security updates):
 
-  1. temporarily set an exact override for the package in pnpm-workspace.yaml,
-  2. regenerate the lockfile (pnpm install --lockfile-only),
-  3. restore the previous override (as a range starting at the fixed version
-     if it was a range) or remove the temporary one, and regenerate again.
+  - if the package has no entry in `overrides` in pnpm-workspace.yaml, runs
+    `pnpm update <name> --lockfile-only --depth Infinity --no-save` so pnpm
+    picks the latest compatible version at least COOLDOWN_DAYS old without
+    adding a temporary override or editing package.json;
+  - if the package already has a simple range override (^, ~, >=), raises its
+    lower bound to the fixed version (when higher) and runs
+    `pnpm install --lockfile-only`;
+  - if the package already has an exact version override, updates the pin to
+    the fixed version and runs `pnpm install --lockfile-only`.
 
-pnpm keeps the pinned version in step 3, so only that package (and any new
-dependencies of the fixed version) change. Each update is verified: if a
-vulnerable version is still locked afterwards, for example because the fix is
-outside the range a dependent package requests, the change is reverted and the
-package is reported for a manual update. Packages with a dependency-specific
-override (e.g. "a@1.0.0>b") or without a fixed version are reported too, and
-packages whose locked versions another open PR changes are skipped.
+Each update is verified: if a vulnerable version is still locked, if any newly
+locked version on an affected major line is below the fixed version, if no
+locked version is at least the fixed version, or if package.json was modified,
+the change is reverted and the package is reported for a manual update. Packages
+with a dependency-specific override (e.g. "a@1.0.0>b"), an unsupported override
+format, or without a fixed version are reported too, and packages whose locked
+versions another open PR changes are skipped.
 
 Usage:
   ./scripts/update_vulnerable_deps [--summary FILE]
 
 Environment:
-  COOLDOWN_DAYS  Minimum age of a fixed version, in days (default 14). New
+  COOLDOWN_DAYS  Minimum age of resolved versions, in days (default 14). New
                  versions reach the registry used by CI only after a delay.
   GITHUB_TOKEN   Token for the GitHub API (optional; raises the rate limit).
   GITHUB_REPO    Repo whose open PRs are checked (default dataform-co/dataform).
@@ -132,8 +139,7 @@ OVERRIDE_LINE = re.compile(
     r"(?P<comment>[ \t]+#.*)?\s*$"
 )
 OVERRIDES_HEADER = re.compile(r"^overrides:(?:[ \t]*\{\})?(?P<comment>[ \t]+#.*)?\s*$")
-PLAIN_YAML_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9._/-]*$")
-YAML_KEYWORDS = {"true", "false", "null", "yes", "no", "on", "off", "y", "n"}
+SIMPLE_RANGE = re.compile(r"^(?P<prefix>\^|~|>=)\s*(?P<version>\S+)$")
 
 
 def _unquote_yaml(token):
@@ -142,12 +148,6 @@ def _unquote_yaml(token):
     if len(token) >= 2 and token[0] == "'" and token[-1] == "'":
         return token[1:-1].replace("''", "'")
     return token.strip()
-
-
-def _format_yaml_key(name):
-    if PLAIN_YAML_KEY.match(name) and name.lower() not in YAML_KEYWORDS:
-        return name
-    return json.dumps(name)
 
 
 def _format_yaml_value(value, existing_token=None):
@@ -182,26 +182,14 @@ def read_overrides():
 
 
 def set_override(name, value):
-    """Sets (or with value None, removes) an entry in overrides."""
-    lines, start, end, entries = read_overrides()
-    if name in entries:
-        i, _ = entries[name]
-        if value is None:
-            del lines[i]
-            if len(entries) == 1:
-                comment = OVERRIDES_HEADER.match(lines[start])["comment"] or ""
-                lines[start] = "overrides: {}%s\n" % comment
-        else:
-            m = OVERRIDE_LINE.match(lines[i])
-            lines[i] = "%s%s: %s%s\n" % (
-                m["indent"], m["key"], _format_yaml_value(value, m["val"]), m["comment"] or "")
-    elif value is not None:
-        lines[start] = re.sub(r"^overrides:[ \t]*\{\}", "overrides:", lines[start])
-        indent = OVERRIDE_LINE.match(lines[end - 1])["indent"] if end - 1 > start else "  "
-        if not lines[end - 1].endswith("\n"):
-            lines[end - 1] += "\n"
-        lines.insert(end, "%s%s: %s\n" % (
-            indent, _format_yaml_key(name), _format_yaml_value(value)))
+    """Updates an existing entry in overrides."""
+    lines, _, _, entries = read_overrides()
+    if name not in entries:
+        raise RuntimeError("no override for %s in %s" % (name, PNPM_WORKSPACE))
+    i, _ = entries[name]
+    m = OVERRIDE_LINE.match(lines[i])
+    lines[i] = "%s%s: %s%s\n" % (
+        m["indent"], m["key"], _format_yaml_value(value, m["val"]), m["comment"] or "")
     with open(PNPM_WORKSPACE, "w") as f:
         f.writelines(lines)
 
@@ -214,11 +202,39 @@ def pnpm_command():
     return ["npx", "--yes", manager.split("+")[0]]
 
 
-def regenerate_lockfile():
-    result = subprocess.run(pnpm_command() + ["install", "--lockfile-only"],
-                            capture_output=True, text=True)
+def cooldown_minutes():
+    if COOLDOWN_DAYS < 0:
+        raise ValueError("COOLDOWN_DAYS must be non-negative (got %d)" % COOLDOWN_DAYS)
+    return COOLDOWN_DAYS * 24 * 60
+
+def release_age_args():
+    return [
+        # skips pnpm's checks for entries already in the lockfile; new versions are still checked, 
+        # and CI later verifies the whole lockfile without the minimum-release-age constraint
+        # this prevents the script from failing on unrelated packages included before their COOLDOWN_DAYS period
+        "--trust-lockfile",
+        "--config.minimum-release-age=%d" % cooldown_minutes(),
+    ]
+
+
+def run_pnpm(args):
+    env = dict(os.environ, CI="true")
+    result = subprocess.run(pnpm_command() + args, capture_output=True, text=True, env=env)
     if result.returncode != 0:
-        raise RuntimeError("pnpm install failed:\n" + (result.stdout + result.stderr)[-2000:])
+        output = (result.stdout + result.stderr)[-2000:]
+        code = re.search(r"\bERR_PNPM_[A-Z0-9_]+\b", output)
+        headline = ("pnpm %s failed (%s)" % (args[0], code[0])
+                    if code else "pnpm %s failed" % args[0])
+        raise RuntimeError(headline + ":\n" + output)
+
+
+def regenerate_lockfile():
+    run_pnpm(["install", "--lockfile-only"] + release_age_args())
+
+
+def update_package(name):
+    run_pnpm(["update", name, "--lockfile-only", "--depth", "Infinity", "--no-save"]
+             + release_age_args())
 
 
 # --- Network ------------------------------------------------------------------
@@ -324,27 +340,91 @@ def packages_changed_by_open_prs():
 
 
 def snapshot(directory):
-    for path in (PNPM_WORKSPACE, LOCKFILE):
+    for path in (PACKAGE_JSON, PNPM_WORKSPACE, LOCKFILE):
         shutil.copy(path, os.path.join(directory, path))
 
 
 def restore(directory):
-    for path in (PNPM_WORKSPACE, LOCKFILE):
+    for path in (PACKAGE_JSON, PNPM_WORKSPACE, LOCKFILE):
         shutil.copy(os.path.join(directory, path), path)
 
 
 def apply_fix(name, fix):
-    """Pins name@fix in the lockfile; see the module docstring."""
+    """Updates name in the lockfile to at least fix; see the module docstring."""
     _, _, _, entries = read_overrides()
     previous = entries.get(name, (None, None))[1]
-    set_override(name, fix)
-    regenerate_lockfile()
     if previous is None:
-        set_override(name, None)
-    elif re.match(r"^[\^~]|^>=", previous):
-        set_override(name, previous[0] + fix if previous[0] in "^~" else ">=" + fix)
-    # An exact previous override stays pinned, at the fixed version.
-    regenerate_lockfile()
+        update_package(name)
+        return
+    prev = previous.strip()
+    m = SIMPLE_RANGE.match(prev)
+    if m and parse_version(m["version"]):
+        if parse_version(fix) > parse_version(m["version"]):
+            set_override(name, m["prefix"] + fix)
+            regenerate_lockfile()
+        else:
+            update_package(name)
+        return
+    if parse_version(prev):
+        if parse_version(fix) > parse_version(prev):
+            set_override(name, fix)
+        regenerate_lockfile()
+        return
+    raise RuntimeError("unsupported override format (`%s`)" % previous)
+
+
+def select_locked_versions(fix, before_pkg, after_pkg):
+    """Returns sorted locked versions >= fix, preferring newly added same-major ones."""
+    fix_ver = parse_version(fix)
+    for pool in (after_pkg - before_pkg, after_pkg):
+        eligible = sorted((v for v in pool if parse_version(v) >= fix_ver), key=parse_version)
+        if eligible:
+            same_major = [v for v in eligible if parse_version(v)[0] == fix_ver[0]]
+            return same_major or eligible
+    return []
+
+
+def verify_update(name, fix, vulnerable, before_pkg, after_pkg):
+    """Verifies that name was updated to at least fix and returns the locked version(s)."""
+    still = after_pkg & vulnerable
+    if still:
+        raise RuntimeError("the fix is outside the version range that a package "
+                           "depending on it requests (%s is still locked)"
+                           % ", ".join(sorted(still, key=parse_version)))
+    fix_ver = parse_version(fix)
+    affected_majors = {parse_version(v)[0] for v in vulnerable} | {fix_ver[0]}
+    preexisting_safe = before_pkg - vulnerable
+    too_old = {v for v in after_pkg
+               if v not in preexisting_safe
+               and parse_version(v)[0] in affected_majors
+               and parse_version(v) < fix_ver}
+    if too_old:
+        raise RuntimeError("locked version is still below the fixed version %s (%s locked)"
+                           % (fix, ", ".join(sorted(too_old, key=parse_version))))
+    locked = select_locked_versions(fix, before_pkg, after_pkg)
+    if locked:
+        return locked
+    if after_pkg:
+        raise RuntimeError("no locked version is at least %s (%s locked)"
+                           % (fix, ", ".join(sorted(after_pkg, key=parse_version))))
+    raise RuntimeError("%s is no longer locked (expected at least %s)" % (name, fix))
+
+
+def format_locked(versions, fix):
+    joined = ", ".join(versions)
+    return joined if versions == [fix] else "%s (fix: %s)" % (joined, fix)
+
+
+def reconcile_locked(updated, before, after):
+    """Updates each row's displayed locked version if a later update bumped it further."""
+    for r in updated:
+        final_pkg = after.get(r["name"], set())
+        versions = r["locked_versions"]
+        if not set(versions).issubset(final_pkg):
+            versions = select_locked_versions(r["fix"], before.get(r["name"], set()), final_pkg)
+            if versions:
+                r["locked_versions"] = versions
+        r["locked"] = format_locked(r["locked_versions"], r["fix"])
 
 
 def plan_updates(fixes, now):
@@ -411,23 +491,27 @@ def main():
             manual.append(dict(r, reason="has a dependency-specific override (`%s`)"
                                % "`, `".join(scoped)))
             continue
-        log("Updating %s %s -> %s" % (name, r["from"], fix))
+        log("Updating %s %s -> >=%s" % (name, r["from"], fix))
+        before_pkg = locked_packages().get(name, set())
         snapshot(work)
         try:
             apply_fix(name, fix)
-            still = locked_packages().get(name, set()) & r["vulnerable"]
-            if still:
-                raise RuntimeError("the fix is outside the version range that a package "
-                                   "depending on it requests (%s is still locked)"
-                                   % ", ".join(sorted(still, key=parse_version)))
-            updated.append(r)
+            with open(PACKAGE_JSON, "rb") as cur, \
+                    open(os.path.join(work, PACKAGE_JSON), "rb") as orig:
+                if cur.read() != orig.read():
+                    raise RuntimeError("pnpm unexpectedly modified " + PACKAGE_JSON)
+            after_pkg = locked_packages().get(name, set())
+            locked = verify_update(name, fix, r["vulnerable"], before_pkg, after_pkg)
+            log("  locked %s@%s" % (name, ", ".join(locked)))
+            updated.append(dict(r, locked_versions=locked, locked=format_locked(locked, fix)))
         except RuntimeError as e:
             restore(work)
             log("  skipped: %s" % e)
-            manual.append(dict(r, reason=str(e).split("\n")[0]))
+            manual.append(dict(r, reason=str(e).split("\n")[0].rstrip(":")))
     shutil.rmtree(work)
 
     after = locked_packages()
+    reconcile_locked(updated, before, after)
     new_versions = sorted((n, v) for n, versions in after.items()
                           for v in versions - before.get(n, set()))
     fresh = []
@@ -447,21 +531,21 @@ def render_summary(updated, waiting, in_other_prs, manual, new_versions, fresh):
     def advisories(row):
         return ", ".join("[%s](https://github.com/advisories/%s)" % (i, i) for i in row["ids"])
 
-    def table(rows, fix_header="Fix", reason=True):
+    def table(rows, fix_header="Fix", fix_key="fix", reason=True):
         header = "| Package | Vulnerable | %s | Advisories |%s" % (fix_header, " Reason |" if reason else "")
         lines = [header, "|---|---|---|---|" + ("---|" if reason else "")]
         for r in sorted(rows, key=lambda r: r["name"]):
             lines.append("| `%s` | %s | %s | %s |%s" % (
-                r["name"], r["from"], r["fix"], advisories(r),
+                r["name"], r["from"], r[fix_key], advisories(r),
                 " %s |" % r["reason"] if reason else ""))
         return lines + [""]
 
-    out = ["Updates dependencies affected by security advisories to the highest fixed "
-           "version of the same release line that was released at least %d days ago."
+    out = ["Updates dependencies affected by security advisories to the latest compatible "
+           "version (at least the fixed version) released at least %d days ago."
            % COOLDOWN_DAYS, ""]
     out += ["### Updated", ""]
     if updated:
-        out += table(updated, fix_header="Updated to", reason=False)
+        out += table(updated, fix_header="Updated to", fix_key="locked", reason=False)
         out += ["New versions in the lockfile: " + ", ".join(
             "`%s@%s`" % nv for nv in new_versions) + ".", ""]
         if fresh:
