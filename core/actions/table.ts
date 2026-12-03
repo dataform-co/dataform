@@ -481,12 +481,7 @@ export class Table extends ActionBuilder<dataform.Table> {
    * Sets the database (Google Cloud project ID) in which to create the output of this action.
    */
   public database(database: string): this {
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, database }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true, validateFields: ["database"] },
-    );
+    this.setTargetDatabase(this.proto, database);
     this.updateInlineAssertionsDatabase(database, this.proto.target);
     return this;
   }
@@ -511,13 +506,8 @@ export class Table extends ActionBuilder<dataform.Table> {
       );
       return this;
     }
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, schema }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true, validateFields: ["schema"] },
-    );
-    this.updateInlineAssertionsSchema(schema, this.proto.target);
+    this.setTargetSchema(this.proto, schema);
+    this.updateInlineAssertionsSchema(schema, this.proto.target, this.proto.canonicalTarget);
     return this;
   }
 
@@ -530,6 +520,9 @@ export class Table extends ActionBuilder<dataform.Table> {
   public assertions(
     tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
   ): Table {
+    if (!this.checkNoExistingInlineAssertions()) {
+      return this;
+    }
     return this.applyInlineAssertions(
       this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
     );
