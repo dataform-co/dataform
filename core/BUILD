@@ -97,6 +97,7 @@ ts_test_suite(
         "actions/incremental_table_lakehouse_test.ts",
         "actions/incremental_table_test.ts",
         "actions/index_test.ts",
+        "actions/lakehouse_mark_test.ts",
         "actions/notebook_test.ts",
         "actions/operation_test.ts",
         "actions/property_graph_test.ts",

@@ -626,7 +626,7 @@ semantic_model:
           database: "defaultProject_db",
           schema: "my_catalog.my_namespace",
           name: "pre_lakehouse_tbl",
-          isLakehouse: true,
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         {
           database: "defaultProject_db",

@@ -974,9 +974,9 @@ export class Session {
   private removeNonUniqueActionsFromCompiledGraph(compiledGraph: dataform.CompiledGraph) {
     function targetIdentityKey(target: dataform.ITarget): string {
       return targetStringifier.stringify({
-        ...(target.database !== undefined ? { database: target.database } : {}),
-        ...(target.schema !== undefined ? { schema: target.schema } : {}),
-        ...(target.name !== undefined ? { name: target.name } : {}),
+        database: target.database || "",
+        schema: target.schema || "",
+        name: target.name || "",
       });
     }
 

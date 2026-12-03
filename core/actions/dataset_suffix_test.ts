@@ -229,7 +229,7 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
           database: expectedProject,
           schema: "cat.ns",
           name: `${namePrefix}lh_tbl`,
-          isLakehouse: true,
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       ]);
 
@@ -237,7 +237,7 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
         database: expectedProject,
         schema: "cat.ns",
         name: `${namePrefix}lh_tbl`,
-        isLakehouse: true,
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(lhTbl.query.trim()).equals(
         `SELECT "\`${expectedProject}.cat.ns.${namePrefix}lh_tbl\`" AS self_ref, "cat.ns" AS s`,
@@ -247,7 +247,7 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
         database: expectedProject,
         schema: "cat.ns",
         name: `${namePrefix}lh_inc`,
-        isLakehouse: true,
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(lhInc.query.trim()).equals(
         `SELECT "\`${expectedProject}.cat.ns.${namePrefix}lh_inc\`" AS self_ref, "cat.ns" AS s FROM \`${expectedProject}..name_dev.${namePrefix}std_tbl\``,
@@ -263,7 +263,7 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
         database: expectedProject,
         schema: "cat.ns",
         name: `${namePrefix}lh_op`,
-        isLakehouse: true,
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(lhOp.queries[0].trim()).equals(
         `CREATE TABLE \`${expectedProject}.cat.ns.${namePrefix}lh_op\` AS SELECT "cat.ns" AS s`,
@@ -275,7 +275,12 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
           .map((d) => asPlainObject(d.target))
           .sort((a, b) => a.name.localeCompare(b.name)),
       ).deep.equals([
-        { database: "my-project", schema: "cat.ns", name: "ext_lh", isLakehouse: true },
+        {
+          database: "my-project",
+          schema: "cat.ns",
+          name: "ext_lh",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
+        },
         { database: "my-project", schema: "ext.ds", name: "ext_std" },
       ]);
     });
@@ -364,7 +369,7 @@ SELECT 1 AS x
         database: expectedProject,
         schema: "cat.ns",
         name: `${namePrefix}lh`,
-        isLakehouse: true,
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(asPlainObject(plainTable.target)).deep.equals({
         database: expectedProject,
@@ -377,19 +382,19 @@ SELECT 1 AS x
         database: expectedProject,
         schema: "cat.ns",
         name: `${namePrefix}ut_lh`,
-        isLakehouse: true,
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(asPlainObject(testByName.get("ut_lh")?.canonicalTarget)).deep.equals({
         database: "my-project",
         schema: "cat.ns",
         name: "ut_lh",
-        isLakehouse: true,
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(asPlainObject(testByName.get("ut_lh_sqlx")?.target)).deep.equals({
         database: expectedProject,
         schema: "cat.ns",
         name: `${namePrefix}ut_lh_sqlx`,
-        isLakehouse: true,
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(asPlainObject(testByName.get("ut_plain")?.target)).deep.equals({
         database: expectedProject,
@@ -405,7 +410,7 @@ SELECT 1 AS x
         database: expectedProject,
         schema: "cat.ns",
         name: `${namePrefix}ut_lh_inc`,
-        isLakehouse: true,
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(asPlainObject(testByName.get("ut_plain_inc")?.target)).deep.equals({
         database: expectedProject,
