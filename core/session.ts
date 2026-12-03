@@ -972,15 +972,24 @@ export class Session {
   }
 
   private removeNonUniqueActionsFromCompiledGraph(compiledGraph: dataform.CompiledGraph) {
+    function targetIdentityKey(target: dataform.ITarget): string {
+      return targetStringifier.stringify({
+        database: target.database || "",
+        schema: target.schema || "",
+        name: target.name || "",
+      });
+    }
+
     function getNonUniqueTargets(targets: dataform.ITarget[]): Set<string> {
       const allTargets = new Set<string>();
       const nonUniqueTargets = new Set<string>();
 
       targets.forEach((target) => {
-        if (allTargets.has(targetStringifier.stringify(target))) {
-          nonUniqueTargets.add(targetStringifier.stringify(target));
+        const key = targetIdentityKey(target);
+        if (allTargets.has(key)) {
+          nonUniqueTargets.add(key);
         }
-        allTargets.add(targetStringifier.stringify(target));
+        allTargets.add(key);
       });
 
       return nonUniqueTargets;
@@ -1002,11 +1011,9 @@ export class Session {
     );
 
     const isUniqueAction = (action: ActionProto) => {
-      const isNonUniqueTarget = nonUniqueActionsTargets.has(
-        targetStringifier.stringify(action.target),
-      );
+      const isNonUniqueTarget = nonUniqueActionsTargets.has(targetIdentityKey(action.target));
       const isNonUniqueCanonicalTarget = nonUniqueActionsCanonicalTargets.has(
-        targetStringifier.stringify(action.canonicalTarget),
+        targetIdentityKey(action.canonicalTarget),
       );
 
       if (isNonUniqueTarget) {

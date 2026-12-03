@@ -601,6 +601,11 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
   }
 
   /** @hidden */
+  public getCanonicalTarget() {
+    return dataform.Target.create(this.proto.canonicalTarget);
+  }
+
+  /** @hidden */
   public compile() {
     if (this.contextableJitCode) {
       this.compileJit();
