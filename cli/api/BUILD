@@ -53,6 +53,7 @@ ts_test_suite(
         "commands/jit/rpc_test.ts",
         "commands/prune_test.ts",
         "commands/run_test.ts",
+        "commands/target_type_test.ts",
         "dbadapters/bigquery_test.ts",
         "execution_sql_test.ts",
         "testing/fake_source_client.ts",

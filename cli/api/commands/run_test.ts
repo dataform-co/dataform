@@ -62,6 +62,8 @@ suite("Runner with 4-part Lakehouse targets", () => {
 
     const realRunResult = await new Runner(instance(mockedDbAdapter), graph).execute().result();
     expect(realRunResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    expect(executedStatements).to.have.members([lakehouseStatement, opStatement]);
+    executedStatements.length = 0;
 
     const dryRunResult = await new Runner(instance(mockedDbAdapter), graph, {
       bigquery: { dryRun: true },
@@ -71,12 +73,7 @@ suite("Runner with 4-part Lakehouse targets", () => {
     expect(dryRunResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
 
     verify(mockedDbAdapter.schemas(anything())).never();
-    expect(executedStatements).deep.equals([
-      lakehouseStatement,
-      opStatement,
-      lakehouseStatement,
-      opStatement,
-    ]);
+    expect(executedStatements).to.have.members([lakehouseStatement, opStatement]);
   });
 
   test("wraps missing 3-part dataset with CREATE SCHEMA while leaving 4-part Lakehouse target unwrapped", async () => {
