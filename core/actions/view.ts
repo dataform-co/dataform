@@ -2,7 +2,7 @@ import { verifyObjectMatchesProto, VerifyProtoErrorBehaviour } from "df/common/p
 import {
   ActionBuilder,
   ILegacyBigQueryOptions,
-  LegacyConfigConverter,
+  ILegacyTableAssertions,
   TableType,
 } from "df/core/actions";
 import { IncrementalTable } from "df/core/actions/incremental_table";
@@ -196,10 +196,13 @@ export class View extends ActionBuilder<dataform.Table> {
     if (config.dataset) {
       this.schema(config.dataset);
     }
-    // Must run before `this.assertions(...)` so built-in assertions inherit the resolved `jobLabels`.
+    // Must run before `this.generateInlineAssertions(...)` so built-in assertions inherit the resolved `jobLabels`.
     setActionJobLabels(this.proto, config.jobLabels, this.session);
     if (config.assertions) {
-      this.assertions(dataform.ActionConfig.TableAssertionsConfig.create(config.assertions));
+      this.generateInlineAssertions(
+        dataform.ActionConfig.TableAssertionsConfig.create(config.assertions),
+        this.proto,
+      );
     }
     if (config.materialized) {
       this.materialized(config.materialized);
@@ -445,12 +448,7 @@ export class View extends ActionBuilder<dataform.Table> {
    * Sets the database (Google Cloud project ID) in which to create the output of this action.
    */
   public database(database: string): this {
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, database }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true, validateFields: ["database"] },
-    );
+    this.setTargetDatabase(this.proto, database);
     this.updateInlineAssertionsDatabase(database, this.proto.target);
     return this;
   }
@@ -467,13 +465,8 @@ export class View extends ActionBuilder<dataform.Table> {
    * assertions by generated name (such as `dependencies` or `--actions`) must use the updated name.
    */
   public schema(schema: string): this {
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, schema }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true, validateFields: ["schema"] },
-    );
-    this.updateInlineAssertionsSchema(schema, this.proto.target);
+    this.setTargetSchema(this.proto, schema);
+    this.updateInlineAssertionsSchema(schema, this.proto.target, this.proto.canonicalTarget);
     return this;
   }
 
@@ -482,13 +475,17 @@ export class View extends ActionBuilder<dataform.Table> {
    * [ViewConfig.assertions](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets in-line assertions for this view.
-   *
-   * <!-- Note: this both applies in-line assertions, and acts as a method available via the JS API.
-   * Usage of it via the JS API is deprecated, but the way it applies in-line assertions is still
-   * needed -->
    */
-  public assertions(tableAssertionsConfig: dataform.ActionConfig.TableAssertionsConfig): View {
-    this.generateInlineAssertions(tableAssertionsConfig, this.proto);
+  public assertions(
+    tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
+  ): View {
+    if (!this.checkNoExistingInlineAssertions()) {
+      return this;
+    }
+    this.generateInlineAssertions(
+      this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
+      this.proto,
+    );
     return this;
   }
 
@@ -629,8 +626,6 @@ export class View extends ActionBuilder<dataform.Table> {
     if (unverifiedConfig.columns) {
       unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(unverifiedConfig.columns);
     }
-    unverifiedConfig =
-      LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
     if (unverifiedConfig?.bigquery) {
       checkExcessProperties(
         (e: Error) => {

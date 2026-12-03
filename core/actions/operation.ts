@@ -326,12 +326,7 @@ export class Operation extends ActionBuilder<dataform.Operation> {
    * operation.
    */
   public database(database: string): this {
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, database }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true, validateFields: ["database"] },
-    );
+    this.setTargetDatabase(this.proto, database);
     return this;
   }
 
@@ -350,12 +345,7 @@ export class Operation extends ActionBuilder<dataform.Operation> {
       );
       return this;
     }
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, schema }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true, validateFields: ["schema"] },
-    );
+    this.setTargetSchema(this.proto, schema);
     return this;
   }
 
@@ -517,7 +507,7 @@ export class OperationContext implements IActionContext {
       }
       return "";
     }
-    return this.operation.session.finalizeSchema(schema);
+    return this.operation.finalizeSchema(schema);
   }
 
   public database(): string {
