@@ -136,6 +136,27 @@ class VersionsTest(unittest.TestCase):
         self.assertIn(".bazelversion", errors[0])
         self.assertIn("node_version", errors[1])
 
+    def test_pnpm_version_from_with_hash(self):
+        module = MODULE.replace('pnpm_version = "9.7.1"', 'pnpm_version_from = "//:package.json"')
+        package_json = '{"packageManager": "pnpm@12.19.0+sha512.abc"}'
+        versions = tool.toolchain_versions(module, package_json, "7.3.2", [])
+        self.assertEqual(versions["pnpm"], (12, 19, 0))
+
+    def test_pnpm_version_from_in_a_comment_is_ignored(self):
+        module = "# Could use pnpm_version_from one day.\n" + MODULE
+        versions = tool.toolchain_versions(module, '{"packageManager": "pnpm@12.19.0"}',
+                                           "7.3.2", [])
+        self.assertEqual(versions["pnpm"], (9, 7, 1))
+
+    def test_bcr_versions_skip_yanked(self):
+        old = tool.toolchain.fetch_json
+        tool.toolchain.fetch_json = lambda url: {
+            "versions": ["27.3", "36.0", "36.1"], "yanked_versions": {"36.0": "broken"}}
+        try:
+            self.assertEqual(tool.bcr_versions("protobuf"), ["27.3", "36.1"])
+        finally:
+            tool.toolchain.fetch_json = old
+
     def test_pnpm_version_from_package_json(self):
         module = MODULE.replace('pnpm_version = "9.7.1"', 'pnpm_version_from = "//:package.json"')
         package_json = '{"packageManager": "pnpm@12.19.0"}'

@@ -93,7 +93,11 @@ def end_of_life(product):
 
 
 def bcr_versions(name):
-    return toolchain.fetch_json(BCR_METADATA % name)["versions"]
+    """The versions of a module in the Bazel Central Registry, without the
+    yanked ones (they stay in "versions", e.g. protobuf 36.0)."""
+    data = toolchain.fetch_json(BCR_METADATA % name)
+    yanked = data.get("yanked_versions") or {}
+    return [v for v in data["versions"] if v not in yanked]
 
 
 def npm_latest(name):
@@ -122,8 +126,11 @@ def eol_note(eol, cycle):
 def pnpm_in_use(module, package_json):
     """The pnpm version: pnpm_version in MODULE.bazel, or "packageManager" in
     package.json when MODULE.bazel reads it from there (pnpm_version_from)."""
-    if "pnpm_version_from" in module:
-        return toolchain.package_manager_version(package_json)
+    call = toolchain.PNPM_CALL.search(module)
+    if call and re.search(r"\bpnpm_version_from\b", call.group("args")):
+        version = toolchain.package_manager_version(package_json)
+        # "pnpm@x.y.z+sha512.<hash>": drop the hash, as update_vulnerable_deps.
+        return version.split("+")[0] if version else None
     return toolchain.pnpm_version(module)
 
 
