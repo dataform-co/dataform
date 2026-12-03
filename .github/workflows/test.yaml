@@ -50,6 +50,9 @@ jobs:
       - name: Run dependency PR auto-merge script tests
         run: ./scripts/bot_pr_auto_merge_test.py
 
+      - name: Run version bump PR script tests
+        run: ./scripts/create_version_bump_pr_test.py
+
       - name: Run queued PR update script tests
         run: ./scripts/update_queued_prs_test.py
 
