@@ -154,38 +154,40 @@ class ChecksStateTest(unittest.TestCase):
         pr = make_pr(1, checks=[
             make_check("Lint", db_id=1, conclusion="SUCCESS", required=True),
             make_check("CodeQL", db_id=2, conclusion="FAILURE", required=False),
-            make_check(queue.SELF_CHECK_NAME, db_id=4, conclusion="FAILURE", required=True),
+            make_check("Optional", db_id=3, status="IN_PROGRESS", conclusion=None, required=False),
+            make_check(queue.SELF_CHECK_NAME, db_id=4, status="IN_PROGRESS",
+                       conclusion=None, required=True),
             make_status("optional/status", state="FAILURE", required=False),
         ])
-        self.assertFalse(queue.has_failed_required_checks(pr))
+        self.assertEqual(queue.required_checks_state(pr), (False, False))
 
     def test_deduplicates_check_runs_by_highest_database_id_and_handles_none_id(self):
-        self.assertFalse(queue.has_failed_required_checks(make_pr(1, checks=[
+        self.assertEqual(queue.required_checks_state(make_pr(1, checks=[
             make_check("Lint", db_id=100, conclusion="FAILURE"),
             make_check("Lint", db_id=200, conclusion="SUCCESS"),
-        ])))
-        self.assertFalse(queue.has_failed_required_checks(make_pr(2, checks=[
+        ])), (False, False))
+        self.assertEqual(queue.required_checks_state(make_pr(2, checks=[
             make_check("Lint", db_id=200, status="IN_PROGRESS", conclusion=None),
             make_check("Lint", db_id=100, status="COMPLETED", conclusion="FAILURE"),
-        ])))
-        self.assertTrue(queue.has_failed_required_checks(make_pr(3, checks=[
+        ])), (False, True))
+        self.assertEqual(queue.required_checks_state(make_pr(3, checks=[
             make_check("Lint", db_id=100, conclusion="SUCCESS"),
             make_check("Lint", db_id=200, conclusion="FAILURE"),
-        ])))
+        ])), (True, False))
         # Missing databaseId falls back to list order; real databaseId beats None.
-        self.assertFalse(queue.has_failed_required_checks(make_pr(4, checks=[
+        self.assertEqual(queue.required_checks_state(make_pr(4, checks=[
             make_check("Lint", db_id=None, conclusion="FAILURE"),
             make_check("Lint", db_id=None, conclusion="SUCCESS"),
-        ])))
-        self.assertTrue(queue.has_failed_required_checks(make_pr(5, checks=[
+        ])), (False, False))
+        self.assertEqual(queue.required_checks_state(make_pr(5, checks=[
             make_check("Lint", db_id=10, conclusion="FAILURE"),
             make_check("Lint", db_id=None, conclusion="SUCCESS"),
-        ])))
+        ])), (True, False))
 
     def test_treats_stale_and_action_required_as_failed(self):
         for conclusion in ("STALE", "ACTION_REQUIRED", "TIMED_OUT", "CANCELLED"):
             pr = make_pr(1, checks=[make_check("Lint", conclusion=conclusion)])
-            self.assertTrue(queue.has_failed_required_checks(pr))
+            self.assertEqual(queue.required_checks_state(pr), (True, False))
 
     def test_deduplicates_status_contexts_by_created_at_regardless_of_order(self):
         # Newer SUCCESS listed before older FAILURE -> createdAt wins over list order.
@@ -194,20 +196,20 @@ class ChecksStateTest(unittest.TestCase):
             make_status("cla/google", state="FAILURE", created_at="2026-12-02T09:00:00Z"),
             make_status("ci/ext", state="PENDING", created_at="2026-12-02T10:00:00Z"),
         ])
-        self.assertFalse(queue.has_failed_required_checks(pr_reverse))
+        self.assertEqual(queue.required_checks_state(pr_reverse), (False, True))
 
         for bad_state in ("FAILURE", "ERROR"):
             failed = make_pr(2, checks=[make_status("cla/google", state=bad_state)])
-            self.assertTrue(queue.has_failed_required_checks(failed))
+            self.assertEqual(queue.required_checks_state(failed), (True, False))
 
     def test_handles_missing_rollup_and_empty_commits(self):
         pr_empty = make_pr(1)
         pr_empty["commits"] = {"nodes": []}
-        self.assertFalse(queue.has_failed_required_checks(pr_empty))
+        self.assertEqual(queue.required_checks_state(pr_empty), (False, False))
 
         pr_none_rollup = make_pr(2)
         pr_none_rollup["commits"] = {"nodes": [{"commit": {"statusCheckRollup": None}}]}
-        self.assertFalse(queue.has_failed_required_checks(pr_none_rollup))
+        self.assertEqual(queue.required_checks_state(pr_none_rollup), (False, False))
 
 
 class QueueAdvancementTest(unittest.TestCase):
@@ -232,10 +234,38 @@ class QueueAdvancementTest(unittest.TestCase):
             make_pr(20, auto_merge_at="2026-12-02T10:05:00Z", merge_state="BEHIND"),
         ]
         updated = []
-        outcome, number = queue.advance_queue(
-            prs, "main", "dataform-automation", lambda pr: updated.append(pr["number"]))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            outcome, number = queue.advance_queue(
+                prs, "main", "dataform-automation", lambda pr: updated.append(pr["number"]))
         self.assertEqual((outcome, number), ("wait", 10))
         self.assertEqual(updated, [])
+        self.assertIn("blocked with required checks in progress; waiting", buf.getvalue())
+        self.assertNotIn("::warning::", buf.getvalue())
+
+    def test_warns_when_front_pr_is_blocked_without_pending_required_checks(self):
+        cases = (
+            [make_check("Lint", conclusion="SUCCESS", required=True)],
+            [make_check("CodeQL", status="IN_PROGRESS", conclusion=None, required=False)],
+            [],
+        )
+        for checks in cases:
+            prs = [
+                make_pr(10, title="Stalled\nPR", auto_merge_at="2026-12-02T10:01:00Z",
+                        merge_state="BLOCKED", checks=checks),
+                make_pr(20, auto_merge_at="2026-12-02T10:05:00Z", merge_state="BEHIND"),
+            ]
+            updated = []
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                outcome, number = queue.advance_queue(
+                    prs, "main", "dataform-automation", lambda pr: updated.append(pr["number"]))
+            self.assertEqual((outcome, number), ("wait", 10))
+            self.assertEqual(updated, [])
+            self.assertIn(
+                "::warning::PR #10 (Stalled PR): blocked with no required checks in progress; "
+                "waiting",
+                buf.getvalue())
 
     def test_waits_for_clean_unstable_has_hooks_and_unknown_front_pr(self):
         for state, mergeable, checks in (
@@ -572,7 +602,7 @@ class RetryAndApiTest(unittest.TestCase):
             owner="dataform-co", name="dataform", number=10, oid="sha2", cursor="k1",
         ))
         self.assertTrue(queue.has_unresolved_threads(details))
-        self.assertFalse(queue.has_failed_required_checks(details))
+        self.assertEqual(queue.required_checks_state(details), (False, False))
 
         with mock.patch.object(queue, "graphql",
                                return_value={"repository": {"pullRequest": {"state": "MERGED"}}}):

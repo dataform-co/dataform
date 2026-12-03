@@ -49,7 +49,7 @@ DEPENDABOT = "dependabot"
 # Branches of the Security updates and Toolchain updates workflows.
 BOT_BRANCHES = frozenset({"deps/security-updates", "deps/toolchain-updates"})
 # Matches the job name in .github/workflows/update-queued-prs.yaml so this
-# workflow's own check run never counts as a failed CI check.
+# workflow's own check run never counts as a pending or failed CI check.
 SELF_CHECK_NAME = "Update queued PRs"
 
 FAILED_CHECK_CONCLUSIONS = frozenset({
@@ -57,10 +57,12 @@ FAILED_CHECK_CONCLUSIONS = frozenset({
     "ACTION_REQUIRED", "STALE",
 })
 FAILED_STATUS_STATES = frozenset({"FAILURE", "ERROR"})
+PENDING_STATUS_STATES = frozenset({"PENDING", "EXPECTED"})
 # Merge states where all required branch-protection checks and up-to-date rules
 # are already satisfied and GitHub auto-merge is merging the PR.
 READY_TO_MERGE_STATES = frozenset({"CLEAN", "UNSTABLE", "HAS_HOOKS"})
 UNKNOWN_STATE_REASON = "merge state unknown"
+BLOCKED_WITHOUT_PENDING_REASON = "blocked with no required checks in progress"
 
 UNKNOWN_RETRIES = 3
 UNKNOWN_RETRY_SECONDS = 5
@@ -225,21 +227,29 @@ def latest_required_contexts(contexts):
     return [item[1] for item in runs.values()], [item[1] for item in statuses.values()]
 
 
-def has_failed_required_checks(pr):
-    """Whether any latest required check on the PR's head commit has failed."""
+def required_checks_state(pr):
+    """Returns (has_failed, has_pending) for the latest required checks on the
+    PR's head commit."""
     commits = [c for c in ((pr.get("commits") or {}).get("nodes") or []) if c]
     if not commits:
-        return False
+        return False, False
     rollup = (commits[-1].get("commit") or {}).get("statusCheckRollup") or {}
     contexts = (rollup.get("contexts") or {}).get("nodes") or []
     runs, statuses = latest_required_contexts(contexts)
+    has_failed = False
+    has_pending = False
     for run in runs:
-        if run.get("status") == "COMPLETED" and run.get("conclusion") in FAILED_CHECK_CONCLUSIONS:
-            return True
+        if run.get("status") != "COMPLETED":
+            has_pending = True
+        elif run.get("conclusion") in FAILED_CHECK_CONCLUSIONS:
+            has_failed = True
     for status in statuses:
-        if status.get("state") in FAILED_STATUS_STATES:
-            return True
-    return False
+        state = status.get("state")
+        if state in PENDING_STATUS_STATES:
+            has_pending = True
+        elif state in FAILED_STATUS_STATES:
+            has_failed = True
+    return has_failed, has_pending
 
 
 def is_queue_candidate(pr, default_branch, app_slug=APP_SLUG):
@@ -286,14 +296,17 @@ def classify_queued_pr(pr):
         return "skip", "merge conflict"
     if merge_state in READY_TO_MERGE_STATES:
         return "wait", "ready to auto-merge"
-    if has_failed_required_checks(pr):
+    has_failed, has_pending = required_checks_state(pr)
+    if has_failed:
         return "skip", "required checks failed"
     if mergeable == "UNKNOWN" or merge_state == "UNKNOWN":
         return "wait", UNKNOWN_STATE_REASON
     if merge_state == "BEHIND":
         return "update", "behind base branch"
     if merge_state == "BLOCKED":
-        return "wait", "already up to date and in flight"
+        if has_pending:
+            return "wait", "blocked with required checks in progress"
+        return "wait", BLOCKED_WITHOUT_PENDING_REASON
     return "skip", "merge state %s" % merge_state
 
 
@@ -328,7 +341,11 @@ def advance_queue(prs, default_branch, app_slug, update_fn, dry_run=False):
             print("PR #%d (%s): skipping (%s)" % (number, title, reason))
             continue
         if action == "wait":
-            print("PR #%d (%s): %s; waiting" % (number, title, reason))
+            msg = "PR #%d (%s): %s; waiting" % (number, title, reason)
+            if reason == BLOCKED_WITHOUT_PENDING_REASON:
+                print("::warning::%s" % sanitize_warning(msg))
+            else:
+                print(msg)
             return "wait", number
         if dry_run:
             print("PR #%d (%s): would update branch (%s)" % (number, title, reason))
