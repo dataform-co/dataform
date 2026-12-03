@@ -27,7 +27,7 @@ DELETE FROM dataset.table WHERE country = 'GB'
 # definitions/actions.yaml
 actions:
 - operation:
-  filename: name.sql
+    filename: name.sql
 ```
 
 ```sql

@@ -476,7 +476,7 @@ export class Session {
   }
 
   /**
-   * Declares an external data source (`{ database?, schema?, name, description?, columns? }`).
+   * Declares an external data source (`{ database?, schema?, name, description?, columns?, tags? }`, or `project?` / `dataset?` aliases).
    *
    * Available only in the `/definitions` directory.
    *
