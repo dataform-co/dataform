@@ -54,6 +54,24 @@ export type BigQueryClientProvider = (projectId?: string) => BigQuery;
 
 export { createAuthClient, createImpersonatedClient, DeferredAuthClient, getGoogleAuthOptions };
 
+/** Maps BigQuery REST API `Table.type` strings to `TableMetadata.Type`. */
+export function mapBigQueryTableType(rawType?: string): dataform.TableMetadata.Type {
+  switch (rawType) {
+    case "TABLE":
+      return dataform.TableMetadata.Type.TABLE;
+    case "VIEW":
+      return dataform.TableMetadata.Type.VIEW;
+    case "MATERIALIZED_VIEW":
+      return dataform.TableMetadata.Type.MATERIALIZED_VIEW;
+    case "EXTERNAL":
+      return dataform.TableMetadata.Type.EXTERNAL;
+    case "SNAPSHOT":
+      return dataform.TableMetadata.Type.SNAPSHOT;
+    default:
+      return dataform.TableMetadata.Type.UNKNOWN;
+  }
+}
+
 /** Returns whether `actionDescriptor` carries BigQuery table metadata (`description`, `columns`, or `labels`). */
 export function hasBigQueryTableMetadata(
   actionDescriptor: dataform.IActionDescriptor | null | undefined,
@@ -343,12 +361,7 @@ export class BigQueryDbAdapter implements IDbAdapter {
     }
 
     return dataform.TableMetadata.create({
-      type:
-        metadata.type === "TABLE"
-          ? dataform.TableMetadata.Type.TABLE
-          : metadata.type === "VIEW"
-            ? dataform.TableMetadata.Type.VIEW
-            : dataform.TableMetadata.Type.UNKNOWN,
+      type: mapBigQueryTableType(metadata.type),
       target,
       fields: metadata.schema?.fields?.map((field) => convertField(field)),
       lastUpdatedMillis: metadata.lastModifiedTime
@@ -358,6 +371,7 @@ export class BigQueryDbAdapter implements IDbAdapter {
       labels: metadata.labels,
       bigquery: {
         hasStreamingBuffer: !!metadata.streamingBuffer,
+        rawType: metadata.type || undefined,
       },
     });
   }
