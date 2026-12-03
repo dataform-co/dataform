@@ -555,6 +555,9 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
   public assertions(
     tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
   ): IncrementalTable {
+    if (!this.checkNoExistingInlineAssertions()) {
+      return this;
+    }
     return this.applyInlineAssertions(
       this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
     );
