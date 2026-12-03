@@ -337,7 +337,7 @@ END;`),
 
     let sql = `
 -- Declare variables for schema comparison and strategy execution.
-DECLARE dataform_columns ARRAY<STRING>;
+DECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
 DECLARE dataform_columns_list STRING;`;
 
     if (this.isMergeStrategy(table)) {
@@ -347,7 +347,8 @@ DECLARE dataform_columns_list STRING;`;
     sql += `
 DECLARE dataform_temp_table_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
 DECLARE dataform_columns_added ARRAY<STRUCT<column_name STRING, data_type STRING>>;
-DECLARE dataform_columns_removed ARRAY<STRING>;`;
+DECLARE dataform_columns_removed ARRAY<STRING>;
+DECLARE dataform_columns_type_changed ARRAY<STRUCT<column_name STRING, old_data_type STRING, new_data_type STRING>>;`;
 
     if (onSchemaChange === dataform.OnSchemaChange.SYNCHRONIZE) {
       sql += `\nDECLARE dataform_invalid_removed_columns ARRAY<STRING>;`;
@@ -371,7 +372,7 @@ CREATE OR REPLACE TABLE ${emptyTempTableName} AS (
     return `
 -- Compare schemas
 SET dataform_columns = (
-  SELECT IFNULL(ARRAY_AGG(DISTINCT column_name), [])
+  SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type)), [])
   FROM ${this.informationSchemaColumns(target)}
   WHERE table_name = ${this.CompilationSql.sqlString(target.name)}
 );
@@ -385,12 +386,22 @@ SET dataform_temp_table_columns = (
 SET dataform_columns_added = (
   SELECT IFNULL(ARRAY_AGG(column_info), [])
   FROM UNNEST(dataform_temp_table_columns) AS column_info
-  WHERE column_info.column_name NOT IN UNNEST(dataform_columns)
+  WHERE column_info.column_name NOT IN (SELECT col.column_name FROM UNNEST(dataform_columns) AS col)
 );
 SET dataform_columns_removed = (
-  SELECT IFNULL(ARRAY_AGG(column_name), [])
-  FROM UNNEST(dataform_columns) AS column_name
-  WHERE column_name NOT IN (SELECT col.column_name FROM UNNEST(dataform_temp_table_columns) AS col)
+  SELECT IFNULL(ARRAY_AGG(column_info.column_name), [])
+  FROM UNNEST(dataform_columns) AS column_info
+  WHERE column_info.column_name NOT IN (SELECT col.column_name FROM UNNEST(dataform_temp_table_columns) AS col)
+);
+SET dataform_columns_type_changed = (
+  SELECT IFNULL(
+    ARRAY_AGG(STRUCT(old_col.column_name, old_col.data_type AS old_data_type, new_col.data_type AS new_data_type)),
+    []
+  )
+  FROM UNNEST(dataform_columns) AS old_col
+  INNER JOIN UNNEST(dataform_temp_table_columns) AS new_col
+    ON old_col.column_name = new_col.column_name
+  WHERE old_col.data_type != new_col.data_type
 );`;
   }
 
@@ -401,6 +412,7 @@ SET dataform_columns_removed = (
   private validateSchemaChangeStrategySql(
     table: dataform.ITable,
     qualifiedTargetTableName: string,
+    emptyTempTableName: string,
   ): string {
     const onSchemaChange = table.onSchemaChange || dataform.OnSchemaChange.IGNORE;
     let sql = `
@@ -409,11 +421,12 @@ SET dataform_columns_removed = (
     switch (onSchemaChange) {
       case dataform.OnSchemaChange.FAIL:
         sql += `
-IF ARRAY_LENGTH(dataform_columns_added) > 0 OR ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
+IF ARRAY_LENGTH(dataform_columns_added) > 0 OR ARRAY_LENGTH(dataform_columns_removed) > 0 OR ARRAY_LENGTH(dataform_columns_type_changed) > 0 THEN
   RAISE USING MESSAGE = FORMAT(
-    "Schema mismatch defined by on_schema_change = 'FAIL'. Added columns: %T, removed columns: %T",
+    "Schema mismatch defined by on_schema_change = 'FAIL'. Added columns: %T, removed columns: %T, changed column types: %T",
     dataform_columns_added,
-    dataform_columns_removed
+    dataform_columns_removed,
+    dataform_columns_type_changed
   );
 END IF;`;
         break;
@@ -424,7 +437,9 @@ IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
     "Column removals are not allowed when on_schema_change = 'EXTEND'. Removed columns: %T",
     dataform_columns_removed
   );
-END IF;`;
+END IF;
+
+${this.validateColumnTypeChangesSql(emptyTempTableName)}`;
         break;
       case dataform.OnSchemaChange.SYNCHRONIZE:
         const uniqueKeyColumnNames = this.normalizeUniqueKeyColumnNames(table.uniqueKey);
@@ -438,7 +453,9 @@ IF ARRAY_LENGTH(dataform_invalid_removed_columns) > 0 THEN
     "Cannot drop columns %T as they are part of the unique key for table ${this.escapeSqlString(qualifiedTargetTableName)}",
     dataform_invalid_removed_columns
   );
-END IF;`;
+END IF;
+
+${this.validateColumnTypeChangesSql(emptyTempTableName)}`;
         break;
     }
     return sql;
@@ -452,9 +469,14 @@ END IF;`;
     const comment = `-- Apply schema changes (${dataform.OnSchemaChange[onSchemaChange]}).`;
     switch (onSchemaChange) {
       case dataform.OnSchemaChange.EXTEND:
-        return `${comment}\n${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
+        return `${comment}
+${this.alterTableColumnTypesSql(qualifiedTargetTableName)}
+
+${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
       case dataform.OnSchemaChange.SYNCHRONIZE:
         return `${comment}
+${this.alterTableColumnTypesSql(qualifiedTargetTableName)}
+
 IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
   EXECUTE IMMEDIATE (
     "ALTER TABLE ${this.escapeSqlString(qualifiedTargetTableName)} " ||
@@ -490,6 +512,38 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
       return trimmed.toLowerCase();
     });
     return Array.from(new Set(normalized));
+  }
+
+  private validateColumnTypeChangesSql(emptyTempTableName: string): string {
+    return `IF ARRAY_LENGTH(dataform_columns_type_changed) > 0 THEN
+  EXECUTE IMMEDIATE (
+    "CREATE OR REPLACE TABLE ${this.escapeSqlString(emptyTempTableName)} (" ||
+    (
+      SELECT STRING_AGG(FORMAT("\`%s\` %s", col.column_name, col.old_data_type), ", ")
+      FROM UNNEST(dataform_columns_type_changed) AS col
+    ) ||
+    ")"
+  );
+${this.alterTableColumnTypesLoopSql(emptyTempTableName)}
+END IF;`;
+  }
+
+  private alterTableColumnTypesSql(qualifiedTargetTableName: string): string {
+    return `IF ARRAY_LENGTH(dataform_columns_type_changed) > 0 THEN
+${this.alterTableColumnTypesLoopSql(qualifiedTargetTableName)}
+END IF;`;
+  }
+
+  private alterTableColumnTypesLoopSql(qualifiedTableName: string): string {
+    return `  FOR dataform_col IN (
+    SELECT column_name, new_data_type
+    FROM UNNEST(dataform_columns_type_changed)
+  ) DO
+    EXECUTE IMMEDIATE (
+      "ALTER TABLE ${this.escapeSqlString(qualifiedTableName)} " ||
+      FORMAT("ALTER COLUMN \`%s\` SET DATA TYPE %s", dataform_col.column_name, dataform_col.new_data_type)
+    );
+  END FOR;`;
   }
 
   private alterTableAddColumnsSql(qualifiedTargetTableName: string): string {
@@ -543,9 +597,10 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
       // Create a throwaway empty table to validate the new schema
       this.createEmptyTempTableSql(emptyTempTableName, query),
       this.compareSchemasSql(table.target, emptyTempTableTarget),
+      // Check that the new schema is permitted under the onSchemaChange policy, reusing the empty
+      // table to pre-validate column type changes before building the staging table
+      this.validateSchemaChangeStrategySql(table, qualifiedTargetTableName, emptyTempTableName),
       this.cleanupSql(emptyTempTableName),
-      // Check that the new schema is permitted under the onSchemaChange policy
-      this.validateSchemaChangeStrategySql(table, qualifiedTargetTableName),
       // Before altering the real table, build a staging table containing the new rows
       // Any runtime failures in the SELECT statement will prevent the script from
       // proceeding with the schema change
