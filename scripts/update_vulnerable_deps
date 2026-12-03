@@ -157,15 +157,15 @@ def _format_yaml_value(value, existing_token=None):
 
 
 def read_overrides():
-    """Returns (lines, start, end, entries) for the overrides block of
-    pnpm-workspace.yaml, where entries maps each key to (line index, value).
-    Edits are made on the text so that the rest of the file keeps its formatting."""
+    """Returns (lines, entries) for the overrides block of pnpm-workspace.yaml,
+    where entries maps each key to (line index, value) (empty if no overrides
+    block is present). Edits are made on the text so that the rest of the file
+    keeps its formatting."""
     with open(PNPM_WORKSPACE) as f:
         lines = f.readlines()
     start = next((i for i, l in enumerate(lines) if OVERRIDES_HEADER.match(l)), None)
     if start is None:
-        raise RuntimeError("no overrides block in " + PNPM_WORKSPACE)
-    end = start + 1
+        return lines, {}
     entries = {}
     for i in range(start + 1, len(lines)):
         line = lines[i]
@@ -177,13 +177,12 @@ def read_overrides():
         if not m:
             raise RuntimeError("unexpected line in overrides: %r" % line)
         entries[_unquote_yaml(m["key"])] = (i, _unquote_yaml(m["val"]))
-        end = i + 1
-    return lines, start, end, entries
+    return lines, entries
 
 
 def set_override(name, value):
     """Updates an existing entry in overrides."""
-    lines, _, _, entries = read_overrides()
+    lines, entries = read_overrides()
     if name not in entries:
         raise RuntimeError("no override for %s in %s" % (name, PNPM_WORKSPACE))
     i, _ = entries[name]
@@ -207,9 +206,10 @@ def cooldown_minutes():
         raise ValueError("COOLDOWN_DAYS must be non-negative (got %d)" % COOLDOWN_DAYS)
     return COOLDOWN_DAYS * 24 * 60
 
+
 def release_age_args():
     return [
-        # skips pnpm's checks for entries already in the lockfile; new versions are still checked, 
+        # skips pnpm's checks for entries already in the lockfile; new versions are still checked,
         # and CI later verifies the whole lockfile without the minimum-release-age constraint
         # this prevents the script from failing on unrelated packages included before their COOLDOWN_DAYS period
         "--trust-lockfile",
@@ -351,7 +351,7 @@ def restore(directory):
 
 def apply_fix(name, fix):
     """Updates name in the lockfile to at least fix; see the module docstring."""
-    _, _, _, entries = read_overrides()
+    _, entries = read_overrides()
     previous = entries.get(name, (None, None))[1]
     if previous is None:
         update_package(name)
@@ -484,7 +484,7 @@ def main():
         if name in in_prs:
             in_other_prs.append(dict(r, reason="changed in PR #%d" % in_prs[name]))
             continue
-        _, _, _, entries = read_overrides()
+        _, entries = read_overrides()
         scoped = [key for key in entries if ">" in key and
                   key.rsplit(">", 1)[1].rsplit("@", 1)[0] == name]
         if scoped:
@@ -492,7 +492,7 @@ def main():
                                % "`, `".join(scoped)))
             continue
         log("Updating %s %s -> >=%s" % (name, r["from"], fix))
-        before_pkg = locked_packages().get(name, set())
+        before_pkg = before.get(name, set())
         snapshot(work)
         try:
             apply_fix(name, fix)
