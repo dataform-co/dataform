@@ -19,6 +19,10 @@ public repo), as in branch protection.
 
 Environment:
   GITHUB_TOKEN  Token with pull requests write access (required).
+  READ_TOKEN    Optional token to read the PR's check runs and commit statuses
+                (needs checks and statuses read; defaults to GITHUB_TOKEN). The
+                GitHub App's token can't read them: the App only has contents
+                and pull requests permissions.
   GITHUB_REPO   owner/repo (default: GITHUB_REPOSITORY or dataform-co/dataform).
   APP_LOGIN     Login of the GitHub App's bot user (default
                 dataform-automation[bot]).
@@ -104,11 +108,11 @@ def plan(pr, reviews):
 
 # --- GitHub API ----------------------------------------------------------------
 
-def request(method, url, body=None):
+def request(method, url, body=None, token=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={
         "Accept": "application/vnd.github+json",
-        "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+        "Authorization": "Bearer " + (token or os.environ["GITHUB_TOKEN"]),
         "User-Agent": "bot_pr_auto_merge",
         "X-GitHub-Api-Version": "2022-11-28",
     })
@@ -117,8 +121,8 @@ def request(method, url, body=None):
     return json.loads(payload) if payload else None
 
 
-def api(method, path, body=None):
-    return request(method, "https://api.github.com" + path, body)
+def api(method, path, body=None, token=None):
+    return request(method, "https://api.github.com" + path, body, token)
 
 
 def graphql(query, **variables):
@@ -153,8 +157,9 @@ def blocking_checks(check_runs, statuses):
 
 def fetch_checks(pr):
     sha = pr["head"]["sha"]
-    runs = api("GET", "/repos/%s/commits/%s/check-runs?per_page=100" % (REPO, sha))
-    status = api("GET", "/repos/%s/commits/%s/status?per_page=100" % (REPO, sha))
+    token = os.environ.get("READ_TOKEN") or None
+    runs = api("GET", "/repos/%s/commits/%s/check-runs?per_page=100" % (REPO, sha), token=token)
+    status = api("GET", "/repos/%s/commits/%s/status?per_page=100" % (REPO, sha), token=token)
     return runs["check_runs"], status["statuses"]
 
 

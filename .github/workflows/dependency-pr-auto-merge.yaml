@@ -62,7 +62,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      checks: read # Read the PR's check runs (READ_TOKEN); the App token can't.
       contents: read # Check out the default branch.
+      statuses: read # Read the PR's commit statuses (READ_TOKEN).
     steps:
       # Always run the script from the default branch, never from the PR.
       - name: Checkout code
@@ -83,6 +85,7 @@ jobs:
       - name: Update auto-merge and approvals
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          READ_TOKEN: ${{ github.token }}
           APP_LOGIN: ${{ format('{0}[bot]', steps.app-token.outputs.app-slug) }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr-number }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}

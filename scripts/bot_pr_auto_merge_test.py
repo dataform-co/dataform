@@ -153,8 +153,9 @@ class EnableAutoMergeTest(unittest.TestCase):
                 raise RuntimeError(error)
             return {}
 
-        def api(method, path, body=None):
+        def api(method, path, body=None, token=None):
             if method == "GET":
+                calls.append(("read-token", token))
                 return ({"check_runs": list(runs)} if "check-runs" in path
                         else {"statuses": list(statuses)})
             calls.append((method, path, body))
@@ -191,6 +192,15 @@ class EnableAutoMergeTest(unittest.TestCase):
         calls = self.run_enable("Pull request Pull request is in unstable status",
                                 runs=[check("Windows", None, "queued")])
         self.assertNotIn(self.MERGE, calls)
+
+    def test_checks_are_read_with_read_token(self):
+        os.environ["READ_TOKEN"] = "read-token-value"
+        try:
+            calls = self.run_enable("Pull request Pull request is in unstable status",
+                                    runs=[check("CodeQL", "neutral")])
+        finally:
+            del os.environ["READ_TOKEN"]
+        self.assertIn(("read-token", "read-token-value"), calls)
 
     def test_other_errors_are_raised(self):
         with self.assertRaises(RuntimeError):
