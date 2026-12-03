@@ -952,6 +952,7 @@ SELECT * FROM \${ref("std_inc")}`,
 
       const schemasCalls: Array<string | undefined> = [];
       const executedStatements: string[] = [];
+      const deletedTargets: dataform.ITarget[] = [];
       const stubAdapter: IDbAdapter = {
         execute: async (statement: string) => {
           executedStatements.push(statement);
@@ -978,7 +979,9 @@ SELECT * FROM \${ref("std_inc")}`,
             fields: [],
           });
         },
-        deleteTable: async () => {},
+        deleteTable: async (target: dataform.ITarget) => {
+          deletedTargets.push(target);
+        },
         setMetadata: async () => {},
       };
 
@@ -986,7 +989,8 @@ SELECT * FROM \${ref("std_inc")}`,
       const incAction = executionGraph.actions.find((a) => a.target?.name === "std_inc");
       const tableAction = executionGraph.actions.find((a) => a.target?.name === "std_table");
 
-      // ExecutionSql emits standard 3-part DDL (not Lakehouse scratch-table / no-DROP-VIEW paths).
+      // ExecutionSql emits standard 3-part DDL (not the Lakehouse scratch-table path, and without
+      // inline DROP VIEW — type conflicts are handled via dbadapter.deleteTable in Runner).
       const incSql = incAction?.tasks?.[0]?.statement || "";
       expect(incSql).to.include(
         `FROM \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}.INFORMATION_SCHEMA.COLUMNS\``,
@@ -995,13 +999,16 @@ SELECT * FROM \${ref("std_inc")}`,
       expect(incSql).to.not.include("expiration_timestamp");
 
       const tableSql = tableAction?.tasks?.[0]?.statement || "";
+      expect(tableSql).to.not.include("drop view");
       expect(tableSql).to.include(
-        `drop view if exists \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}.std_table\``,
+        `create or replace table \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}.std_table\``,
       );
 
-      // Runner treats the missing dotted dataset as a normal dataset and emits CREATE SCHEMA.
+      // Runner treats the missing dotted dataset as a normal dataset, emits CREATE SCHEMA, and
+      // deletes the conflicting VIEW for `std_table` through dbadapter.deleteTable().
       const runResult = await dfapi.run(stubAdapter, executionGraph).result();
       expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(deletedTargets.map((target) => target.name)).to.eql(["std_table"]);
       expect(schemasCalls).to.eql([INTEGRATION_TEST_PROJECT]);
       expect(
         executedStatements.some((stmt) =>

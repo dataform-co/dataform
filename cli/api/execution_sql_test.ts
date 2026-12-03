@@ -430,16 +430,13 @@ suite("ExecutionSql target identifiers", () => {
     () => "test_uuid",
   );
 
-  test("escapes the target when creating and dropping a table", () => {
+  test("escapes the target when creating a table", () => {
     // The name contains every character that could end a quoted identifier or a string literal.
     const target = { database: "project-id", schema: "dataset-id", name: "a`b\"c'd\\" };
     // The target as a quoted identifier: backslashes and backticks are escaped.
     const identifier = "`project-id.dataset-id.a\\`b\"c'd\\\\`";
 
     expect(executionSql.resolveTarget(target)).equals(identifier);
-    expect(executionSql.dropIfExists(target, dataform.TableMetadata.Type.TABLE)).equals(
-      `drop table if exists ${identifier}`,
-    );
     expect(
       executionSql
         .publishTasks(
@@ -966,7 +963,10 @@ suite("ExecutionSql for 4-part Lakehouse targets", () => {
     const tableSql = executionSql
       .publishTasks(regularTable, { fullRefresh: false }, incompatibleMetadata)
       .build()[0].statement;
-    expect(tableSql).to.include("drop view if exists `project-id..dotted_dataset.std_orders`");
+    expect(tableSql).to.not.include("drop view");
+    expect(tableSql).to.equal(
+      "create or replace table `project-id..dotted_dataset.std_orders` as SELECT 1 AS order_id",
+    );
 
     const incTable: dataform.ITable = {
       type: "incremental",
@@ -1055,5 +1055,123 @@ suite("ExecutionSql default uniqueIdGenerator", () => {
     expect(firstId).to.match(/^[0-9a-f]{16}$/);
     expect(secondId).to.match(/^[0-9a-f]{16}$/);
     expect(firstId).to.not.equal(secondId);
+  });
+});
+
+suite("ExecutionSql table types and clean SQL", () => {
+  const executionSql = new ExecutionSql(
+    {
+      defaultDatabase: "project-id",
+      defaultSchema: "dataset-id",
+    },
+    "3.0.0",
+  );
+  const target: dataform.ITarget = {
+    database: "project-id",
+    schema: "dataset-id",
+    name: "my_model",
+  };
+  const allExistingTypes = [
+    dataform.TableMetadata.Type.TABLE,
+    dataform.TableMetadata.Type.VIEW,
+    dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+    dataform.TableMetadata.Type.EXTERNAL,
+    dataform.TableMetadata.Type.SNAPSHOT,
+    dataform.TableMetadata.Type.UNKNOWN,
+  ];
+
+  test("emits no DROP or DECLARE/IF type-detection logic for table, view, or materialized view", () => {
+    const actions: dataform.ITable[] = [
+      { target, type: "table", enumType: dataform.TableType.TABLE, query: "select 1 as id" },
+      { target, type: "view", enumType: dataform.TableType.VIEW, query: "select 1 as id" },
+      {
+        target,
+        type: "view",
+        enumType: dataform.TableType.VIEW,
+        materialized: true,
+        query: "select 1 as id",
+      },
+      {
+        target,
+        type: "incremental",
+        enumType: dataform.TableType.INCREMENTAL,
+        query: "select 1 as id",
+        incrementalQuery: "select 2 as id",
+      },
+    ];
+
+    for (const action of actions) {
+      for (const existingType of allExistingTypes) {
+        const sql = executionSql
+          .publishTasks(action, {}, { target, type: existingType, fields: [{ name: "id" }] })
+          .build()
+          .map((t) => t.statement)
+          .join("\n")
+          .toLowerCase();
+        expect(sql).to.not.include("drop ");
+        expect(sql).to.not.include("declare ");
+        expect(sql).to.not.include("information_schema");
+      }
+    }
+  });
+
+  test("shouldWriteIncrementally is true only when existing object is a TABLE", () => {
+    const incrementalTable: dataform.ITable = {
+      target,
+      type: "incremental",
+      enumType: dataform.TableType.INCREMENTAL,
+      query: "select 1 as id",
+      incrementalQuery: "select 2 as id",
+    };
+
+    expect(
+      executionSql.shouldWriteIncrementally(
+        incrementalTable,
+        {},
+        { target, type: dataform.TableMetadata.Type.TABLE },
+      ),
+    ).to.equal(true);
+
+    for (const nonTableType of [
+      dataform.TableMetadata.Type.VIEW,
+      dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+      dataform.TableMetadata.Type.EXTERNAL,
+      dataform.TableMetadata.Type.SNAPSHOT,
+      dataform.TableMetadata.Type.UNKNOWN,
+    ]) {
+      expect(
+        executionSql.shouldWriteIncrementally(incrementalTable, {}, { target, type: nonTableType }),
+        `type ${dataform.TableMetadata.Type[nonTableType]} should not write incrementally`,
+      ).to.equal(false);
+    }
+
+    expect(executionSql.shouldWriteIncrementally(incrementalTable, {}, undefined)).to.equal(false);
+  });
+
+  test("incremental action over existing MATERIALIZED_VIEW uses non-incremental preOps and CREATE OR REPLACE TABLE", () => {
+    const incrementalTable: dataform.ITable = {
+      target,
+      type: "incremental",
+      enumType: dataform.TableType.INCREMENTAL,
+      protected: true,
+      query: "select 1 as id",
+      incrementalQuery: "select 2 as id",
+      preOps: ["select 'full_pre'"],
+      incrementalPreOps: ["select 'inc_pre'"],
+      postOps: ["select 'full_post'"],
+      incrementalPostOps: ["select 'inc_post'"],
+    };
+
+    const sql = executionSql
+      .publishTasks(
+        incrementalTable,
+        { fullRefresh: false },
+        { target, type: dataform.TableMetadata.Type.MATERIALIZED_VIEW, fields: [{ name: "id" }] },
+      )
+      .build()[0].statement;
+
+    expect(sql).to.equal(
+      "select 'full_pre';\ncreate or replace table `project-id.dataset-id.my_model` as select 1 as id;\nselect 'full_post'",
+    );
   });
 });

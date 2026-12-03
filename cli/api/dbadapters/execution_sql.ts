@@ -69,17 +69,6 @@ from ${source}`;
     return columns ? dml : `EXECUTE IMMEDIATE ("""${dml}""");`;
   }
 
-  public oppositeTableType(type: dataform.TableMetadata.Type) {
-    switch (type) {
-      case dataform.TableMetadata.Type.TABLE:
-        return dataform.TableMetadata.Type.VIEW;
-      case dataform.TableMetadata.Type.VIEW:
-        return dataform.TableMetadata.Type.TABLE;
-      default:
-        throw new Error(`Unexpected table type: ${type}`);
-    }
-  }
-
   public where(query: string, where: string) {
     return where
       ? `
@@ -95,8 +84,8 @@ from ${source}`;
   ) {
     return (
       (!runConfig.fullRefresh || (table.protected && !runConfig.overrideProtected)) &&
-      tableMetadata &&
-      tableMetadata.type !== dataform.TableMetadata.Type.VIEW
+      !!tableMetadata &&
+      tableMetadata.type === dataform.TableMetadata.Type.TABLE
     );
   }
 
@@ -150,7 +139,7 @@ from ${source}`;
     const tasks =
       table.enumType === dataform.TableType.INCREMENTAL
         ? this.buildIncrementalTasks(table, runConfig, preOpTasks, postOpTasks, tableMetadata)
-        : this.buildNonIncrementalTasks(table, preOpTasks, postOpTasks, tableMetadata);
+        : this.buildNonIncrementalTasks(table, preOpTasks, postOpTasks);
     return tasks.concatenate();
   }
 
@@ -158,18 +147,10 @@ from ${source}`;
     table: dataform.ITable,
     preOpTasks: Task[],
     postOpTasks: Task[],
-    tableMetadata?: dataform.ITableMetadata,
   ): Tasks {
     const tasks = new Tasks();
 
     preOpTasks.forEach((statement) => tasks.add(statement));
-
-    const baseTableType = this.baseTableType(table.enumType);
-    if (!isLakehouseTarget(table.target) && tableMetadata && tableMetadata.type !== baseTableType) {
-      tasks.add(
-        Task.statement(this.dropIfExists(table.target, this.oppositeTableType(baseTableType))),
-      );
-    }
     tasks.add(Task.statement(this.createOrReplace(table)));
     postOpTasks.forEach((statement) => tasks.add(statement));
 
@@ -191,13 +172,6 @@ from ${source}`;
 
     if (!usesSchemaChangeScript) {
       preOpTasks.forEach((statement) => tasks.add(statement));
-    }
-
-    const baseTableType = this.baseTableType(table.enumType);
-    if (!isLakehouseTarget(table.target) && tableMetadata && tableMetadata.type !== baseTableType) {
-      tasks.add(
-        Task.statement(this.dropIfExists(table.target, this.oppositeTableType(baseTableType))),
-      );
     }
 
     if (!this.shouldWriteIncrementally(table, runConfig, tableMetadata)) {
@@ -287,10 +261,6 @@ from ${source}`;
     // Add assertion check
     tasks.add(Task.assertion(`select sum(1) as row_count from ${this.resolveTarget(target)}`));
     return tasks;
-  }
-
-  public dropIfExists(target: dataform.ITarget, type: dataform.TableMetadata.Type) {
-    return `drop ${this.tableTypeAsSql(type)} if exists ${this.resolveTarget(target)}`;
   }
 
   private buildIncrementalPredicatesString(incrementalPredicates?: string[] | null): string {

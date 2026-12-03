@@ -602,9 +602,10 @@ export class Runner {
     }
     this.notifyListeners();
 
+    let existingFromJit: dataform.ITableMetadata | null | undefined;
     if (action.jitCode) {
       try {
-        await this.compileJitAction(action, this.dbadapter);
+        existingFromJit = await this.compileJitAction(action, this.dbadapter);
       } catch (e) {
         actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
         actionResult.tasks.push({
@@ -621,7 +622,11 @@ export class Runner {
     }
 
     try {
-      const { ready, dryRunTypeConflict } = await this.prepareTarget(action, actionResult);
+      const { ready, dryRunTypeConflict } = await this.prepareTarget(
+        action,
+        actionResult,
+        existingFromJit,
+      );
       if (!ready) {
         actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
       }
@@ -1051,7 +1056,10 @@ export class Runner {
     return taskResult.status;
   }
 
-  private async compileJitAction(action: dataform.IExecutionAction, client: dbadapters.IDbClient) {
+  private async compileJitAction(
+    action: dataform.IExecutionAction,
+    client: dbadapters.IDbClient,
+  ): Promise<dataform.ITableMetadata | null | undefined> {
     let compilationTargetType =
       dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_UNSPECIFIED;
     if (action.type === "table") {
@@ -1090,13 +1098,16 @@ export class Runner {
         },
         expectedCoreVersion: this.executionOptions.expectedCoreVersion,
       });
-      action.tasks = this.createTasksFromJitResponse(action, jitResponse);
+      const existingMetadata =
+        targetTypeOf(action) !== undefined ? await this.dbadapter.table(action.target) : undefined;
+      action.tasks = this.createTasksFromJitResponse(action, jitResponse, existingMetadata);
       const query = actionDryRunValidationQuery(
         jitResponse.table || jitResponse.incrementalTable?.regular || jitResponse.assertion,
       );
       if (query) {
         this.jitDryRunValidationQueries.set(dryRunValidationQueryKey(action.target), query);
       }
+      return existingMetadata;
     } finally {
       if (cancelHandler) {
         this.eEmitter.removeListener(CANCEL_EVENT, cancelHandler);
@@ -1107,6 +1118,7 @@ export class Runner {
   private createTasksFromJitResponse(
     action: dataform.IExecutionAction,
     jitResponse: dataform.IJitCompilationResponse,
+    existingMetadata?: dataform.ITableMetadata | null,
   ): dataform.IExecutionTask[] {
     if (jitResponse.table) {
       const table = dataform.Table.create({
@@ -1117,7 +1129,7 @@ export class Runner {
       return this.executionSql.createTableTasks(
         table,
         this.graph.runConfig,
-        this.warehouseStateByTarget.get(targetIdentityKey(action.target)),
+        existingMetadata ?? undefined,
       );
     } else if (jitResponse.operation) {
       const operation = dataform.Operation.create({
@@ -1143,7 +1155,7 @@ export class Runner {
       return this.executionSql.createTableTasks(
         table,
         this.graph.runConfig,
-        this.warehouseStateByTarget.get(targetIdentityKey(action.target)),
+        existingMetadata ?? undefined,
       );
     }
     return [];

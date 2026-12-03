@@ -265,15 +265,17 @@ suite("run", ({ afterEach }) => {
     expect(executedSqlFull).to.contain("SELECT 'full' as t");
 
     // 2. Mock that the table now exists in the warehouse
-    executionGraph.warehouseState.tables.push({
+    const existingTableMetadata = {
       target,
       type: dataform.TableMetadata.Type.TABLE,
       fields: [{ name: "t" }],
-    });
+    };
+    executionGraph.warehouseState.tables.push(existingTableMetadata);
 
     // 3. Second run - table exists, should use 'incremental' path
     const { mockAdapter: mockAdapterIncremental, adapterInstance: adapterInstanceIncremental } =
       createMocks();
+    when(mockAdapterIncremental.table(anything())).thenResolve(existingTableMetadata as any);
     runner = new Runner(adapterInstanceIncremental, executionGraph, {
       jitCompiler: inProcessJitCompiler,
     });
@@ -301,11 +303,13 @@ suite("run", ({ afterEach }) => {
       },
     ]);
     // Mock that the table already exists in the warehouse as a TABLE with a 't' field
-    executionGraph.warehouseState.tables.push({
+    const existingTableMetadata = {
       target,
       type: dataform.TableMetadata.Type.TABLE,
       fields: [{ name: "t" }],
-    });
+    };
+    executionGraph.warehouseState.tables.push(existingTableMetadata);
+    when(mockAdapter.table(anything())).thenResolve(existingTableMetadata as any);
 
     const runner = new Runner(adapterInstance, executionGraph, {
       jitCompiler: inProcessJitCompiler,
@@ -325,6 +329,41 @@ suite("run", ({ afterEach }) => {
         "select `t`\n" +
         "from (SELECT 'inc' as t\n" +
         ") as insertions",
+    );
+  });
+
+  test("JiT materialized view preserves materialized flag and checks fresh table() once", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "mv_jit" };
+    when(mockAdapter.table(anything())).thenResolve(
+      dataform.TableMetadata.create({
+        target,
+        type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+      }),
+    );
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "view",
+        materialized: true,
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: inProcessJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    verify(mockAdapter.table(anything())).once();
+    verify(mockAdapter.deleteTable(anything(), anything())).never();
+    const [executedSql] = capture(mockAdapter.execute).last();
+    expect(executedSql).to.equal(
+      "create or replace materialized view `db.sch.mv_jit` as SELECT 1 AS id",
     );
   });
 

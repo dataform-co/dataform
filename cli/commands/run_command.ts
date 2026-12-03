@@ -53,7 +53,7 @@ export function warnAboutOverrideProtectedFullRefresh(
 ) {
   const existingTableTargets = new Set(
     (executionGraph.warehouseState?.tables ?? [])
-      .filter((table) => table.target && table.type !== dataform.TableMetadata.Type.VIEW)
+      .filter((table) => table.target && table.type === dataform.TableMetadata.Type.TABLE)
       .map((table) => targetIdentityKey(table.target!)),
   );
 

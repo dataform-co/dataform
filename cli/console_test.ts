@@ -35,6 +35,13 @@ suite("printExecutionGraph", () => {
         },
         {
           type: "table",
+          tableType: "view",
+          materialized: true,
+          target: { database: "proj", schema: "ds", name: "view_to_mv" },
+          tasks: [{ type: "statement", statement: "SELECT 1" }],
+        },
+        {
+          type: "table",
           tableType: "incremental",
           target: { database: "proj", schema: "ds", name: "missing_table" },
           tasks: [],
@@ -57,6 +64,11 @@ suite("printExecutionGraph", () => {
             type: dataform.TableMetadata.Type.TABLE,
             lastUpdatedMillis: timestampMillis,
           },
+          {
+            target: { database: "proj", schema: "ds", name: "view_to_mv" },
+            type: dataform.TableMetadata.Type.VIEW,
+            lastUpdatedMillis: timestampMillis,
+          },
         ],
       },
     });
@@ -76,9 +88,10 @@ suite("printExecutionGraph", () => {
     const plainOutput = chunks.join("").replace(/\x1b\[[0-9;]*m/g, "");
     expect(plainOutput).equals(
       [
-        "3 dataset(s):",
+        "4 dataset(s):",
         "  ds.existing_table [table] (last modified: 2026-11-04 14:08:23 UTC)",
         "  ds.type_changed_to_view [view] (type: table -> view, last modified: 2026-11-04 14:08:23 UTC)",
+        "  ds.view_to_mv [view] (type: view -> materialized view, last modified: 2026-11-04 14:08:23 UTC)",
         "  ds.missing_table [incremental] [disabled] (does not exist)",
         "1 assertion(s):",
         "  ds.my_assertion",

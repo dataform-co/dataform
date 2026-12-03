@@ -221,14 +221,20 @@ suite("@dataform/api/build", () => {
         graph,
         {},
         dataform.WarehouseState.create({
-          tables: [{ target: graph.tables[0].target, fields: [] }],
+          tables: [
+            {
+              target: graph.tables[0].target,
+              type: dataform.TableMetadata.Type.TABLE,
+              fields: [],
+            },
+          ],
         }),
       ).build().actions[0];
       expect(action.tasks).eql([
         dataform.ExecutionTask.create({
           type: "statement",
           statement:
-            "incremental preOp;\ndrop view if exists `schema.a`;\ninsert into `schema.a`\n()\nselect \nfrom (incremental foo\n) as insertions;\nincremental postOp",
+            "incremental preOp;\ninsert into `schema.a`\n()\nselect \nfrom (incremental foo\n) as insertions;\nincremental postOp",
         }),
       ]);
     });
