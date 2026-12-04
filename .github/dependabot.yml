@@ -7,7 +7,7 @@ updates:
   # keeps updating to the newest versions. Majors are left to manual updates.
   # Note: with pnpm, Dependabot can only update direct dependencies (listed in
   # package.json). Vulnerable transitive dependencies are fixed with
-  # pnpm.overrides in package.json (see scripts/update_vulnerable_deps).
+  # overrides in pnpm-workspace.yaml.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:

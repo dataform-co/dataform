@@ -59,6 +59,9 @@ jobs:
       - name: Run major updates report tests
         run: ./scripts/report_major_updates_test.py
 
+      - name: Run vulnerable deps update script tests
+        run: ./scripts/update_vulnerable_deps_test.py
+
   # Unit and integration tests run on Cloud Build (cloudbuild-test.yaml); this job only
   # builds the packages and the smoke test bundle that the Windows job needs.
   build-linux:

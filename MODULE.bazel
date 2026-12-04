@@ -27,7 +27,7 @@ npm.npm_translate_lock(
 use_repo(npm, "npm")
 
 pnpm = use_extension("@aspect_rules_js//npm:extensions.bzl", "pnpm")
-pnpm.pnpm(pnpm_version = "9.7.1")
+pnpm.pnpm(pnpm_version_from = "//:package.json")
 use_repo(pnpm, "pnpm")
 
 typescript = use_extension("@aspect_rules_ts//ts:extensions.bzl", "typescript")

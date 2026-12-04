@@ -7,13 +7,17 @@ versions that the Bazel build downloads itself. This script updates:
   - Node.js: node.toolchain(node_version = ...) in MODULE.bazel, to the newest
     release of the current major line published at least NODE_COOLDOWN_DAYS
     ago;
-  - pnpm: pnpm_version and pnpm_version_integrity in pnpm.pnpm(...) in
-    MODULE.bazel, and "packageManager" in package.json, to the newest release
-    of the current major published at least PNPM_COOLDOWN_DAYS ago (pnpm is
-    installed from the npm registry, so it reaches the registry used by CI as
-    late as other npm packages). The integrity is set because aspect_rules_js
-    only knows the integrity of the pnpm versions that existed when it was
-    released.
+  - pnpm: to the newest release of the current major published at least
+    PNPM_COOLDOWN_DAYS ago (pnpm is installed from the npm registry, so it
+    reaches the registry used by CI as late as other npm packages). The
+    integrity is always set, because aspect_rules_js only knows the integrity
+    of the pnpm versions that existed when it was released:
+      - with pnpm.pnpm(pnpm_version_from = "//:package.json") in MODULE.bazel,
+        only "packageManager" in package.json changes, to
+        "pnpm@<version>+sha512.<hex>" (the corepack format, which
+        aspect_rules_js reads the integrity from);
+      - with pnpm.pnpm(pnpm_version = ...), pnpm_version and
+        pnpm_version_integrity in MODULE.bazel and "packageManager" change.
 
 Major versions are never updated. Bazel itself isn't updated yet: .bazelversion
 and the gcr.io/bazel-public/bazel image tags in the cloudbuild*.yaml files have
@@ -23,8 +27,13 @@ If a lookup fails (network error, unexpected data, invalid integrity), the
 script prints the errors and exits with 1 without changing any files, so that
 a failed lookup is never mistaken for "up to date" or a partial update.
 
-MODULE.bazel.lock must be refreshed afterwards, e.g. with
-`bazel build --nobuild --lockfile_mode=update //...`. Review its diff: for
+The lockfiles must be refreshed afterwards, in this order (as in the Toolchain
+updates workflow):
+  1. when pnpm changes, pnpm-lock.yaml (pnpm 11+ records its own version
+     there), with `bazel run -- @pnpm --dir "$PWD" install --lockfile-only`;
+  2. MODULE.bazel.lock, which depends on pnpm-lock.yaml, with
+     `bazel build --nobuild --lockfile_mode=update //...`.
+Review the MODULE.bazel.lock diff: for
 Node.js versions newer than the ones rules_nodejs has built-in checksums for,
 the node extension downloads the release's SHASUMS256.txt during the refresh,
 so the checksums of the Node.js archives are only pinned in MODULE.bazel.lock.
@@ -41,6 +50,7 @@ Writes a markdown summary (for the PR description) to --summary and exits with
 """
 
 import argparse
+import base64
 import datetime
 import http.client
 import json
@@ -62,12 +72,14 @@ NPM_REGISTRY = "https://registry.npmjs.org/"
 FETCH_ERRORS = (OSError, http.client.HTTPException, ValueError, KeyError, TypeError)
 
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-INTEGRITY = re.compile(r"^sha512-[A-Za-z0-9+/]+={0,2}\Z")
+# A SHA-512 digest (64 bytes) in base64: 86 characters and "==".
+INTEGRITY = re.compile(r"^sha512-[A-Za-z0-9+/]{86}==\Z")
 NODE_VERSION_ATTR = re.compile(r'(node\.toolchain\([^)]*?node_version\s*=\s*")([^"]+)(")', re.S)
 PNPM_CALL = re.compile(r"(?P<head>pnpm\.pnpm\()(?P<args>[^)]*)(?P<tail>\))", re.S)
 PNPM_VERSION_ATTR = re.compile(r'(\bpnpm_version\s*=\s*")([^"]+)(")')
 PNPM_INTEGRITY_ATTR = re.compile(r'(\bpnpm_version_integrity\s*=\s*")([^"]*)(")')
 PACKAGE_MANAGER = re.compile(r'("packageManager"\s*:\s*"pnpm@)([^"]+)(")')
+PNPM_VERSION_FROM_ATTR = re.compile(r"\bpnpm_version_from\s*=")
 
 
 # --- Versions ----------------------------------------------------------------
@@ -146,8 +158,29 @@ def set_pnpm_version(module, version, integrity):
 
 
 def package_manager_version(package_json):
+    """The pnpm version in "packageManager", without a "+sha512..." hash."""
     match = PACKAGE_MANAGER.search(package_json)
-    return match.group(2) if match else None
+    return match.group(2).split("+")[0] if match else None
+
+
+def uses_pnpm_version_from(module):
+    """Whether pnpm.pnpm(...) reads the version from package.json."""
+    call = PNPM_CALL.search(module)
+    return bool(call and PNPM_VERSION_FROM_ATTR.search(call.group("args")))
+
+
+def current_pnpm_version(module, package_json):
+    if uses_pnpm_version_from(module):
+        return package_manager_version(package_json)
+    return pnpm_version(module)
+
+
+def corepack_hash(integrity):
+    """Converts an npm integrity ("sha512-<base64>") to the corepack suffix of
+    "packageManager" ("sha512.<hex>")."""
+    if not INTEGRITY.match(integrity):
+        raise ValueError("unexpected pnpm integrity: %r" % integrity)
+    return "sha512." + base64.b64decode(integrity[len("sha512-"):], validate=True).hex()
 
 
 def set_package_manager_version(package_json, version):
@@ -192,7 +225,8 @@ def npm_releases(package):
 
 # --- Updates -------------------------------------------------------------------
 
-def plan_updates(module, now, fetch_node_releases=node_releases, fetch_pnpm=pnpm_package):
+def plan_updates(module, now, fetch_node_releases=node_releases, fetch_pnpm=pnpm_package,
+                 package_json=""):
     """Returns (updates, errors). updates is a list of dicts with name, current,
     new, released and, for pnpm, integrity; errors lists the lookups that
     failed. Callers must not apply any update if there are errors."""
@@ -210,9 +244,10 @@ def plan_updates(module, now, fetch_node_releases=node_releases, fetch_pnpm=pnpm
             updates.append({"name": "Node.js", "current": fmt(current), "new": fmt(best[0]),
                             "released": best[1]})
 
-    current = parse_version(pnpm_version(module) or "")
+    current = parse_version(current_pnpm_version(module, package_json) or "")
     if not current:
-        errors.append("no pnpm.pnpm(pnpm_version) in %s" % MODULE_BAZEL)
+        errors.append("no pnpm version: pnpm.pnpm(pnpm_version) in %s, or packageManager in "
+                      "%s with pnpm_version_from" % (MODULE_BAZEL, PACKAGE_JSON))
     else:
         try:
             package = fetch_pnpm()
@@ -234,6 +269,9 @@ def apply_updates(module, package_json, updates):
     for update in updates:
         if update["name"] == "Node.js":
             module = set_node_version(module, update["new"])
+        elif update["name"] == "pnpm" and uses_pnpm_version_from(module):
+            package_json = set_package_manager_version(
+                package_json, "%s+%s" % (update["new"], corepack_hash(update["integrity"])))
         elif update["name"] == "pnpm":
             module = set_pnpm_version(module, update["new"], update["integrity"])
             package_json = set_package_manager_version(package_json, update["new"])
@@ -259,9 +297,11 @@ def update_summary(updates):
         "Release notes: [Node.js](https://github.com/nodejs/node/releases), "
         "[pnpm](https://github.com/pnpm/pnpm/releases).",
         "",
-        "`MODULE.bazel.lock` is refreshed with the new versions. Please check its diff: for "
-        "Node.js versions that rules_nodejs has no built-in checksums for, the checksums of the "
-        "Node.js archives (from the release's `SHASUMS256.txt`) are only pinned there.",
+        "`MODULE.bazel.lock` is refreshed with the new versions (and `pnpm-lock.yaml` when "
+        "pnpm changes, since pnpm records its own version there). Please check the "
+        "`MODULE.bazel.lock` diff: for Node.js versions that rules_nodejs has no built-in "
+        "checksums for, the checksums of the Node.js archives (from the release's "
+        "`SHASUMS256.txt`) are only pinned there.",
         "",
         "To merge: check the release notes and the lockfile diff, approve, and comment "
         "`/gcbrun`; auto-merge is enabled by the Dependency PR auto-merge workflow.",
@@ -289,11 +329,12 @@ def main():
     now = datetime.datetime.now(datetime.timezone.utc)
     module, package_json = read(MODULE_BAZEL), read(PACKAGE_JSON)
 
-    if package_manager_version(package_json) != pnpm_version(module):
+    if not uses_pnpm_version_from(module) and \
+            package_manager_version(package_json) != pnpm_version(module):
         print("WARNING: packageManager in %s (%s) differs from pnpm_version in %s (%s)"
               % (PACKAGE_JSON, package_manager_version(package_json), MODULE_BAZEL,
                  pnpm_version(module)), file=sys.stderr)
-    updates, errors = plan_updates(module, now)
+    updates, errors = plan_updates(module, now, package_json=package_json)
     if errors:
         for error in errors:
             print("ERROR: %s" % error, file=sys.stderr)
