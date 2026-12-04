@@ -227,11 +227,88 @@ class PlanUpdatesTest(unittest.TestCase):
         self.assertEqual(len(errors), 2)
 
 
+BAZEL_RELEASES = [("9.3.3", days_ago(15)), ("9.4.0", days_ago(10)), ("9.5.0", days_ago(3)),
+                  ("10.0.0", days_ago(20)), ("8.9.0", days_ago(15))]
+CLOUDBUILD = """steps:
+  # gcr.io/bazel-public/bazel runs as ubuntu (uid 1000, gid 0), not root.
+  - name: gcr.io/bazel-public/bazel:9.3.3
+  - name: gcr.io/bazel-public/bazel:9.3.3
+"""
+
+
+class BazelTest(unittest.TestCase):
+
+    def plan(self, version="9.3.3", releases=BAZEL_RELEASES, images=None):
+        errors = []
+        update = tool.plan_bazel_update(
+            version, NOW, lambda: releases,
+            (lambda v: True) if images is None else (lambda v: v in images), errors)
+        return update, errors
+
+    def test_newest_in_major_after_cooldown(self):
+        # 9.5.0 is too new (7-day cooldown), 10.0.0 is another major.
+        update, errors = self.plan()
+        self.assertEqual(errors, [])
+        self.assertEqual((update["current"], update["new"]), ("9.3.3", "9.4.0"))
+
+    def test_skips_versions_without_an_image(self):
+        update, _ = self.plan(images={"9.3.3"})
+        self.assertIsNone(update)
+        update, _ = self.plan(releases=BAZEL_RELEASES + [("9.3.4", days_ago(12))],
+                              images={"9.3.4"})
+        self.assertEqual(update["new"], "9.3.4")
+
+    def test_up_to_date(self):
+        update, errors = self.plan(version="9.4.0")
+        self.assertIsNone(update)
+        self.assertEqual(errors, [])
+
+    def test_errors(self):
+        _, errors = self.plan(version="")
+        self.assertIn("can't read the Bazel version", errors[0])
+
+        def fail():
+            raise TimeoutError("read timed out")
+        errors = []
+        self.assertIsNone(tool.plan_bazel_update("9.3.3", NOW, fail, lambda v: True, errors))
+        self.assertIn("can't get the Bazel releases", errors[0])
+
+    def test_plan_updates_includes_bazel_only_when_given(self):
+        kwargs = dict(fetch_node_releases=lambda: [], fetch_pnpm=lambda: pnpm_doc(),
+                      fetch_bazel_releases=lambda: BAZEL_RELEASES,
+                      bazel_image_exists=lambda v: True)
+        updates, _ = tool.plan_updates(MODULE, NOW, **kwargs)
+        self.assertNotIn("Bazel", [u["name"] for u in updates])
+        updates, errors = tool.plan_updates(MODULE, NOW, bazel_version="9.3.3", **kwargs)
+        self.assertEqual(errors, [])
+        self.assertEqual(updates[0]["name"], "Bazel")
+
+    def test_apply(self):
+        files = {".bazelversion": "9.3.3\n", "cloudbuild-test.yaml": CLOUDBUILD}
+        changed = tool.apply_bazel_update(files, [{"name": "Bazel", "new": "9.4.0"}])
+        self.assertEqual(changed[".bazelversion"], "9.4.0\n")
+        self.assertEqual(changed["cloudbuild-test.yaml"].count("bazel-public/bazel:9.4.0"), 2)
+        self.assertNotIn(":9.3.3", changed["cloudbuild-test.yaml"])
+        # The comment without a tag stays.
+        self.assertIn("# gcr.io/bazel-public/bazel runs as ubuntu", changed["cloudbuild-test.yaml"])
+        self.assertEqual(tool.apply_bazel_update(files, [{"name": "Node.js", "new": "1"}]), {})
+
+    def test_image_files_exist_and_match_bazelversion(self):
+        # Keeps BAZEL_IMAGE_FILES in sync with the repo.
+        root = os.path.dirname(SCRIPTS)
+        version = open(os.path.join(root, ".bazelversion")).read().strip()
+        for path in tool.BAZEL_IMAGE_FILES:
+            text = open(os.path.join(root, path)).read()
+            tags = {m.group(2) for m in tool.BAZEL_IMAGE_TAG.finditer(text)}
+            self.assertEqual(tags, {version}, path)
+
+
 class MainTest(unittest.TestCase):
 
     def test_fails_without_changing_files_when_a_lookup_fails(self):
         written = []
         with mock.patch.object(tool, "read", side_effect=[MODULE, PACKAGE_JSON]), \
+                mock.patch.object(tool, "read_bazel_files", return_value={".bazelversion": "9.3.3\n"}), \
                 mock.patch.object(tool, "write", side_effect=lambda *a: written.append(a)), \
                 mock.patch.object(tool, "plan_updates",
                                   return_value=([{"name": "pnpm"}], ["can't get it"])), \
