@@ -1,0 +1,392 @@
+import { expect } from "chai";
+
+import { dataform } from "df/protos/ts";
+import {
+  asPlainObject,
+  suite,
+  test,
+  writeDefinitionFile,
+  writeWorkflowSettingsFile,
+} from "df/testing";
+import { TmpDirFixture } from "df/testing/fixtures";
+import { coreExecutionRequestFromPath, runMainInVm } from "df/testing/run_core";
+
+suite("Lakehouse strict dataset naming rules", ({ afterEach }) => {
+  const tmpDirFixture = new TmpDirFixture(afterEach);
+
+  function expectNoTargetType(target?: dataform.ITarget | null) {
+    expect(target).to.not.equal(undefined);
+    expect(target).to.not.equal(null);
+    expect("targetType" in asPlainObject(target)).equals(false);
+  }
+
+  const lakehouseTriggerModes = [
+    {
+      modeLabel: "action lakehouse block without defaultLakehouseConfig",
+      extraSettings: "",
+      addLakehouseAction: (projectDir: string) => {
+        writeDefinitionFile(
+          projectDir,
+          "lh_trigger.sqlx",
+          `config { type: "table", project: "lh-proj", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+        );
+      },
+    },
+    {
+      modeLabel: "defaultLakehouseConfig alone without any lakehouse block",
+      extraSettings: `defaultLakehouseConfig:\n  catalog: def_cat\n  namespace: def_ns\n`,
+      addLakehouseAction: (_projectDir: string) => {},
+    },
+  ];
+
+  const invalidDatasetNames = [
+    { label: "leading dot", value: ".name" },
+    { label: "trailing dot", value: "name." },
+    { label: "dotted name", value: "a.b" },
+    { label: "project-qualified name", value: "other-project.name" },
+    { label: "hyphenated name", value: "my-dataset" },
+    { label: "space in name", value: "my dataset" },
+    { label: "1,025 characters", value: "a".repeat(1025) },
+  ];
+
+  const validDatasetNames = [
+    { label: "standard letters", value: "dataform" },
+    { label: "leading underscore", value: "_hidden" },
+    { label: "mixed case and digit", value: "Mixed_Case_1" },
+    { label: "1,024 characters", value: "a".repeat(1024) },
+  ];
+
+  lakehouseTriggerModes.forEach(({ modeLabel, extraSettings, addLakehouseAction }) => {
+    invalidDatasetNames.forEach(({ label, value }) => {
+      test(`rejects invalid defaultDataset (${label}) when project uses Lakehouse (${modeLabel}) and allows it without Lakehouse`, () => {
+        const lhDir = tmpDirFixture.createNewTmpDir();
+        const defaultProjectLine =
+          value === "other-project.name" ? "" : "defaultProject: my-project\n";
+        writeWorkflowSettingsFile(
+          lhDir,
+          `${defaultProjectLine}defaultDataset: "${value}"\ndefaultLocation: US\n${extraSettings}`,
+        );
+        addLakehouseAction(lhDir);
+        writeDefinitionFile(lhDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+        writeDefinitionFile(lhDir, "t2.sqlx", `config { type: "table" }\nSELECT 2`);
+
+        const lhGraph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
+        expect(lhGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+          `defaultDataset ("${value}") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+        ]);
+        expect(lhGraph.graphErrors.compilationErrors[0].fileName).equals("workflow_settings.yaml");
+
+        const plainDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          plainDir,
+          `${defaultProjectLine}defaultDataset: "${value}"\ndefaultLocation: US\n`,
+        );
+        writeDefinitionFile(plainDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+        const plainGraph = runMainInVm(coreExecutionRequestFromPath(plainDir)).compile
+          .compiledGraph;
+        expect(plainGraph.graphErrors.compilationErrors).deep.equals([]);
+        expect(plainGraph.tables[0].target.schema).equals(value);
+      });
+
+      test(`rejects invalid defaultAssertionDataset (${label}) when project uses Lakehouse (${modeLabel}) and allows it without Lakehouse`, () => {
+        const lhDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          lhDir,
+          `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultAssertionDataset: "${value}"\ndefaultLocation: US\n${extraSettings}`,
+        );
+        addLakehouseAction(lhDir);
+        writeDefinitionFile(lhDir, "a1.sqlx", `config { type: "assertion" }\nSELECT 1 WHERE FALSE`);
+        writeDefinitionFile(lhDir, "a2.sqlx", `config { type: "assertion" }\nSELECT 2 WHERE FALSE`);
+
+        const lhGraph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
+        expect(lhGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+          `defaultAssertionDataset ("${value}") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+        ]);
+        expect(lhGraph.graphErrors.compilationErrors[0].fileName).equals("workflow_settings.yaml");
+
+        const plainDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          plainDir,
+          `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultAssertionDataset: "${value}"\ndefaultLocation: US\n`,
+        );
+        writeDefinitionFile(
+          plainDir,
+          "a1.sqlx",
+          `config { type: "assertion" }\nSELECT 1 WHERE FALSE`,
+        );
+        const plainGraph = runMainInVm(coreExecutionRequestFromPath(plainDir)).compile
+          .compiledGraph;
+        expect(plainGraph.graphErrors.compilationErrors).deep.equals([]);
+        expect(plainGraph.assertions[0].target.schema).equals(value);
+      });
+    });
+
+    validDatasetNames.forEach(({ label, value }) => {
+      test(`allows valid BigQuery dataset names (${label}) for both defaults in a project that uses Lakehouse (${modeLabel})`, () => {
+        const projectDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          projectDir,
+          `defaultProject: my-project\ndefaultDataset: "${value}"\ndefaultAssertionDataset: "${value}"\ndefaultLocation: US\n${extraSettings}`,
+        );
+        addLakehouseAction(projectDir);
+        writeDefinitionFile(projectDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+        writeDefinitionFile(
+          projectDir,
+          "a1.sqlx",
+          `config { type: "assertion" }\nSELECT 1 WHERE FALSE`,
+        );
+
+        const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+      });
+    });
+
+    [
+      "c.n",
+      ".name",
+      "other-project.dataset",
+      ".INFORMATION_SCHEMA",
+      "a.b.INFORMATION_SCHEMA",
+    ].forEach((declSchema) => {
+      test(`rejects declaration with schema "${declSchema}" and no lakehouse block when project uses Lakehouse (${modeLabel}) and allows it without Lakehouse`, () => {
+        const lhDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          lhDir,
+          `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n${extraSettings}`,
+        );
+        addLakehouseAction(lhDir);
+        writeDefinitionFile(
+          lhDir,
+          "bad_decl.sqlx",
+          `config { type: "declaration", schema: "${declSchema}", name: "ext_tbl" }`,
+        );
+
+        const lhGraph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
+        expect(lhGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+          `Declaration dataset ("${declSchema}") cannot include '.' in a project that uses Lakehouse. Use a 'lakehouse' block to declare a Lakehouse table, or set 'project' and 'dataset' separately to reference another project.`,
+        ]);
+        expect(lhGraph.graphErrors.compilationErrors[0].fileName).equals(
+          "definitions/bad_decl.sqlx",
+        );
+
+        const plainDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          plainDir,
+          `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n`,
+        );
+        writeDefinitionFile(
+          plainDir,
+          "ok_decl.sqlx",
+          `config { type: "declaration", schema: "${declSchema}", name: "ext_tbl" }`,
+        );
+        const plainGraph = runMainInVm(coreExecutionRequestFromPath(plainDir)).compile
+          .compiledGraph;
+        expect(plainGraph.graphErrors.compilationErrors).deep.equals([]);
+        expect(asPlainObject(plainGraph.declarations[0].target)).deep.equals({
+          database: "my-project",
+          schema: declSchema,
+          name: "ext_tbl",
+        });
+      });
+    });
+
+    [
+      "region-us.INFORMATION_SCHEMA",
+      "my_dataset.INFORMATION_SCHEMA",
+      "my_dataset.information_schema",
+    ].forEach((infoSchema) => {
+      test(`allows INFORMATION_SCHEMA declaration "${infoSchema}" in a project that uses Lakehouse (${modeLabel})`, () => {
+        const lhDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          lhDir,
+          `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n${extraSettings}`,
+        );
+        addLakehouseAction(lhDir);
+        writeDefinitionFile(
+          lhDir,
+          "info_decl.sqlx",
+          `config { type: "declaration", schema: "${infoSchema}", name: "TABLES" }`,
+        );
+        writeDefinitionFile(
+          lhDir,
+          "consumer.sqlx",
+          `config { type: "view" }\nSELECT * FROM \${ref("${infoSchema}", "TABLES")}`,
+        );
+
+        const graph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+        expect(asPlainObject(graph.declarations[0].target)).deep.equals({
+          database: "my-project",
+          schema: infoSchema,
+          name: "TABLES",
+        });
+      });
+    });
+  });
+
+  [
+    { label: "catalog only", yamlConfig: `defaultLakehouseConfig:\n  catalog: def_cat\n` },
+    { label: "namespace only", yamlConfig: `defaultLakehouseConfig:\n  namespace: def_ns\n` },
+  ].forEach(({ label, yamlConfig }) => {
+    test(`triggers strict validation when defaultLakehouseConfig sets ${label} without any lakehouse block`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(
+        projectDir,
+        `defaultProject: my-project\ndefaultDataset: ".name"\ndefaultAssertionDataset: "a.b"\ndefaultLocation: US\n${yamlConfig}`,
+      );
+      writeDefinitionFile(projectDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+      writeDefinitionFile(
+        projectDir,
+        "decl.sqlx",
+        `config { type: "declaration", schema: "ext.ds", name: "ext_tbl" }`,
+      );
+
+      const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+      expect(graph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+        `defaultDataset (".name") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+        `defaultAssertionDataset ("a.b") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+        `Declaration dataset ("ext.ds") cannot include '.' in a project that uses Lakehouse. Use a 'lakehouse' block to declare a Lakehouse table, or set 'project' and 'dataset' separately to reference another project.`,
+      ]);
+    });
+  });
+
+  test("does not trigger strict validation when defaultLakehouseConfig is empty and there are no lakehouse blocks", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      `defaultProject: my-project\ndefaultDataset: ".name"\ndefaultAssertionDataset: "a.b"\ndefaultLocation: US\ndefaultLakehouseConfig: {}\n`,
+    );
+    writeDefinitionFile(projectDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+    writeDefinitionFile(
+      projectDir,
+      "a1.sqlx",
+      `config { type: "assertion" }\nSELECT 1 WHERE FALSE`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "decl.sqlx",
+      `config { type: "declaration", schema: "ext.ds", name: "ext_tbl" }`,
+    );
+
+    const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+    expect(graph.graphErrors.compilationErrors).deep.equals([]);
+    expectNoTargetType(graph.tables[0].target);
+    expectNoTargetType(graph.assertions[0].target);
+    expectNoTargetType(graph.declarations[0].target);
+  });
+
+  test("evaluates defaultDataset and defaultAssertionDataset after compilation overrides, before datasetSuffix, and detects JiT Lakehouse actions", () => {
+    // Invalid YAML overridden to valid values + hyphenated datasetSuffix -> succeeds (checked post-override, pre-suffix).
+    const cleanOverrideDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      cleanOverrideDir,
+      `defaultProject: my-project\ndefaultDataset: "my-bad-ds"\ndefaultAssertionDataset: "c.d"\ndatasetSuffix: "bad-suf"\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      cleanOverrideDir,
+      "jit_lh.sqlx",
+      `config { type: "table", compilation_mode: "jit", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+    );
+    const cleanGraph = runMainInVm(
+      coreExecutionRequestFromPath(
+        cleanOverrideDir,
+        dataform.ProjectConfig.create({
+          defaultSchema: "clean_ds",
+          assertionSchema: "clean_assertions",
+        }),
+      ),
+    ).compile.compiledGraph;
+    expect(cleanGraph.graphErrors.compilationErrors).deep.equals([]);
+
+    // Clean YAML overridden to invalid values with JiT Lakehouse table -> fails on both settings.
+    const invalidOverrideDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      invalidOverrideDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultAssertionDataset: plain_assertions\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      invalidOverrideDir,
+      "jit_lh.sqlx",
+      `config { type: "table", compilation_mode: "jit", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+    );
+    const invalidGraph = runMainInVm(
+      coreExecutionRequestFromPath(
+        invalidOverrideDir,
+        dataform.ProjectConfig.create({
+          defaultSchema: "my-bad-override",
+          assertionSchema: "ovr.assertions",
+        }),
+      ),
+    ).compile.compiledGraph;
+    expect(invalidGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `defaultDataset ("my-bad-override") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+      `defaultAssertionDataset ("ovr.assertions") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+    ]);
+  });
+
+  test("compiles a mixed Lakehouse project that follows the rule with TARGET_TYPE_LAKEHOUSE marks only on Lakehouse actions", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultAssertionDataset: plain_assertions\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "lh_tbl.sqlx",
+      `config { type: "table", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT * FROM \${ref({ catalog: "cat", namespace: "ns", name: "lh_decl" })}`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "lh_decl.sqlx",
+      `config { type: "declaration", name: "lh_decl", lakehouse: { catalog: "cat", namespace: "ns" } }`,
+    );
+    writeDefinitionFile(projectDir, "plain_tbl_1.sqlx", `config { type: "table" }\nSELECT 1 AS id`);
+    writeDefinitionFile(
+      projectDir,
+      "plain_tbl_2.sqlx",
+      `config { type: "table" }\nSELECT * FROM \${ref("plain_tbl_1")}`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "plain_decl.sqlx",
+      `config { type: "declaration", name: "plain_decl", schema: "raw_ds" }`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "plain_vw.sqlx",
+      `config { type: "view" }\nSELECT * FROM \${ref({ catalog: "cat", namespace: "ns", name: "lh_tbl" })}`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "plain_assert.sqlx",
+      `config { type: "assertion" }\nSELECT * FROM \${ref("plain_vw")} WHERE FALSE`,
+    );
+
+    const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+    expect(graph.graphErrors.compilationErrors).deep.equals([]);
+
+    const markedTables = graph.tables.filter(
+      (t) => t.target?.targetType === dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    );
+    const unmarkedTables = graph.tables.filter(
+      (t) => t.target?.targetType !== dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    );
+    expect(markedTables.map((t) => t.target.name)).deep.equals(["lh_tbl"]);
+    expect(unmarkedTables.map((t) => t.target.name).sort()).deep.equals([
+      "plain_tbl_1",
+      "plain_tbl_2",
+      "plain_vw",
+    ]);
+    unmarkedTables.forEach((t) => expectNoTargetType(t.target));
+
+    const markedDecls = graph.declarations.filter(
+      (d) => d.target?.targetType === dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    );
+    const unmarkedDecls = graph.declarations.filter(
+      (d) => d.target?.targetType !== dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    );
+    expect(markedDecls.map((d) => d.target.name)).deep.equals(["lh_decl"]);
+    expect(unmarkedDecls.map((d) => d.target.name)).deep.equals(["plain_decl"]);
+    unmarkedDecls.forEach((d) => expectNoTargetType(d.target));
+  });
+});
