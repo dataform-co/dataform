@@ -35,15 +35,23 @@ export interface IActionContext {
   /**
    * Resolves an action target to its backtick-quoted SQL identifier and registers it as an upstream dependency.
    *
+   * Lookup is performed at compile time, case-sensitively, against actions and declarations defined
+   * in the same repository (it does not query BigQuery).
+   *
    * This function can be called with a [Resolvable](#Resolvable) object, for example:
    *
    * ```typescript
    * ${ref({ name: "name", schema: "schema", database: "database" })}
    * ```
    *
-   * This function can also be called using individual arguments for the "database", "schema", and "name" values.
-   * When only two values are provided, the default database will be used and the values will be interpreted as "schema" and "name".
-   * When only one value is provided, the default database and schema will be used, with the provided value interpreted as "name".
+   * This function can also be called using individual arguments for `"database"`, `"schema"`, and `"name"`.
+   * Omitted `"database"` or `"schema"` values act as wildcards across the repository rather than
+   * falling back to `defaultProject` or `defaultDataset`:
+   * - `${ref("name")}` matches any action or declaration in the repository with that `"name"`, across all datasets and projects.
+   * - `${ref("schema", "name")}` matches any action or declaration in the repository with that `"schema"` and `"name"`, across all projects.
+   * - `${ref("database", "schema", "name")}` matches the exact three-part target.
+   *
+   * Compilation fails with `Could not resolve` if no action matches, or `Ambiguous Action name` if more than one action matches.
    *
    * ```typescript
    * ${ref("database", "schema", "name")}

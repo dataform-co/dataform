@@ -336,7 +336,12 @@ suite("LineagePayloadBuilder", () => {
     const builder = new LineagePayloadBuilder("/tmp/proj");
 
     const lakehouseAction = dataform.ExecutionAction.create({
-      target: { database: "proj", schema: "my_catalog.my_ns", name: "lh_table" },
+      target: {
+        database: "proj",
+        schema: "my_catalog.my_ns",
+        name: "lh_table",
+        targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+      },
       type: "table",
       dependencyTargets: [{ database: "proj", schema: "bq_dataset", name: "src_table" }],
     });
@@ -348,7 +353,12 @@ suite("LineagePayloadBuilder", () => {
       target: { database: "proj", schema: "bq_dataset", name: "downstream_table" },
       type: "table",
       dependencyTargets: [
-        { database: "proj", schema: "my_catalog.my_ns", name: "lh_table" },
+        {
+          database: "proj",
+          schema: "my_catalog.my_ns",
+          name: "lh_table",
+          targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+        },
         { database: "proj", schema: "bq_dataset", name: "src_table" },
       ],
     });
@@ -358,6 +368,23 @@ suite("LineagePayloadBuilder", () => {
     ]);
     expect(bqComplete.outputs).to.deep.equal([
       { namespace: "bigquery", name: "proj.bq_dataset.downstream_table" },
+    ]);
+  });
+
+  test("retains inputs and outputs for standard targets with dotted schema without TARGET_TYPE_LAKEHOUSE", () => {
+    const builder = new LineagePayloadBuilder("/tmp/proj");
+
+    const dottedAction = dataform.ExecutionAction.create({
+      target: { database: "proj", schema: ".dotted_ds", name: "std_table" },
+      type: "table",
+      dependencyTargets: [{ database: "proj", schema: "other.ds", name: "src_table" }],
+    });
+    const complete = builder.build(dottedAction, COMPLETE_RESULT, "proj", "us");
+    expect(complete.inputs).to.deep.equal([
+      { namespace: "bigquery", name: "proj.other.ds.src_table" },
+    ]);
+    expect(complete.outputs).to.deep.equal([
+      { namespace: "bigquery", name: "proj..dotted_ds.std_table" },
     ]);
   });
 });

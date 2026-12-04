@@ -2,9 +2,12 @@ steps:
   - name: "gcr.io/cloud-builders/gcloud"
     script: |
       #!/usr/bin/env bash
+      set -euo pipefail
       gcloud auth print-access-token > ~/gcp_token.txt
       REPO_TOKEN="$(cat ~/gcp_token.txt)" ./scripts/create_npmrc
-  - name: gcr.io/cloud-builders/bazel:7.3.2
+      # gcr.io/bazel-public/bazel runs as ubuntu (uid 1000, gid 0), not root.
+      chown -R 1000:0 "$HOME" "$PWD"
+  - name: gcr.io/bazel-public/bazel:9.3.3
     script: |
       #!/usr/bin/env bash
       ./scripts/build_canary_core_bundle

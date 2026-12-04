@@ -953,8 +953,6 @@ FROM x
       const projectDir = tmpDirFixture.createNewTmpDir();
       const appendSqlxPath = path.join(projectDir, "append_dp.sqlx");
       const mergeSqlxPath = path.join(projectDir, "merge_dp.sqlx");
-      fs.writeFileSync(appendSqlxPath, 'module.exports = { query: "FROM x\\n|> SELECT *" };');
-      fs.writeFileSync(mergeSqlxPath, 'module.exports = { query: "FROM x\\n|> SELECT *" };');
 
       const session = new Session(
         projectDir,
@@ -972,7 +970,7 @@ FROM x
             mode: "APPEND",
           },
         }),
-      );
+      ).query("FROM x\n|> SELECT *");
       const mergeDp = new DataPreparation(
         session,
         dataform.ActionConfig.DataPreparationConfig.fromObject({
@@ -983,7 +981,7 @@ FROM x
             uniqueKey: ["id"],
           },
         }),
-      );
+      ).query("FROM x\n|> SELECT *");
 
       expect(asPlainObject([appendDp.compile(), mergeDp.compile()])).deep.equals(
         asPlainObject([
@@ -1048,6 +1046,415 @@ FROM x
               merge: {
                 uniqueKey: ["id"],
               },
+            },
+            query: "FROM x\n|> SELECT *",
+          },
+        ]),
+      );
+    });
+
+    test("fluent .database() and .schema() update target, canonicalTarget, targets and canonicalTargets with suffixes and prefixes", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      const dpSqlxPath = path.join(projectDir, "fluent_dp.sqlx");
+
+      const session = new Session(
+        projectDir,
+        dataform.ProjectConfig.create({
+          defaultDatabase: "defaultProject",
+          defaultSchema: "defaultDataset",
+          databaseSuffix: "ps",
+          schemaSuffix: "ds",
+          tablePrefix: "tp",
+        }),
+      );
+      const dp = new DataPreparation(
+        session,
+        dataform.ActionConfig.DataPreparationConfig.fromObject({
+          name: "fluent_dest",
+          filename: dpSqlxPath,
+          errorTable: {
+            name: "err_tbl",
+            project: "errProject",
+            dataset: "errDataset",
+          },
+        }),
+      )
+        .query("FROM x\n|> SELECT *")
+        .database("customProject")
+        .schema("customDataset");
+      session.actions.push(dp);
+
+      const compiledGraph = session.compile();
+
+      expect(compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(compiledGraph.dataPreparations)).deep.equals(
+        asPlainObject([
+          {
+            target: {
+              database: "customProject_ps",
+              schema: "customDataset_ds",
+              name: "tp_fluent_dest",
+            },
+            canonicalTarget: {
+              database: "customProject",
+              schema: "customDataset",
+              name: "fluent_dest",
+            },
+            targets: [
+              {
+                database: "customProject_ps",
+                schema: "customDataset_ds",
+                name: "tp_fluent_dest",
+              },
+              {
+                database: "errProject_ps",
+                schema: "errDataset_ds",
+                name: "tp_err_tbl",
+              },
+            ],
+            canonicalTargets: [
+              {
+                database: "customProject",
+                schema: "customDataset",
+                name: "fluent_dest",
+              },
+              {
+                database: "errProject",
+                schema: "errDataset",
+                name: "err_tbl",
+              },
+            ],
+            errorTable: {
+              database: "errProject_ps",
+              schema: "errDataset_ds",
+              name: "tp_err_tbl",
+            },
+            errorTableRetentionDays: 0,
+            fileName: dpSqlxPath,
+            load: {
+              replace: {},
+            },
+            query: "FROM x\n|> SELECT *",
+          },
+        ]),
+      );
+    });
+
+    test("fluent .database() and .schema() on YAML data preparation update targets and re-encode dataPreparationYaml", () => {
+      const projectDir = createSimpleDataPreparationProject(`
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+projectSuffix: ps
+datasetSuffix: ds
+namePrefix: tp
+`);
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/data_preparation.dp.yaml"),
+        `
+nodes:
+- id: node1
+  destination:
+    table:
+      table: yaml_dest
+`,
+      );
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/override.js"),
+        `
+dataform.actions[0].database("customProject").schema("customDataset");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.dataPreparations)).deep.equals(
+        asPlainObject([
+          {
+            target: {
+              database: "customProject_ps",
+              schema: "customDataset_ds",
+              name: "tp_yaml_dest",
+            },
+            canonicalTarget: {
+              database: "customProject",
+              schema: "customDataset",
+              name: "yaml_dest",
+            },
+            targets: [
+              {
+                database: "customProject_ps",
+                schema: "customDataset_ds",
+                name: "tp_yaml_dest",
+              },
+            ],
+            canonicalTargets: [
+              {
+                database: "customProject",
+                schema: "customDataset",
+                name: "yaml_dest",
+              },
+            ],
+            fileName: "definitions/data_preparation.dp.yaml",
+            dataPreparationYaml: dumpYaml({
+              nodes: [
+                {
+                  id: "node1",
+                  destination: {
+                    table: {
+                      project: "customProject_ps",
+                      dataset: "customDataset_ds",
+                      table: "tp_yaml_dest",
+                    },
+                  },
+                },
+              ],
+            }),
+          },
+        ]),
+      );
+    });
+
+    test(`sqlx data preparation applies suffixes and prefixes once to target, targets, and refs`, () => {
+      const projectDir = createSimpleDataPreparationProject(
+        `
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+defaultLocation: US
+projectSuffix: projectSuffix
+datasetSuffix: datasetSuffix
+namePrefix: tablePrefix
+`,
+        false,
+      );
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/my_dp.sqlx"),
+        `
+config {
+  type: "dataPreparation",
+  errorTable: {
+    name: "my_error",
+  },
+}
+
+SELECT '\${self()}' AS self_ref, '\${schema()}' AS schema_name
+`,
+      );
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/downstream.sqlx"),
+        `
+config {
+  type: "table",
+}
+
+SELECT * FROM \${ref("my_dp")}
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      const dp = result.compile.compiledGraph.dataPreparations[0];
+      expect(asPlainObject(dp.target)).deep.equals({
+        database: "defaultProject_projectSuffix",
+        schema: "defaultDataset_datasetSuffix",
+        name: "tablePrefix_my_dp",
+      });
+      expect(asPlainObject(dp.canonicalTarget)).deep.equals({
+        database: "defaultProject",
+        schema: "defaultDataset",
+        name: "my_dp",
+      });
+      expect(asPlainObject(dp.targets)).deep.equals([
+        {
+          database: "defaultProject_projectSuffix",
+          schema: "defaultDataset_datasetSuffix",
+          name: "tablePrefix_my_dp",
+        },
+        {
+          database: "defaultProject_projectSuffix",
+          schema: "defaultDataset_datasetSuffix",
+          name: "tablePrefix_my_error",
+        },
+      ]);
+      expect(asPlainObject(dp.errorTable)).deep.equals({
+        database: "defaultProject_projectSuffix",
+        schema: "defaultDataset_datasetSuffix",
+        name: "tablePrefix_my_error",
+      });
+      expect(dp.query).equals(
+        "SELECT '`defaultProject_projectSuffix.defaultDataset_datasetSuffix.tablePrefix_my_dp`' AS self_ref, 'defaultDataset_datasetSuffix' AS schema_name",
+      );
+      const downstream = result.compile.compiledGraph.tables[0];
+      expect(downstream.query.trim()).equals(
+        "SELECT * FROM `defaultProject_projectSuffix.defaultDataset_datasetSuffix.tablePrefix_my_dp`",
+      );
+      expect(asPlainObject(downstream.dependencyTargets)).deep.equals([
+        {
+          database: "defaultProject_projectSuffix",
+          schema: "defaultDataset_datasetSuffix",
+          name: "tablePrefix_my_dp",
+        },
+      ]);
+    });
+
+    test(`empty yaml data preparation applies suffixes and prefixes once`, () => {
+      const projectDir = createSimpleDataPreparationProject(`
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+defaultLocation: US
+projectSuffix: projectSuffix
+datasetSuffix: datasetSuffix
+namePrefix: tablePrefix
+`);
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/data_preparation.dp.yaml"),
+        "nodes: []\n",
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      const dp = result.compile.compiledGraph.dataPreparations[0];
+      expect(asPlainObject(dp.target)).deep.equals({
+        database: "defaultProject_projectSuffix",
+        schema: "defaultDataset_datasetSuffix",
+        name: "tablePrefix_data_preparation",
+      });
+      expect(asPlainObject(dp.canonicalTarget)).deep.equals({
+        database: "defaultProject",
+        schema: "defaultDataset",
+        name: "data_preparation",
+      });
+      expect(asPlainObject(dp.targets)).deep.equals([
+        {
+          database: "defaultProject_projectSuffix",
+          schema: "defaultDataset_datasetSuffix",
+          name: "tablePrefix_data_preparation",
+        },
+      ]);
+    });
+
+    test("compiles uppercase .YAML, .DP.YAML and required .DP.SQLX data preparations", () => {
+      const projectDir = createSimpleDataPreparationProject(VALID_WORKFLOW_SETTINGS_YAML, false);
+      const yamlContent = `
+nodes:
+- id: node1
+  destination:
+    table:
+      project: dest_proj
+      dataset: dest_ds
+      table: dest_tbl
+`;
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/actions.yaml"),
+        `
+actions:
+- dataPreparation:
+    filename: upper_single.YAML
+- dataPreparation:
+    filename: upper_double.DP.YAML`,
+      );
+      fs.writeFileSync(path.join(projectDir, "definitions/upper_single.YAML"), yamlContent);
+      fs.writeFileSync(path.join(projectDir, "definitions/upper_double.DP.YAML"), "\n");
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/upper_sqlx.DP.SQLX"),
+        `config { type: "dataPreparation" }\nFROM x\n|> SELECT *\n`,
+      );
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/load_upper_sqlx.js"),
+        `require("./upper_sqlx.DP.SQLX");\n`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.dataPreparations)).deep.equals(
+        asPlainObject([
+          {
+            target: {
+              database: "dest_proj",
+              schema: "dest_ds",
+              name: "dest_tbl",
+            },
+            canonicalTarget: {
+              database: "dest_proj",
+              schema: "dest_ds",
+              name: "dest_tbl",
+            },
+            targets: [
+              {
+                database: "dest_proj",
+                schema: "dest_ds",
+                name: "dest_tbl",
+              },
+            ],
+            canonicalTargets: [
+              {
+                database: "dest_proj",
+                schema: "dest_ds",
+                name: "dest_tbl",
+              },
+            ],
+            fileName: "definitions/upper_single.YAML",
+            dataPreparationYaml: dumpYaml(loadYaml(yamlContent)),
+          },
+          {
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "upper_double",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "upper_double",
+            },
+            targets: [
+              {
+                database: "defaultProject",
+                schema: "defaultDataset",
+                name: "upper_double",
+              },
+            ],
+            canonicalTargets: [
+              {
+                database: "defaultProject",
+                schema: "defaultDataset",
+                name: "upper_double",
+              },
+            ],
+            fileName: "definitions/upper_double.DP.YAML",
+            dataPreparationYaml: "",
+          },
+          {
+            target: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "upper_sqlx",
+            },
+            canonicalTarget: {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "upper_sqlx",
+            },
+            targets: [
+              {
+                database: "defaultProject",
+                schema: "defaultDataset",
+                name: "upper_sqlx",
+              },
+            ],
+            canonicalTargets: [
+              {
+                database: "defaultProject",
+                schema: "defaultDataset",
+                name: "upper_sqlx",
+              },
+            ],
+            fileName: "definitions/upper_sqlx.DP.SQLX",
+            load: {
+              replace: {},
             },
             query: "FROM x\n|> SELECT *",
           },

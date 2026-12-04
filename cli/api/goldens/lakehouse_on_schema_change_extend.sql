@@ -46,7 +46,7 @@ DROP TABLE IF EXISTS `project-id.default_dataset.customer_orders_df_temp_test_uu
     
 
 
--- Apply schema change strategy (EXTEND).
+-- Validate schema change strategy (EXTEND).
 IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
   RAISE USING MESSAGE = FORMAT(
     "Column removals are not allowed when on_schema_change = 'EXTEND'. Removed columns: %T",
@@ -54,17 +54,20 @@ IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
   );
 END IF;
 
+CREATE OR REPLACE TEMP TABLE `staging_table_temp_test_uuid` AS (
+  SELECT 1 AS order_id, 2 AS customer_id, 'new' AS status
+);
+
+-- Apply schema changes (EXTEND).
 IF ARRAY_LENGTH(dataform_columns_added) > 0 THEN
   EXECUTE IMMEDIATE (
     "ALTER TABLE `project-id.ecommerce_catalog.sales_dw.customer_orders` " ||
     (
-      SELECT STRING_AGG(FORMAT("ADD COLUMN IF NOT EXISTS %s %s", column_info.column_name, column_info.data_type), ", ")
+      SELECT STRING_AGG(FORMAT("ADD COLUMN IF NOT EXISTS `%s` %s", column_info.column_name, column_info.data_type), ", ")
       FROM UNNEST(dataform_columns_added) AS column_info
     )
   );
 END IF;
-
-
 
 -- Prepare dynamic column lists for DML.
 SET dataform_columns_list = (
@@ -74,10 +77,6 @@ SET dataform_columns_list = (
 SET dataform_columns_merge = (
   SELECT STRING_AGG(FORMAT("`%s` = DATAFORM_SOURCE.`%s`", column_info.column_name, column_info.column_name), ", ")
   FROM UNNEST(dataform_temp_table_columns) AS column_info
-);
-
-CREATE OR REPLACE TEMP TABLE `staging_table_temp_test_uuid` AS (
-  SELECT 1 AS order_id, 2 AS customer_id, 'new' AS status
 );
 
 EXECUTE IMMEDIATE ("""

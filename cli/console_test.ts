@@ -5,8 +5,10 @@ import {
   compiledGraphOutputType,
   dotRepresentation,
   escapeDotString,
+  interactiveQuestion,
   printCompiledGraph,
   printExecutionGraph,
+  resetTestInputState,
 } from "df/cli/console";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
@@ -78,6 +80,55 @@ suite("printExecutionGraph", () => {
         "  ds.missing_table [incremental] [disabled] (does not exist)",
         "1 assertion(s):",
         "  ds.my_assertion",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("printExecutionGraph matches Lakehouse action against warehouse state without targetType", () => {
+    const executionGraph = dataform.ExecutionGraph.create({
+      actions: [
+        {
+          type: "table",
+          tableType: "incremental",
+          target: {
+            database: "proj",
+            schema: "cat.ns",
+            name: "lh_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
+          tasks: [{ type: "statement", statement: "SELECT 1" }],
+        },
+      ],
+      warehouseState: {
+        tables: [
+          {
+            // Warehouse targets built by the adapter do not carry targetType.
+            target: { database: "proj", schema: "cat.ns", name: "lh_orders" },
+            type: dataform.TableMetadata.Type.TABLE,
+            lastUpdatedMillis: timestampMillis,
+          },
+        ],
+      },
+    });
+
+    const chunks: string[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    (process.stdout as any).write = (chunk: string) => {
+      chunks.push(String(chunk));
+      return true;
+    };
+    try {
+      printExecutionGraph(executionGraph, false);
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+
+    const plainOutput = chunks.join("").replace(/\x1b\[[0-9;]*m/g, "");
+    expect(plainOutput).equals(
+      [
+        "1 dataset(s):",
+        "  cat.ns.lh_orders [incremental] (last modified: 2026-11-04 14:08:23 UTC)",
         "",
       ].join("\n"),
     );
@@ -235,6 +286,53 @@ suite("dotRepresentation", () => {
         '"ds.o1" [label="ds.o1"];',
         "}",
       ].join("\n"),
+    );
+  });
+});
+
+suite("interactiveQuestion with DATAFORM_CLI_TEST_INPUTS", ({ beforeEach, afterEach }) => {
+  const originalTestInputs = process.env.DATAFORM_CLI_TEST_INPUTS;
+  const originalIsTty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  const originalStdoutWrite = process.stdout.write.bind(process.stdout);
+
+  beforeEach("configure non-TTY stdin and suppress stdout", () => {
+    resetTestInputState();
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    process.stdout.write = (() => true) as typeof process.stdout.write;
+  });
+
+  afterEach("restore stdin, stdout and env", () => {
+    resetTestInputState();
+    process.stdout.write = originalStdoutWrite;
+    if (originalIsTty) {
+      Object.defineProperty(process.stdin, "isTTY", originalIsTty);
+    } else {
+      Reflect.deleteProperty(process.stdin, "isTTY");
+    }
+    if (originalTestInputs === undefined) {
+      delete process.env.DATAFORM_CLI_TEST_INPUTS;
+    } else {
+      process.env.DATAFORM_CLI_TEST_INPUTS = originalTestInputs;
+    }
+  });
+
+  test("returns a single string input once and throws if exhausted", () => {
+    process.env.DATAFORM_CLI_TEST_INPUTS = JSON.stringify({ "Question:": "answer" });
+    expect(interactiveQuestion("Question:")).equals("answer");
+    expect(() => interactiveQuestion("Question:")).to.throw(
+      '[EXHAUSTED TEST_INPUT for "Question:"]',
+    );
+  });
+
+  test("consumes sequential array inputs in order and throws when exhausted", () => {
+    process.env.DATAFORM_CLI_TEST_INPUTS = JSON.stringify({
+      "Question:": ["", "bad.value", "good_value"],
+    });
+    expect(interactiveQuestion("Question:")).equals("");
+    expect(interactiveQuestion("Question:")).equals("bad.value");
+    expect(interactiveQuestion("Question:")).equals("good_value");
+    expect(() => interactiveQuestion("Question:")).to.throw(
+      '[EXHAUSTED TEST_INPUT for "Question:"]',
     );
   });
 });

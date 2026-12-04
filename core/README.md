@@ -156,6 +156,8 @@ Inside the SQL body and operation blocks of a `.sqlx` file (or via the `ctx` arg
 | `incremental` | `incremental()` | Returns `true` when compiling the incremental update query of an `incremental` table, or `false` when compiling its initial/full-refresh query (`table`, `incremental`, `view`, `dataPreparation`). |
 <!-- END GENERATED: sqlx-context-functions -->
 
+`ref()` and `resolve()` match actions and declarations compiled in the **same repository** case-sensitively at compile time (they do not query BigQuery). Omitted `database` or `schema` arguments match any project or dataset in the repository rather than defaulting to `defaultProject` or `defaultDataset`. Compilation fails with `Could not resolve` if zero actions match, or `Ambiguous Action name` if multiple actions match.
+
 ---
 
 ## Action Types Reference
@@ -336,6 +338,8 @@ config {
 
 Validates the SQL logic of a target `dataset` (`table`, `view`, or `incremental` action) by replacing its upstream `ref()` inputs with static mock queries (`input "<ref_name>" { ... }`) and comparing the output against an expected query. Executed via `dataform test` or `dataform run --run-tests`.
 
+For an `incremental` dataset, the test runs its query with `incremental()` set to `false`, which is the full-refresh `SELECT`; the incremental branch, the `incremental_where` predicate and the insert/merge aren't tested. Refs in either argument of `when(incremental(), ...)` still need an `input`, because JavaScript evaluates both arguments. In any test, pre/post operations aren't run and `self()`, `name()`, `schema()` and `database()` return empty strings. Datasets that use JiT compilation, or that define no query, can't be tested.
+
 ```sql
 -- definitions/tests/orders_by_day_test.sqlx
 config {
@@ -418,7 +422,7 @@ Inside `definitions/**/*.js` files (and `js {}` blocks in `.sqlx` files), Datafo
 | `publish` | `publish(name, queryOrConfig?)` | Creates a `table`, `view` (default if `type` is omitted), or `incremental` action. Returns a `Table`, `View`, or `IncrementalTable` builder (`.query(ctx => ...)`). |
 | `operate` | `operate(name, queriesOrConfig?)` | Creates an `operations` action. Returns an `Operation` builder (`.queries(ctx => ...)`). |
 | `assert` | `assert(name, queryOrConfig?)` | Creates an `assertion` action. Returns an `Assertion` builder (`.query(ctx => ...)`). |
-| `declare` | `declare(config)` | Declares an external data source (`{ database?, schema?, name, description?, columns? }`). |
+| `declare` | `declare(config)` | Declares an external data source (`{ database?, schema?, name, description?, columns?, tags? }`, or `project?` / `dataset?` aliases). |
 | `test` | `test(name)` | Creates a unit test action (`.dataset(target).input(refName, sql).expect(sql)`). |
 | `notebook` | `notebook(config)` | Creates a `Notebook` action (`{ name?, filename, location?, project?, dependencyTargets?, tags?, disabled?, description? }`). |
 | `getContents` | `getContents(relativeMdPath)` | Reads a `.md` file inside the project directory (resolved relative to the caller file) and returns its contents as a string for `description` fields. |

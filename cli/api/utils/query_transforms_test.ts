@@ -192,6 +192,12 @@ suite("wrapWithCreateSchemaIfNotExists", () => {
       "create schema if not exists `dataset`;\nbegin\nSELECT 1;\nend;",
     );
   });
+
+  test("escapes backticks and backslashes in the database and schema", () => {
+    expect(wrapWithCreateSchemaIfNotExists("pro`ject", "dataset\\", "SELECT 1;")).equals(
+      "create schema if not exists `pro\\`ject.dataset\\\\`;\nbegin\nSELECT 1;\nend;",
+    );
+  });
 });
 
 suite("setsDatasetId", () => {

@@ -130,3 +130,52 @@ export function normalize(path: string) {
   }
   return parts.join("/");
 }
+
+/**
+ * Returns true if `path` is an absolute POSIX path (`/...`), UNC path (`//...` or `\\...`),
+ * or Windows drive-prefixed path (`C:/...`, `C:\...`, or `C:...`).
+ */
+export function isAbsoluteOrDrivePrefixed(path: string): boolean {
+  if (!path) {
+    return false;
+  }
+  const posixPath = toPosixPath(path);
+  return posixPath.startsWith("/") || /^[a-zA-Z]:/.test(posixPath);
+}
+
+/**
+ * Resolves `relativePath` against a project-relative `baseDir` and returns the normalized
+ * project-relative POSIX path, or `null` if `baseDir` is absolute/drive-prefixed, or
+ * `relativePath` is empty, absolute/drive-prefixed, or escapes the project root.
+ */
+export function resolveProjectRelativePath(baseDir: string, relativePath: string): string | null {
+  if (
+    !relativePath ||
+    !relativePath.trim() ||
+    isAbsoluteOrDrivePrefixed(baseDir) ||
+    isAbsoluteOrDrivePrefixed(relativePath)
+  ) {
+    return null;
+  }
+  const normalized = normalize(join(baseDir, relativePath));
+  if (
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    isAbsoluteOrDrivePrefixed(normalized)
+  ) {
+    return null;
+  }
+  return normalized;
+}
+
+/**
+ * Anchors a project-relative POSIX path onto `rootDir`, keeping `rootDir`'s leading slashes
+ * verbatim (`/` for POSIX, `//` for UNC, none for Windows drive-letter paths) because `join`
+ * strips leading slashes and `normalize` collapses repeated leading slashes.
+ */
+export function anchorToRoot(rootDir: string, projectRelativePath: string): string {
+  const posixRoot = toPosixPath(rootDir);
+  const rootPrefix = /^\/*/.exec(posixRoot)[0];
+  return rootPrefix + normalize(join(posixRoot.slice(rootPrefix.length), projectRelativePath));
+}

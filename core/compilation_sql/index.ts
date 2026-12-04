@@ -1,5 +1,23 @@
 import { dataform } from "df/protos/ts";
 
+/**
+ * Returns `path` (for example `project.dataset.table`) as a GoogleSQL quoted identifier.
+ *
+ * Backslashes and backticks are escaped so that a name cannot end the identifier early, and line
+ * breaks are escaped because a quoted identifier cannot span lines. Valid BigQuery names contain
+ * none of these characters, so their identifiers are unchanged.
+ *
+ * @internal
+ */
+export function quoteIdentifierPath(path: string): string {
+  const escapedPath = path
+    .replace(/\\/g, "\\\\")
+    .replace(/`/g, "\\`")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r");
+  return `\`${escapedPath}\``;
+}
+
 export class CompilationSql {
   constructor(
     private readonly project: dataform.IProjectConfig,
@@ -8,10 +26,10 @@ export class CompilationSql {
 
   public resolveTarget(target: dataform.ITarget) {
     const database = target.database || this.project.defaultDatabase;
-    if (!database) {
-      return `\`${target.schema || this.project.defaultSchema}.${target.name}\``;
-    }
-    return `\`${database}.${target.schema || this.project.defaultSchema}.${target.name}\``;
+    const schema = target.schema || this.project.defaultSchema;
+    return quoteIdentifierPath(
+      database ? `${database}.${schema}.${target.name}` : `${schema}.${target.name}`,
+    );
   }
 
   public sqlString(stringContents: string) {

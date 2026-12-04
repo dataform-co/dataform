@@ -4,10 +4,6 @@ load("//tools:ts_library.bzl", "ts_library")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files([
-    "build_test.sh",
-])
-
 js_library(
     name = "resolver-patch",
     srcs = ["resolver-patch.js"],

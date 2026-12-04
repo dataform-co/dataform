@@ -2,6 +2,7 @@ import * as readlineSync from "readline-sync";
 
 import { IInitResult } from "df/cli/api/commands/init";
 import { prettyJsonStringify } from "df/cli/api/utils";
+import { targetIdentityKey } from "df/cli/api/utils/targets";
 import { mermaidRepresentation, mermaidSizeWarning } from "df/cli/mermaid";
 import {
   formatBytesInHumanReadableFormat,
@@ -9,7 +10,6 @@ import {
   formatExecutionSuffix,
   tableTypeLabel,
 } from "df/cli/util";
-import { targetStringifier } from "df/core/targets";
 import { setOrValidateTableEnumType, tableTypeEnumToString } from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
@@ -89,9 +89,20 @@ export function interactiveQuestion(questionText: string): string {
   return readlineSync.question("");
 }
 
+const testInputUsageCounts = new Map<string, number>();
+let lastTestInputsEnvVar: string | undefined;
+
+/** Resets consumed test-input counters between in-process unit tests. */
+export function resetTestInputState(): void {
+  testInputUsageCounts.clear();
+  lastTestInputsEnvVar = undefined;
+}
+
 /**
  * Helper function to enable testing interactive CLI. Retrieves testInput from
- * the DATAFORM_CLI_TEST_INPUTS environment variable.
+ * the DATAFORM_CLI_TEST_INPUTS environment variable. Supports both a single
+ * string value and an array of sequential string values per question (for
+ * testing validation retries without looping infinitely).
  * @param questionText The exact question text displayed to the user.
  * @returns Test input for the provided question.
  */
@@ -100,22 +111,35 @@ function getTestInput(questionText: string): string {
   if (!envVar) {
     throw new Error("Environment variable DATAFORM_CLI_TEST_INPUTS not set.");
   }
-
+  if (envVar !== lastTestInputsEnvVar) {
+    testInputUsageCounts.clear();
+    lastTestInputsEnvVar = envVar;
+  }
   try {
     const parsed = JSON.parse(envVar);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      const inputs = new Map<string, string>(
-        Object.entries(parsed).map(([key, value]) => [key, String(value)]),
-      );
+      const inputs = new Map<string, unknown>(Object.entries(parsed));
       const trimmedQuestion = questionText.trim();
-      const answer = inputs.get(trimmedQuestion);
-
-      if (answer !== undefined) {
-        print(`[TEST_INPUT for "${trimmedQuestion}"]: "${answer}"`);
-        return answer;
-      } else {
+      if (!inputs.has(trimmedQuestion)) {
         throw new Error(`[MISSING TEST_INPUT for "${trimmedQuestion}"]`);
       }
+      const rawValue = inputs.get(trimmedQuestion);
+      const usageCount = testInputUsageCounts.get(trimmedQuestion) ?? 0;
+      let answer: string;
+      if (Array.isArray(rawValue)) {
+        if (usageCount >= rawValue.length) {
+          throw new Error(`[EXHAUSTED TEST_INPUT for "${trimmedQuestion}"]`);
+        }
+        answer = String(rawValue[usageCount]);
+      } else {
+        if (usageCount > 0) {
+          throw new Error(`[EXHAUSTED TEST_INPUT for "${trimmedQuestion}"]`);
+        }
+        answer = String(rawValue);
+      }
+      testInputUsageCounts.set(trimmedQuestion, usageCount + 1);
+      print(`[TEST_INPUT for "${trimmedQuestion}"]: "${answer}"`);
+      return answer;
     } else {
       throw new Error(
         `Failed to parse DATAFORM_CLI_TEST_INPUTS: Expected a JSON object, but got ${typeof parsed}.`,
@@ -331,7 +355,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
     const tableMetadataByTarget = new Map<string, dataform.ITableMetadata>();
     executionGraph.warehouseState?.tables?.forEach((tableMetadata) => {
       if (tableMetadata.target) {
-        tableMetadataByTarget.set(targetStringifier.stringify(tableMetadata.target), tableMetadata);
+        tableMetadataByTarget.set(targetIdentityKey(tableMetadata.target), tableMetadata);
       }
     });
 
@@ -357,7 +381,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
       writeStdOut(`${datasetActions.length} dataset(s):`);
       datasetActions.forEach((datasetAction) => {
         const tableMetadata = datasetAction.target
-          ? tableMetadataByTarget.get(targetStringifier.stringify(datasetAction.target))
+          ? tableMetadataByTarget.get(targetIdentityKey(datasetAction.target))
           : undefined;
         const datasetType = datasetAction.tableType || datasetAction.type;
         writeStdOut(
@@ -724,13 +748,13 @@ function printExecutedActionErrors(
   executedAction: dataform.IActionResult,
   executionAction: dataform.IExecutionAction,
 ) {
-  const failingTasks = executedAction.tasks.filter(
-    (task) => task.status === dataform.TaskResult.ExecutionStatus.FAILED,
-  );
-  failingTasks.forEach((task, i) => {
+  executedAction.tasks.forEach((task, i) => {
+    if (task.status !== dataform.TaskResult.ExecutionStatus.FAILED) {
+      return;
+    }
     // For JiT actions, the original executionAction.tasks might be empty
     // since they are generated during re-compilation.
-    const statement = task.compiledSql || executionAction.tasks[i]?.statement;
+    const statement = task.compiledSql;
     if (statement) {
       statement.split("\n").forEach((line: string) => {
         writeStdErr(`${DEFAULT_PROMPT}${line}`, 1);
