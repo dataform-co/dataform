@@ -4,7 +4,9 @@ import { dump as dumpYaml, load as loadYaml } from "js-yaml";
 import * as path from "path";
 
 import * as dfapi from "df/cli/api";
+import { IDbAdapter } from "df/cli/api/dbadapters";
 import { BigQueryDbAdapter, createBigQueryClientProvider } from "df/cli/api/dbadapters/bigquery";
+import { LineagePayloadBuilder } from "df/cli/api/lineage/payload_builder";
 import {
   CREDENTIALS_PATH,
   INTEGRATION_TEST_LAKEHOUSE_CATALOG,
@@ -886,6 +888,179 @@ SELECT 2 AS id, 'bob' AS name`,
           ]);
         },
       );
+    },
+  );
+
+  // Project with a `.` in `defaultDataset` and no `lakehouse` block must still follow the
+  // standard non-Lakehouse CLI paths (compile, build/ExecutionSql, Runner, Lineage, BigQueryDbAdapter).
+  test(
+    "dotted defaultDataset without lakehouse block: follows standard non-Lakehouse CLI paths",
+    { timeout: 120000 },
+    async () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      const dottedDataset = ".dotted_non_lakehouse";
+      await setupProject(tmpDirFixture, projectDir, {
+        defaultDataset: dottedDataset,
+        defaultLocation: INTEGRATION_TEST_LAKEHOUSE_LOCATION,
+      });
+
+      writeDefinitionFile(
+        projectDir,
+        "std_inc.sqlx",
+        `config {
+  type: "incremental",
+  onSchemaChange: "EXTEND",
+  description: "Standard incremental table in dotted dataset"
+}
+SELECT 1 AS id, 'v2' AS status`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "std_table.sqlx",
+        `config { type: "table" }
+SELECT * FROM \${ref("std_inc")}`,
+      );
+
+      const compileRes = await runCli("compile", [projectDir, "--json"]);
+      expect(
+        compileRes.exitCode,
+        `stdout:\n${compileRes.stdout}\nstderr:\n${compileRes.stderr}`,
+      ).equals(0);
+      const compiledGraph = dataform.CompiledGraph.fromObject(JSON.parse(compileRes.stdout));
+      const compiledInc = compiledGraph.tables.find((t) => t.target?.name === "std_inc");
+      const compiledTable = compiledGraph.tables.find((t) => t.target?.name === "std_table");
+      expect(compiledInc?.target?.schema).equals(dottedDataset);
+      expect(compiledInc?.target?.targetType).to.not.equal(
+        dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+      );
+      expect(compiledTable?.target?.schema).equals(dottedDataset);
+      expect(compiledTable?.target?.targetType).to.not.equal(
+        dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+      );
+      expect(compiledTable?.dependencyTargets?.[0]?.targetType).to.not.equal(
+        dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+      );
+
+      const schemasCalls: Array<string | undefined> = [];
+      const executedStatements: string[] = [];
+      const stubAdapter: IDbAdapter = {
+        execute: async (statement: string) => {
+          executedStatements.push(statement);
+          return { rows: [], metadata: {} };
+        },
+        executeRaw: async () => ({ rows: [], metadata: {} }),
+        evaluate: async () => [],
+        schemas: async (database?: string) => {
+          schemasCalls.push(database);
+          return [];
+        },
+        tables: async () => [],
+        table: async (target: dataform.ITarget) => {
+          if (target.name === "std_inc") {
+            return dataform.TableMetadata.create({
+              type: dataform.TableMetadata.Type.TABLE,
+              target,
+              fields: [{ name: "id", primitive: dataform.Field.Primitive.INTEGER }],
+            });
+          }
+          return dataform.TableMetadata.create({
+            type: dataform.TableMetadata.Type.VIEW,
+            target,
+            fields: [],
+          });
+        },
+        deleteTable: async () => {},
+        setMetadata: async () => {},
+      };
+
+      const executionGraph = await dfapi.build(compiledGraph, { fullRefresh: false }, stubAdapter);
+      const incAction = executionGraph.actions.find((a) => a.target?.name === "std_inc");
+      const tableAction = executionGraph.actions.find((a) => a.target?.name === "std_table");
+
+      // ExecutionSql emits standard 3-part DDL (not Lakehouse scratch-table / no-DROP-VIEW paths).
+      const incSql = incAction?.tasks?.[0]?.statement || "";
+      expect(incSql).to.include(
+        `FROM \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}.INFORMATION_SCHEMA.COLUMNS\``,
+      );
+      expect(incSql).to.not.include("SET dataform_columns = ARRAY<STRING>[");
+      expect(incSql).to.not.include("expiration_timestamp");
+
+      const tableSql = tableAction?.tasks?.[0]?.statement || "";
+      expect(tableSql).to.include(
+        `drop view if exists \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}.std_table\``,
+      );
+
+      // Runner treats the missing dotted dataset as a normal dataset and emits CREATE SCHEMA.
+      const runResult = await dfapi.run(stubAdapter, executionGraph).result();
+      expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(schemasCalls).to.eql([INTEGRATION_TEST_PROJECT]);
+      expect(
+        executedStatements.some((stmt) =>
+          stmt
+            .toLowerCase()
+            .includes(
+              `create schema if not exists \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}\``.toLowerCase(),
+            ),
+        ),
+        `expected CREATE SCHEMA wrapper for standard dotted dataset; executed:\n${executedStatements.join("\n---\n")}`,
+      ).equals(true);
+
+      // LineagePayloadBuilder keeps inputs and outputs for non-Lakehouse dotted datasets.
+      const lineageEvent = new LineagePayloadBuilder(projectDir).build(
+        tableAction,
+        dataform.ActionResult.create({
+          status: dataform.ActionResult.ExecutionStatus.SUCCESSFUL,
+        }),
+        INTEGRATION_TEST_PROJECT,
+        INTEGRATION_TEST_LAKEHOUSE_LOCATION,
+      );
+      expect(lineageEvent.inputs).to.eql([
+        {
+          namespace: "bigquery",
+          name: `${INTEGRATION_TEST_PROJECT}.${dottedDataset}.std_inc`,
+        },
+      ]);
+      expect(lineageEvent.outputs).to.eql([
+        {
+          namespace: "bigquery",
+          name: `${INTEGRATION_TEST_PROJECT}.${dottedDataset}.std_table`,
+        },
+      ]);
+
+      // BigQueryDbAdapter uses REST setMetadata/delete rather than Lakehouse SQL statements.
+      let restSetMetadataCalled = false;
+      let restDeleteCalled = false;
+      const mockedBqAdapter = new BigQueryDbAdapter(credentials, {
+        clientProvider: () =>
+          ({
+            dataset: (schema: string) => {
+              expect(schema).equals(dottedDataset);
+              return {
+                table: (name: string) => {
+                  expect(name).equals("std_inc");
+                  return {
+                    getMetadata: () => Promise.resolve([{ schema: { fields: [] } }]),
+                    setMetadata: () => {
+                      restSetMetadataCalled = true;
+                      return Promise.resolve([]);
+                    },
+                    delete: () => {
+                      restDeleteCalled = true;
+                      return Promise.resolve();
+                    },
+                  };
+                },
+              };
+            },
+          }) as any,
+      });
+      mockedBqAdapter.execute = async () => {
+        throw new Error("Lakehouse SQL path must not be used for non-Lakehouse dotted dataset");
+      };
+      await mockedBqAdapter.setMetadata(incAction);
+      await mockedBqAdapter.deleteTable(incAction.target);
+      expect(restSetMetadataCalled).equals(true);
+      expect(restDeleteCalled).equals(true);
     },
   );
 });
