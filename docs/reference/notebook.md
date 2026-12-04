@@ -1,12 +1,12 @@
-[Dataform Javascript API Reference](../README.md) › [Globals](../globals.md) › ["core/actions/notebook"](../modules/_core_actions_notebook_.md) › [Notebook](_core_actions_notebook_.notebook.md)
-
 # Class: Notebook
+
+<!-- Generated from core/actions/notebook.ts by `bazel run //docs:update_reference`. Do not edit. -->
 
 Notebooks run Jupyter Notebook files, and can output content to the storage buckets defined in
 `workflow_settings.yaml` files.
 
 You can create notebooks in the following ways. Available config options are defined in
-[NotebookConfig](configs#dataform-ActionConfig-NotebookConfig), and are shared across all the
+[NotebookConfig](configs.md#dataform-ActionConfig-NotebookConfig), and are shared across all the
 following ways of creating notebooks.
 
 **Using action configs files:**
@@ -15,7 +15,7 @@ following ways of creating notebooks.
 # definitions/actions.yaml
 actions:
 - notebook:
-  filename: name.ipynb
+    filename: name.ipynb
 ```
 
 ```ipynb
@@ -27,7 +27,7 @@ actions:
 
 ```js
 // definitions/file.js
-notebook("name", { filename: "name.ipynb" })
+notebook({ name: "name", filename: "name.ipynb" })
 ```
 
 ```ipynb
@@ -35,31 +35,25 @@ notebook("name", { filename: "name.ipynb" })
 { "cells": [] }
 ```
 
-## Hierarchy
-
-* ActionBuilder‹Notebook›
-
-  ↳ **Notebook**
-
 ## Index
 
 ### Methods
 
-* [ipynb](_core_actions_notebook_.notebook.md#ipynb)
+* [ipynb](#ipynb)
 
 ## Methods
 
-###  ipynb
+### ipynb
 
-▸ **ipynb**(`contents`: object): *[Notebook](_core_actions_notebook_.notebook.md)*
+▸ **ipynb**(`contents`: `object`): [Notebook](notebook.md)
 
 Sets or overrides the contents of the notebook to run. Not recommended in general; using
 separate `.ipynb` files for notebooks is preferred.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`contents` | object |
+| Name       | Type     |
+| ---------- | -------- |
+| `contents` | `object` |
 
-**Returns:** *[Notebook](_core_actions_notebook_.notebook.md)*
+**Returns:** [Notebook](notebook.md)

@@ -1,6 +1,10 @@
 import { load as loadYaml, YAMLException } from "js-yaml";
 
 import * as Path from "df/core/path";
+import {
+  extractSqlxTopLevelConfigProperties,
+  SqlxConfigPropertyValue,
+} from "df/core/sqlx_config_scanner";
 import { SyntaxTreeNode, SyntaxTreeNodeType } from "df/sqlx/lexer";
 
 /** @internal Exported only for repository documentation tooling. */
@@ -34,10 +38,11 @@ const JIT_CONTEXT_CONSTANTS = ["adapter", "data", "executionData"]
 export const INVALID_YAML_ERROR_STRING = "is not a valid YAML file";
 
 export function compile(code: string, path: string): string {
-  if (Path.fileExtension(path) === "sqlx") {
+  const fileExtension = Path.fileExtension(path).toLowerCase();
+  if (fileExtension === "sqlx") {
     return compileSqlx(SyntaxTreeNode.create(code), path);
   }
-  if (Path.fileExtension(path) === "yaml" || Path.fileExtension(path) === "yml") {
+  if (fileExtension === "yaml" || fileExtension === "yml") {
     try {
       const yamlAsJson = loadYaml(code);
       return `exports.asJson = ${JSON.stringify(yamlAsJson)}`;
@@ -48,7 +53,7 @@ export function compile(code: string, path: string): string {
       throw e;
     }
   }
-  if (Path.fileExtension(path) === "ipynb") {
+  if (fileExtension === "ipynb") {
     let codeAsJson = {};
     try {
       codeAsJson = JSON.parse(code);
@@ -58,11 +63,11 @@ export function compile(code: string, path: string): string {
     const notebookAsJson = JSON.stringify(codeAsJson);
     return `exports.asJson = ${notebookAsJson}`;
   }
-  if (Path.fileExtension(path) === "sql") {
+  if (fileExtension === "sql") {
     const escapedCode = code.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\${/g, "\\${");
     return `exports.query = \`${escapedCode}\`;`;
   }
-  if (Path.fileExtension(path) === "md") {
+  if (fileExtension === "md") {
     const contents = code
       .replace(/\r\n/g, "\n")
       .replace(/\\/g, "\\\\")
@@ -75,26 +80,25 @@ export function compile(code: string, path: string): string {
 
 function compileSqlx(rootNode: SyntaxTreeNode, path: string): string {
   const sqlxParts = extractSqlxParts(rootNode);
-  const { config } = sqlxParts;
-  const configWithoutComments = config.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "");
-  const compilationModeMatch =
-    /(?:^|[{,\s])(?:compilation_mode|["']compilation_mode["'])\s*:\s*(?:(["'])(.*?)\1|([^\s,}]+))/.exec(
-      configWithoutComments,
-    );
-  if (compilationModeMatch) {
-    if (compilationModeMatch[1] !== undefined) {
-      const mode = compilationModeMatch[2];
-      if (mode === "jit") {
-        const staticActionType = extractStaticActionType(configWithoutComments, path);
+  const { compilationMode, type, hasTopLevelSpreadAfterType } = extractSqlxTopLevelConfigProperties(
+    sqlxParts.config,
+  );
+  if (compilationMode) {
+    if (compilationMode.kind === "string") {
+      if (compilationMode.value === "jit") {
+        const staticActionType = hasTopLevelSpreadAfterType
+          ? undefined
+          : resolveStaticActionType(type, path);
         return compileSqlxJit(sqlxParts, path, staticActionType);
       }
-      if (mode !== "aot") {
-        throw new Error(`Invalid compilation_mode "${mode}" in ${path}; expected "jit" or "aot".`);
+      if (compilationMode.value !== "aot") {
+        throw new Error(
+          `Invalid compilation_mode "${compilationMode.value}" in ${path}; expected "jit" or "aot".`,
+        );
       }
     } else {
-      const rawToken = compilationModeMatch[3];
       throw new Error(
-        `Invalid compilation_mode "${rawToken}" in ${path}; expected "jit" or "aot".`,
+        `Invalid compilation_mode "${compilationMode.raw}" in ${path}; expected "jit" or "aot".`,
       );
     }
   }
@@ -102,19 +106,18 @@ function compileSqlx(rootNode: SyntaxTreeNode, path: string): string {
   return compileSqlxAot(sqlxParts, path);
 }
 
-function extractStaticActionType(configWithoutComments: string, path: string): string | undefined {
-  const typeMatch = /(?:^|[{,\s])(?:type|["']type["'])\s*:\s*(?:(["'])(.*?)\1|([^,}]+))/.exec(
-    configWithoutComments,
-  );
-  if (!typeMatch) {
+function resolveStaticActionType(
+  typeProp: SqlxConfigPropertyValue | undefined,
+  path: string,
+): string | undefined {
+  if (!typeProp) {
     return "operations";
   }
-  if (typeMatch[1] !== undefined) {
-    return typeMatch[2];
+  if (typeProp.kind === "string") {
+    return typeProp.value;
   }
-  const rawTypeExpr = typeMatch[3].trim();
-  if (/^(?:true|false|null|undefined|-?\d+(?:\.\d+)?)$/.test(rawTypeExpr)) {
-    throw new Error(`Invalid action type: ${rawTypeExpr} at ${path}.`);
+  if (/^(?:true|false|null|undefined|-?\d+(?:\.\d+)?)$/.test(typeProp.raw)) {
+    throw new Error(`Invalid action type: ${typeProp.raw} at ${path}.`);
   }
   return undefined;
 }
