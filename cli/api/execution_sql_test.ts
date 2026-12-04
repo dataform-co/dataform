@@ -321,7 +321,7 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
     const fullSql = builtTasks[0].statement;
     // The internal variables are declared at the start of the inner block...
     expect(fullSql).to.match(
-      /^BEGIN\nBEGIN\n\n-- Declare variables for schema comparison and strategy execution.\nDECLARE dataform_columns ARRAY<STRING>;/,
+      /^BEGIN\nBEGIN\n\n-- Declare variables for schema comparison and strategy execution.\nDECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;/,
     );
     // ...which is closed before the post-operations, so they are out of scope there.
     const [beforePostOps] = fullSql.split("SELECT 1;");
@@ -372,6 +372,42 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
         "and DATAFORM_DEST.`` = DATAFORM_SOURCE.`` " +
         "and DATAFORM_DEST.Plain_Id = DATAFORM_SOURCE.Plain_Id",
     );
+  });
+
+  test("pre-validates column type changes before staging and applies ALTER COLUMN before DROP/ADD without IF EXISTS", () => {
+    for (const strategy of [dataform.OnSchemaChange.EXTEND, dataform.OnSchemaChange.SYNCHRONIZE]) {
+      const sql = executionSql
+        .publishTasks(
+          { ...baseTable, onSchemaChange: strategy, uniqueKey: ["id"] },
+          { fullRefresh: false },
+          tableMetadata,
+        )
+        .build()[0].statement;
+
+      const preValidateCreateIdx = sql.indexOf(
+        '"CREATE OR REPLACE TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` ("',
+      );
+      const preValidateAlterIdx = sql.indexOf(
+        '"ALTER TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` "',
+      );
+      const stagingIdx = sql.indexOf("CREATE OR REPLACE TEMP TABLE `staging_table_temp_test_uuid`");
+      const applySection = sql.slice(stagingIdx);
+      const alterTypeIdx = applySection.indexOf("ALTER COLUMN `%s` SET DATA TYPE %s");
+      const addColIdx = applySection.indexOf("ADD COLUMN IF NOT EXISTS");
+
+      expect(preValidateCreateIdx).to.be.greaterThan(-1);
+      expect(preValidateAlterIdx).to.be.greaterThan(preValidateCreateIdx);
+      expect(stagingIdx).to.be.greaterThan(preValidateAlterIdx);
+      expect(alterTypeIdx).to.be.greaterThan(-1);
+      expect(addColIdx).to.be.greaterThan(alterTypeIdx);
+      expect(sql).to.not.include("ALTER COLUMN IF EXISTS");
+
+      if (strategy === dataform.OnSchemaChange.SYNCHRONIZE) {
+        const dropColIdx = applySection.indexOf("DROP COLUMN IF EXISTS");
+        expect(dropColIdx).to.be.greaterThan(alterTypeIdx);
+        expect(addColIdx).to.be.greaterThan(dropColIdx);
+      }
+    }
   });
 });
 
@@ -477,6 +513,16 @@ suite("ExecutionSql target identifiers", () => {
 
     // The script must be the SYNCHRONIZE golden with nothing but the target changed.
     const expectedSql = [
+      // Inside EXECUTE IMMEDIATE string literals, the backslashes and double quotes of the quoted
+      // identifier are escaped once more.
+      [
+        '"CREATE OR REPLACE TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` ("',
+        '"CREATE OR REPLACE TABLE `p\\\\`r.d\\\\\\\\s.a\\\\`b\\"c\'d\\\\\\\\_df_temp_test_uuid_empty` ("',
+      ],
+      [
+        '"ALTER TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` "',
+        '"ALTER TABLE `p\\\\`r.d\\\\\\\\s.a\\\\`b\\"c\'d\\\\\\\\_df_temp_test_uuid_empty` "',
+      ],
       [
         "`project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty`",
         "`p\\`r.d\\\\s.a\\`b\"c'd\\\\_df_temp_test_uuid_empty`",
@@ -589,7 +635,7 @@ suite("ExecutionSql default uniqueIdGenerator", () => {
     const emptyTempMatches = sql.match(/tbl_df_temp_[0-9a-f]{16}_empty/g);
     const stagingMatches = sql.match(/`staging_table_temp_[0-9a-f]{16}`/g);
 
-    expect(emptyTempMatches).to.have.lengthOf(4);
+    expect(emptyTempMatches).to.have.lengthOf(6);
     expect(new Set(emptyTempMatches).size).to.equal(1);
     expect(stagingMatches).to.have.lengthOf(4);
     expect(new Set(stagingMatches).size).to.equal(1);

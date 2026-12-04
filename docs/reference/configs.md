@@ -354,12 +354,12 @@ Knowledge Catalog (Dataplex) metadata for a data object. During execution, the C
 
 ### ActionConfig.OnSchemaChange
 
-| Value       | Description                                                                                                                                                         |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IGNORE      | New columns are ignored. Fails if columns are deleted or renamed. _Default value_.                                                                                  |
-| FAIL        | Fails if the query would result in a new column(s) being added, deleted, or renamed.                                                                                |
-| EXTEND      | New columns will be added to the target table. Fails if columns are deleted or renamed.                                                                             |
-| SYNCHRONIZE | Does not block any new column(s) from being added, deleted or renamed. Partitioned or clustered columns and columns of the unique key cannot be deleted or renamed. |
+| Value       | Description                                                                                                                                                                                                                                                      |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IGNORE      | New columns are ignored. Fails if columns are deleted or renamed. _Default value_.                                                                                                                                                                               |
+| FAIL        | Fails if the query would result in a new column(s) being added, deleted, renamed, or having their data type changed.                                                                                                                                             |
+| EXTEND      | New columns will be added to the target table, and compatible data type widenings are applied. Fails if columns are deleted, renamed, or changed to an incompatible or narrower data type.                                                                       |
+| SYNCHRONIZE | Allows columns to be added, deleted, or renamed, and applies compatible data type widenings. Fails if a column is changed to an incompatible or narrower data type. Partitioned or clustered columns and columns of the unique key cannot be deleted or renamed. |
 
 <a name="dataform-ActionConfig-OperationConfig"></a>
 
