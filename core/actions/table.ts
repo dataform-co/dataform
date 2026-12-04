@@ -3,6 +3,7 @@ import {
   ActionBuilder,
   checkConfigAdditionalOptionsOverlap,
   ILegacyBigQueryOptions,
+  ILegacyTableAssertions,
   ILegacyTableConfig,
   LegacyConfigConverter,
   TableType,
@@ -73,7 +74,7 @@ export type JitTableResult = string | dataform.IJitTableResult;
  * # definitions/actions.yaml
  * actions:
  * - table:
- *   filename: name.sql
+ *     filename: name.sql
  * ```
  *
  * ```sql
@@ -85,7 +86,7 @@ export type JitTableResult = string | dataform.IJitTableResult;
  *
  * ```js
  * // definitions/file.js
- * table("name", { type: "table" }).query("SELECT 1 AS TEST")
+ * publish("name", { type: "table" }).query("SELECT 1 AS TEST")
  * ```
  *
  * Note: When using the Javascript API, methods in this class can be accessed by the returned value.
@@ -203,10 +204,12 @@ export class Table extends ActionBuilder<dataform.Table> {
         ),
       );
     }
-    // Must run before `this.assertions(...)` so built-in assertions inherit the resolved `jobLabels`.
+    // Must run before `this.applyInlineAssertions(...)` so built-in assertions inherit the resolved `jobLabels`.
     setActionJobLabels(this.proto, config.jobLabels, this.session);
     if (config.assertions) {
-      this.assertions(dataform.ActionConfig.TableAssertionsConfig.create(config.assertions));
+      this.applyInlineAssertions(
+        dataform.ActionConfig.TableAssertionsConfig.create(config.assertions),
+      );
     }
     if (config.preOperations) {
       this.preOps(config.preOperations);
@@ -478,12 +481,7 @@ export class Table extends ActionBuilder<dataform.Table> {
    * Sets the database (Google Cloud project ID) in which to create the output of this action.
    */
   public database(database: string): this {
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, database }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true, validateFields: ["database"] },
-    );
+    this.setTargetDatabase(this.proto, database);
     this.updateInlineAssertionsDatabase(database, this.proto.target);
     return this;
   }
@@ -508,13 +506,8 @@ export class Table extends ActionBuilder<dataform.Table> {
       );
       return this;
     }
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, schema }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true, validateFields: ["schema"] },
-    );
-    this.updateInlineAssertionsSchema(schema, this.proto.target);
+    this.setTargetSchema(this.proto, schema);
+    this.updateInlineAssertionsSchema(schema, this.proto.target, this.proto.canonicalTarget);
     return this;
   }
 
@@ -523,12 +516,21 @@ export class Table extends ActionBuilder<dataform.Table> {
    * [TableConfig.assertions](configs.md#dataform-ActionConfig-TableConfig).
    *
    * Sets in-line assertions for this table.
-   *
-   * <!-- Note: this both applies in-line assertions, and acts as a method available via the JS API.
-   * Usage of it via the JS API is deprecated, but the way it applies in-line assertions is still
-   * needed -->
    */
-  public assertions(tableAssertionsConfig: dataform.ActionConfig.TableAssertionsConfig): Table {
+  public assertions(
+    tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
+  ): Table {
+    if (!this.checkNoExistingInlineAssertions()) {
+      return this;
+    }
+    return this.applyInlineAssertions(
+      this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
+    );
+  }
+
+  private applyInlineAssertions(
+    tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig,
+  ): Table {
     if (this.isLakehouseTarget) {
       this.session.compileError(
         new Error("Inline assertions are not supported for Lakehouse (4-part) targets"),
@@ -561,6 +563,11 @@ export class Table extends ActionBuilder<dataform.Table> {
   /** @hidden */
   public getTarget() {
     return dataform.Target.create(this.proto.target);
+  }
+
+  /** @hidden */
+  public getCanonicalTarget() {
+    return dataform.Target.create(this.proto.canonicalTarget);
   }
 
   /** @hidden */
@@ -691,8 +698,6 @@ export class Table extends ActionBuilder<dataform.Table> {
     }
 
     unverifiedConfig =
-      LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
-    unverifiedConfig =
       LegacyConfigConverter.insertLegacyBigQueryOptionsToConfigProto(unverifiedConfig);
     if (unverifiedConfig.bigquery) {
       checkExcessProperties(
@@ -788,7 +793,7 @@ export class TableContext implements ITableContext {
   }
 
   public schema(): string {
-    return this.table.session.finalizeSchema(this.table.getTarget().schema);
+    return this.table.finalizeSchema(this.table.getTarget().schema);
   }
 
   public database(): string {

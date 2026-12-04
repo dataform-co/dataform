@@ -1,0 +1,8 @@
+# This repository has a single pnpm project, the root package.json.
+#
+# Without this file, `pnpm -r` (which Dependabot runs to update pnpm-lock.yaml)
+# treats every package.json in the repo as a project, including the test
+# fixtures under tests/, some of which are intentionally empty, and fails to
+# parse them.
+packages:
+  - "."

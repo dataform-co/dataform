@@ -1,0 +1,102 @@
+name: Update queued PRs
+
+# Keeps approved auto-merge PRs moving in FIFO order without manual branch
+# update races (see scripts/update_queued_prs).
+#
+# When branch protection requires branches to be up to date before merging,
+# merging one PR leaves other ready PRs BEHIND. This workflow runs after merges
+# to main, when auto-merge is toggled or a review approves a queued PR, and
+# every 15 minutes as a fallback. It updates at most one BEHIND PR at a time
+# (ordered by when auto-merge was enabled) using the repo's GitHub App token so
+# that the update triggers CI and Cloud Build, then lets GitHub's auto-merge
+# land it.
+#
+# pull_request_target runs from the default branch; pull_request_review loads
+# the workflow from the PR merge commit (same-repo PRs only, fork PRs have no
+# secrets) and checkout always checks out the default branch so PR code is never
+# executed. Dependency bot PRs (dependabot/*, deps/security-updates,
+# deps/toolchain-updates) are skipped so scripts/bot_pr_auto_merge does not
+# dismiss their approvals; fork PRs are skipped because they require manual
+# /gcbrun.
+
+on: # zizmor: ignore[dangerous-triggers] -- default branch checkout only; never checks out PR code.
+  push:
+    branches: [main]
+  pull_request_target:
+    branches: [main]
+    types: [auto_merge_enabled, auto_merge_disabled, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+  schedule:
+    - cron: "7,22,37,52 * * * *" # Every 15 minutes as a fallback.
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only show which PR would be updated.
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  update-queue:
+    name: Update queued PRs
+    # Skip fork PRs, dependency bot PRs, non-default bases, and irrelevant PR
+    # events before acquiring concurrency, starting a runner, or minting a
+    # token. Putting concurrency at the job level ensures skipped bot/fork runs
+    # never enter or cancel the queue (cancelled check runs affect
+    # scripts/dependency_pr_status).
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.base.ref == github.event.repository.default_branch &&
+       !github.event.pull_request.draft &&
+       !startsWith(github.event.pull_request.head.ref, 'dependabot/') &&
+       github.event.pull_request.head.ref != 'deps/security-updates' &&
+       github.event.pull_request.head.ref != 'deps/toolchain-updates' &&
+       (github.event.action == 'auto_merge_disabled' ||
+        github.event.pull_request.auto_merge != null) &&
+       (github.event_name != 'pull_request_review' ||
+        (github.event.review.state == 'approved' &&
+         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+                  github.event.review.author_association))))
+    # Serialize all active runs so two events never update two PRs concurrently.
+    concurrency:
+      group: update-queued-prs
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      checks: read # Read check runs and required status checks.
+      contents: read # Check out the default branch and read commits.
+      pull-requests: read # Read open PRs, review threads, and auto-merge state.
+      statuses: read # Read commit status contexts.
+    steps:
+      # Always run the script from the default branch, never from a PR branch.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # The App only holds contents/pull-requests write; reads use github.token
+      # (which has checks: read and statuses: read) so dry runs mint no token.
+      - name: Create a GitHub App token
+        id: app-token
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry-run
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.SECURITY_UPDATES_APP_ID }}
+          private-key: ${{ secrets.SECURITY_UPDATES_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Update the next queued PR
+        env:
+          READ_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+        run: ./scripts/update_queued_prs

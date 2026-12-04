@@ -38,4 +38,4 @@ use_repo(typescript, "npm_typescript")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 
 # com_google_protobuf
-bazel_dep(name = "protobuf", version = "27.3", repo_name = "com_google_protobuf")
+bazel_dep(name = "protobuf", version = "36.2", repo_name = "com_google_protobuf")

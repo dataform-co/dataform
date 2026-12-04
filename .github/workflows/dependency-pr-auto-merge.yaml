@@ -1,79 +1,92 @@
 name: Dependency PR auto-merge
 
-# Enables auto-merge (squash) on the open dependency PRs: the ones that
-# Dependabot opens from dependabot/* branches, and the ones that this repo's
-# GitHub App opens from the branches of the dependency workflows (DEPS_BRANCHES).
-# This doesn't approve them: a maintainer still has to review and approve each
-# PR, and GitHub then merges it as soon as the required checks pass, without
-# anyone having to come back to it.
+# Merges approved dependency PRs automatically and keeps approvals from carrying
+# over to new commits (see scripts/bot_pr_auto_merge). Applies to the PRs that
+# Dependabot opens from dependabot/* branches and the ones that the repo's
+# GitHub App opens from the dependency workflows' branches:
 #
-# Uses an installation token of the repo's GitHub App (repo secrets
+# - when a maintainer approves such a PR at its latest commit, auto-merge
+#   (squash) is enabled, so GitHub merges it once the required checks pass;
+# - when the bot pushes new commits after an approval, the approval is
+#   dismissed and auto-merge is disabled, so the new versions are reviewed too.
+#
+# It never approves a PR. Runs on reviews and pushes to dependency PRs, and
+# hourly as a fallback.
+#
+# Merges use an installation token of the repo's GitHub App (repo secrets
 # SECURITY_UPDATES_APP_ID and SECURITY_UPDATES_PRIVATE_KEY), so that the merge
 # commits trigger the workflows on main, unlike merges with GITHUB_TOKEN.
+#
+# Pushes use pull_request_target, so that the App token is available for
+# Dependabot's pushes too. That's safe because the job only runs for the bots'
+# branches in this repo and always runs the script from the default branch; it
+# never checks out or runs code from the PR.
 
-on:
+on: # zizmor: ignore[dangerous-triggers] -- default branch checkout only; bot branches only.
+  pull_request_review:
+    types: [submitted, dismissed]
+  pull_request_target:
+    types: [synchronize, reopened]
   schedule:
-    - cron: "30 4 * * *" # Daily at 04:30 UTC, after Dependabot (02:00).
+    - cron: "17 * * * *" # Hourly.
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Only list the PRs that would get auto-merge enabled.
+        description: Only show what would be done.
         type: boolean
         default: true
+      pr-number:
+        description: Only process this PR (optional).
+        type: string
+        required: false
 
 permissions: {}
 
 concurrency:
-  group: dependency-pr-auto-merge
+  group: dependency-pr-auto-merge-${{ github.event.pull_request.number || inputs.pr-number || 'all' }}
   cancel-in-progress: false
 
 jobs:
   auto-merge:
-    name: Enable auto-merge on dependency PRs
+    # The script ignores this check by name (SELF_CHECK) when it looks at the
+    # PR's checks, so keep them in sync.
+    name: Update auto-merge on dependency PRs
+    # On PR events, only the bots' branches in this repo (the script checks the
+    # PR authors too), so human PRs don't start a run or get a token.
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && (
+        startsWith(github.event.pull_request.head.ref, 'dependabot/') ||
+        github.event.pull_request.head.ref == 'deps/security-updates' ||
+        github.event.pull_request.head.ref == 'deps/toolchain-updates'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: {} # All API calls use the GitHub App token.
+    permissions:
+      checks: read # Read the PR's check runs (READ_TOKEN); the App token can't.
+      contents: read # Check out the default branch.
+      statuses: read # Read the PR's commit statuses (READ_TOKEN).
     steps:
+      # Always run the script from the default branch, never from the PR.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
       - name: Create a GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.SECURITY_UPDATES_APP_ID }}
           private-key: ${{ secrets.SECURITY_UPDATES_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Enable auto-merge
+      - name: Update auto-merge and approvals
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          READ_TOKEN: ${{ github.token }}
+          APP_LOGIN: ${{ format('{0}[bot]', steps.app-token.outputs.app-slug) }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr-number }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
-          APP_AUTHOR: app/${{ steps.app-token.outputs.app-slug }}
-          # Branches of the Security updates and Toolchain updates workflows.
-          DEPS_BRANCHES: deps/security-updates deps/toolchain-updates
-        run: |
-          set -euo pipefail
-          # Open PRs from branches of this repo that don't have auto-merge
-          # enabled yet: dependabot/* from Dependabot, and DEPS_BRANCHES from
-          # the GitHub App.
-          prs="$(gh pr list --state open --limit 100 \
-            --json number,author,headRefName,isCrossRepository,isDraft,autoMergeRequest \
-            --jq '.[]
-              | select((.isCrossRepository | not) and (.isDraft | not) and .autoMergeRequest == null)
-              | select((.author.login == "app/dependabot" and (.headRefName | startswith("dependabot/")))
-                       or (.author.login == env.APP_AUTHOR
-                           and (.headRefName as $b | env.DEPS_BRANCHES | split(" ") | index($b))))
-              | .number')"
-          if [[ -z "${prs}" ]]; then
-            echo "No dependency PRs without auto-merge."
-            exit 0
-          fi
-          for pr in ${prs}; do
-            if [[ "${DRY_RUN}" == "true" ]]; then
-              echo "Would enable auto-merge on #${pr}"
-            elif gh pr merge "${pr}" --auto --squash; then
-              echo "Enabled auto-merge on #${pr}"
-            else
-              echo "::warning::Could not enable auto-merge on #${pr}"
-            fi
-          done
+        run: ./scripts/bot_pr_auto_merge

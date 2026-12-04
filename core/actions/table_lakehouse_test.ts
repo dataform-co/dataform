@@ -47,11 +47,17 @@ defaultLakehouseConfig:
           namespace: "my_namespace",
         }`,
       expected: {
-        target: { name: "table1", schema: "my_catalog.my_namespace", database: "project" },
+        target: {
+          name: "table1",
+          schema: "my_catalog.my_namespace",
+          database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
+        },
         canonicalTarget: {
           name: "table1",
           schema: "my_catalog.my_namespace",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       },
       expectError: false,
@@ -69,11 +75,13 @@ defaultLakehouseConfig:
           name: "table_ws_all",
           schema: "ws_default_catalog.ws_default_namespace",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         canonicalTarget: {
           name: "table_ws_all",
           schema: "ws_default_catalog.ws_default_namespace",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       },
       expectError: false,
@@ -91,11 +99,13 @@ defaultLakehouseConfig:
           name: "table_ws_cat",
           schema: "ws_default_catalog.custom_ns",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         canonicalTarget: {
           name: "table_ws_cat",
           schema: "ws_default_catalog.custom_ns",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       },
       expectError: false,
@@ -113,11 +123,13 @@ defaultLakehouseConfig:
           name: "table_ws_ns",
           schema: "custom_cat.ws_default_namespace",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         canonicalTarget: {
           name: "table_ws_ns",
           schema: "custom_cat.ws_default_namespace",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       },
       expectError: false,
@@ -136,11 +148,13 @@ defaultLakehouseConfig:
           name: "table_override",
           schema: "override_cat.override_ns",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         canonicalTarget: {
           name: "table_override",
           schema: "override_cat.override_ns",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       },
       expectError: false,
@@ -160,11 +174,17 @@ defaultLakehouseConfig:
           },
         }`,
       expected: {
-        target: { name: "table_opts", schema: "my_catalog.my_namespace", database: "project" },
+        target: {
+          name: "table_opts",
+          schema: "my_catalog.my_namespace",
+          database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
+        },
         canonicalTarget: {
           name: "table_opts",
           schema: "my_catalog.my_namespace",
           database: "project",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         bigquery: {
           partitionBy: "ts_col",
@@ -465,6 +485,7 @@ post_operations {
       database: "p",
       schema: "c.n",
       name: "t",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
     expect(compiledTable.query.trim()).equals("SELECT 1 AS id FROM `p.c.n.t`");
     expect(compiledTable.preOps[0].trim()).equals("SELECT COUNT(*) FROM `p.c.n.t`");
@@ -499,6 +520,7 @@ post_operations {
       database: "defaultProject",
       schema: "ws_default_catalog.ws_default_namespace",
       name: "lh_tbl",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
   });
 
@@ -536,11 +558,13 @@ SELECT "\${self()}" AS self_ref
       database: "defaultProject_psuf",
       schema: "cat.ns",
       name: "npref_tbl",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
     expect(asPlainObject(compiledTable.canonicalTarget)).deep.equals({
       database: "defaultProject",
       schema: "cat.ns",
       name: "tbl",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
     expect(compiledTable.query.trim()).equals(
       'SELECT "`defaultProject_psuf.cat.ns.npref_tbl`" AS self_ref',
@@ -607,6 +631,7 @@ SELECT * FROM \${ref({ catalog: "custom_cat", name: "shared_name" })}
         database: "defaultProject",
         schema: "custom_cat.default_ns",
         name: "shared_name",
+        targetType: "TARGET_TYPE_LAKEHOUSE",
       },
     ]);
   });
@@ -708,11 +733,13 @@ defaultLocation: US
       database: "explicit_proj",
       schema: "c.n",
       name: "lh_explicit_proj",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
     expect(targets).to.deep.include({
       database: "js_proj",
       schema: "c.n",
       name: "lh_js_db",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
 
     const overrideDir = tmpDirFixture.createNewTmpDir();
@@ -733,6 +760,7 @@ defaultLocation: US
       database: "override_proj",
       schema: "c.n",
       name: "lh_override",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
   });
 });
