@@ -635,8 +635,7 @@
   },
   "facts": {
     "@@aspect_rules_js+//npm:extensions.bzl%pnpm": {
-      "12.19.0": "sha512-hzJ7ZhmFMgWDTkvlm6OiMeMD2fXkNZEu3jMSt1Obea+JCUL2UTsFpGkHRWZoiARcCbM/xCDCzS072VwBuiHb6w==",
-      "exe:12.19.0": "{\"darwin-arm64\":\"sha512-2u5ifdaBi/3pA0MMmEZ9ZvXBY2DJvk0NrvxgZ3L87B3MlbZdTb9oq6tTYMJAsMLhEg0NiGovtq1cTHVc75OnKw==\",\"darwin-x64\":\"sha512-VZOyG983At+Y9iqOtxSfRSMDci4dLqmfYL7xFDKeLvsw8u101T1vellHFYdWnxM59gNi4jufuhBcyx5WwjeF+A==\",\"linux-arm64\":\"sha512-Rcivut7V1fcWSz4c11GYcZwRrUO1+wXWLUUBV13uRGuQ0QcixOoVn9+2ypfSmp6arDXl2Y+vKhs9522V8kCZHw==\",\"linux-arm64-musl\":\"sha512-qWBJJrY084dmXordzdjL8C4drTHEU6dhbJ4ZupTChg9DKbWSKhVxJwTZXzUwFNmbo/TTAIQ8pFic8YCr0fIczg==\",\"linux-x64\":\"sha512-oTji4PzIwSG+AbcHnouo/hW1Oz+1yDP30KJqBmmQnxiOSqTAi8HylytTrONUT08DIjuZ9t8gGZWjv/tqnQdb2w==\",\"linux-x64-musl\":\"sha512-2IJD+LBqnrwAInPSlhm5Z4l8qXUEG3L/zPmAy1amx8Mw/d+SYOoeI4X61eML1m4UD9mjrePF76M6Z+DEbLv/mg==\",\"win32-arm64\":\"sha512-vHJKl9Z4KDm48dAMlf2RXJroQiFTrxcN0DWc7m6fi+czyTHwtR8kVn2W0CQA0wbWAsdFg2kZ1A8KCuzbAo5Vsg==\",\"win32-x64\":\"sha512-Jr3tdhL7PG20T2mz3XWVa/CIod5dIC3vv+IUWNictKTky8vNwQQ00OCK8fd9rNihVhCC61oMjBROm8ABZEDLWQ==\"}"
+      "exe:12.20.0": "{\"darwin-arm64\":\"sha512-W1/HpqljOibAKfiZWGugHBrsYSVIw7VOOle/zkRIMK49S4PUdJw0Fnpv0Xummo5RE59TLFWvEHYzsfOCd8yfBg==\",\"darwin-x64\":\"sha512-OU+Mfuk+pJQwnWSveYDbBRHPfOIILk24cn/Mrzg6rvf6CSAXnQEiUqwJYfokB3wDCw0s8N+q/AszVusc9CihIQ==\",\"linux-arm64\":\"sha512-g8rFjUHaNKEkuQSqMCu+sA5PldhfMdQDc088H1H/SEV01vlCsJXXoGK4vLKSefEmgzVmgsG+9ozqeMmDDBE3Xw==\",\"linux-arm64-musl\":\"sha512-sNhQjnRnpoFSQFiQ8N9ktQuLF7t9e8IB4DB3YAK9CvY+mw6P63IAEeBJPKj+pox0nN8UdlTFHAkLWtuHN/q+yw==\",\"linux-x64\":\"sha512-FQlCX0bSn8CBQQodfWYIv9Nq98/Zpxaoj5onCzHuSdfaO7bGXUDZAtscaaEuJnxkIQOle7mVOLssoEy4Gp9shA==\",\"linux-x64-musl\":\"sha512-DHS61C8f5Yjt4X3R4HnfTtihVPCC3vpCgE3zLIfUAyy1J5Gh4sgZSMGII6V595X7W29mH4kUjKrCiR0A6atzTg==\",\"win32-arm64\":\"sha512-ghB0EKw7PHwTwB72c4nfPJmIPSbTJr/VpG2FBBckgMBLMVSj3xK9n12euTTSfAL6cABdBrtCwsXjjYs52BJexw==\",\"win32-x64\":\"sha512-VJxSNS89UWgkDLdI5K2oW009V63mtJn1LB5+G5a3jXG9IYc79U9lEvDEmFU4/LNGhfWwkvx7b40UtIqNewwp4A==\"}"
     },
     "@@aspect_tools_telemetry+//:extension.bzl%telemetry": {
       "notice_version": "2"
@@ -964,6 +963,50 @@
         "windows_arm64": [
           "go1.25.0.windows-arm64.zip",
           "27bab004c72b3d7bd05a69b6ec0fc54a309b4b78cc569dd963d8b3ec28bfdb8c"
+        ]
+      }
+    },
+    "@@rules_nodejs+//nodejs:extensions.bzl%node": {
+      "24.22.3": {
+        "24.22.3-darwin_amd64": [
+          "node-v24.22.3-darwin-x64.tar.gz",
+          "node-v24.22.3-darwin-x64",
+          "977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7"
+        ],
+        "24.22.3-darwin_arm64": [
+          "node-v24.22.3-darwin-arm64.tar.gz",
+          "node-v24.22.3-darwin-arm64",
+          "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd"
+        ],
+        "24.22.3-linux_amd64": [
+          "node-v24.22.3-linux-x64.tar.xz",
+          "node-v24.22.3-linux-x64",
+          "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"
+        ],
+        "24.22.3-linux_arm64": [
+          "node-v24.22.3-linux-arm64.tar.xz",
+          "node-v24.22.3-linux-arm64",
+          "6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c"
+        ],
+        "24.22.3-linux_ppc64le": [
+          "node-v24.22.3-linux-ppc64le.tar.xz",
+          "node-v24.22.3-linux-ppc64le",
+          "c4b446699171f64763304a0bc6fb972b0fb4acb1de5358e52b4c52a95883593a"
+        ],
+        "24.22.3-linux_s390x": [
+          "node-v24.22.3-linux-s390x.tar.xz",
+          "node-v24.22.3-linux-s390x",
+          "b5dbeb563ffb81946478fd765ae92efc21117e410e4e9b7d966bf59b00cee55d"
+        ],
+        "24.22.3-windows_amd64": [
+          "node-v24.22.3-win-x64.zip",
+          "node-v24.22.3-win-x64",
+          "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f"
+        ],
+        "24.22.3-windows_arm64": [
+          "node-v24.22.3-win-arm64.zip",
+          "node-v24.22.3-win-arm64",
+          "b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14"
         ]
       }
     }
