@@ -126,6 +126,7 @@ integrationSuite("lakehouse e2e", { parallel: true }, ({ before, after }) => {
                 database: INTEGRATION_TEST_PROJECT,
                 schema: lakehouseSchema,
                 name: t.id,
+                targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
               },
               {
                 bigquery: { location: INTEGRATION_TEST_LAKEHOUSE_LOCATION },
@@ -157,6 +158,7 @@ integrationSuite("lakehouse e2e", { parallel: true }, ({ before, after }) => {
         database: INTEGRATION_TEST_PROJECT,
         schema: lakehouseSchema,
         name: tableName,
+        targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
       };
       createdTables.push(target);
       return target;
@@ -222,13 +224,16 @@ integrationSuite("lakehouse e2e", { parallel: true }, ({ before, after }) => {
   }
 
   /**
-   * In non-dry `dataform run --json` output, `Runner` only populates `task.compiledSql` when it
-   * overrides the task's SQL (for example, wrapping it in `CREATE SCHEMA IF NOT EXISTS` for a
-   * missing dataset). When `compiledSql` is `undefined`, the task executed unwrapped.
+   * `Runner` populates `task.compiledSql` with the SQL sent to BigQuery (including any runtime
+   * `CREATE SCHEMA IF NOT EXISTS` wrapper for a missing dataset). Verify the task executed
+   * unwrapped without a `CREATE SCHEMA` wrapper.
    */
   function expectUnwrappedTask(task: { compiledSql?: string } | undefined): void {
     expect(task, "expected executed task in run result").to.not.equal(undefined);
-    expect(task?.compiledSql).equals(undefined);
+    expect(task?.compiledSql, "expected compiledSql to be populated")
+      .to.be.a("string")
+      .and.not.equal("");
+    expect(task?.compiledSql).to.not.match(/create\s+schema/i);
   }
 
   function parseRunResultJson(res: { exitCode: number; stdout: string; stderr: string }): any {
@@ -746,7 +751,7 @@ SELECT 1 AS id, 'a' AS name`,
           const run1 = await runDataform(projectDir);
           expect(run1.exitCode, `stdout:\n${run1.stdout}\nstderr:\n${run1.stderr}`).equals(0);
           const parsed1 = parseRunResultJson(run1);
-          // Runner sets `compiledSql` in non-dry runs only when it wraps the task's SQL
+          // Runner populates `compiledSql` with the wrapped SQL sent to BigQuery
           // (here, prepending `CREATE SCHEMA IF NOT EXISTS` for the missing scratch dataset).
           expect(parsed1.actions?.[0]?.tasks?.[0]?.compiledSql?.toLowerCase() || "").to.include(
             `create schema if not exists \`${INTEGRATION_TEST_PROJECT}.${scratchDataset}\``.toLowerCase(),
