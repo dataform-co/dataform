@@ -729,13 +729,12 @@ SELECT 1 AS id`,
     },
   );
 
-  // `defaultDataset` missing vs existing with `onSchemaChange`, and skipped for default `IGNORE`.
+  // Missing `defaultDataset` with `onSchemaChange` -> Runner wraps first run with
+  // `create schema if not exists` in the Lakehouse location, and subsequent runs emit no `CREATE SCHEMA`.
   test(
-    "defaultDataset: creates missing scratch dataset once for onSchemaChange, skips CREATE SCHEMA when it exists, and skips creation for IGNORE",
-    { timeout: 300000 },
+    "defaultDataset (missing): creates scratch dataset once for onSchemaChange",
+    { timeout: 180000 },
     async () => {
-      // Missing `defaultDataset` -> Runner wraps first run with `create schema if not exists`
-      // in the Lakehouse location, and subsequent incremental runs emit no `CREATE SCHEMA`.
       await withLakehouseProject(
         SCRATCH_DATASET_PREFIX.DS_MISSING,
         async ({ projectDir, scratchDataset, registerTableForCleanup }) => {
@@ -777,8 +776,14 @@ SELECT 2 AS id, 'b' AS name, 'active' AS status`,
           expect(metadata?.fields?.map((f) => f.name)).to.eql(["id", "name", "status"]);
         },
       );
+    },
+  );
 
-      // Existing `defaultDataset` -> neither Runner nor ExecutionSql emits `CREATE SCHEMA`.
+  // Existing `defaultDataset` with `onSchemaChange` -> neither Runner nor ExecutionSql emits `CREATE SCHEMA`.
+  test(
+    "defaultDataset (existing): skips CREATE SCHEMA when scratch dataset already exists",
+    { timeout: 180000 },
+    async () => {
       await withLakehouseProject(
         SCRATCH_DATASET_PREFIX.DS_EXISTING,
         async ({ projectDir, scratchDataset, registerTableForCleanup }) => {
@@ -825,9 +830,15 @@ SELECT 2 AS id, 'bob' AS name, 'active' AS status`,
           expect(metadata?.fields?.map((f) => f.name)).to.eql(["id", "name", "status"]);
         },
       );
+    },
+  );
 
-      // Default `onSchemaChange` (`IGNORE`) with missing `defaultDataset` -> Runner never creates
-      // `defaultDataset` across initial and incremental runs.
+  // Default `onSchemaChange` (`IGNORE`) with missing `defaultDataset` -> Runner never creates
+  // `defaultDataset` across initial and incremental runs.
+  test(
+    "defaultDataset (IGNORE): skips scratch dataset creation for default IGNORE mode",
+    { timeout: 180000 },
+    async () => {
       await withLakehouseProject(
         SCRATCH_DATASET_PREFIX.DS_IGNORE,
         async ({ projectDir, scratchDataset, registerTableForCleanup }) => {
