@@ -1,8 +1,9 @@
 name: Toolchain updates
 
-# Updates the Node.js and pnpm versions in MODULE.bazel and package.json within
-# their current major version (see scripts/update_toolchain_versions),
-# refreshes MODULE.bazel.lock (and pnpm-lock.yaml when pnpm changes), and opens or updates a PR from the
+# Updates the Bazel (.bazelversion and the Cloud Build images), Node.js and pnpm
+# versions within their current major version (see
+# scripts/update_toolchain_versions), refreshes MODULE.bazel.lock (and
+# pnpm-lock.yaml when pnpm changes), and opens or updates a PR from the
 # deps/toolchain-updates branch (or closes it when nothing is left to update).
 # The branch is rewritten when the updates change, so don't push changes to it.
 # The Dependency PR auto-merge workflow enables auto-merge on the PR.
@@ -37,7 +38,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FILES: MODULE.bazel MODULE.bazel.lock package.json pnpm-lock.yaml
+  FILES: >-
+    MODULE.bazel MODULE.bazel.lock package.json pnpm-lock.yaml
+    .bazelversion cloudbuild-canary-test.yaml cloudbuild-publish.yaml cloudbuild-test.yaml
+    scripts/check_cloudbuild_installs_lockfile_test.py
 
 jobs:
   update:
@@ -53,6 +57,8 @@ jobs:
           persist-credentials: false
 
       - name: Update toolchain versions
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # Read-only; for the Bazel releases API.
         run: |
           mkdir -p "${RUNNER_TEMP}/out"
           ./scripts/update_toolchain_versions --summary "${RUNNER_TEMP}/out/summary.md"
@@ -78,11 +84,12 @@ jobs:
           bazel run -- @pnpm --dir "$PWD" install --lockfile-only
 
       # Refreshes the lockfile by loading all targets (without building them),
-      # then checks that it's complete.
+      # then checks that it's complete. Bazelisk reads .bazelversion, so after a
+      # Bazel update this runs with the new version.
       - name: Refresh MODULE.bazel.lock
         run: |
-          if git diff --quiet -- MODULE.bazel package.json; then
-            echo "MODULE.bazel and package.json are unchanged."
+          if git diff --quiet -- MODULE.bazel package.json .bazelversion; then
+            echo "MODULE.bazel, package.json and .bazelversion are unchanged."
             exit 0
           fi
           touch ~/.npmrc
@@ -112,6 +119,9 @@ jobs:
     permissions:
       contents: read # Check out the repo; writes use the GitHub App token.
     env:
+      BAZEL_IMAGE_FILES: >-
+        cloudbuild-canary-test.yaml cloudbuild-publish.yaml cloudbuild-test.yaml
+        scripts/check_cloudbuild_installs_lockfile_test.py
       BRANCH: deps/toolchain-updates
     steps:
       - name: Checkout code
@@ -146,6 +156,20 @@ jobs:
             fi
           done < <(git apply --numstat "${patch}")
           git apply "${patch}"
+          # The update job runs code that Bazel downloads, so check the content
+          # of the Bazel files too: the Cloud Build files (one of them
+          # publishes to npm) may only change the image tag, and .bazelversion
+          # may only contain a version.
+          if git diff -U0 -- ${BAZEL_IMAGE_FILES} | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' |
+               grep -vE '^[-+] *(- )?(name: |.*"name": ")gcr\.io/bazel-public/bazel:[0-9]+\.[0-9]+\.[0-9]+"?'; then
+            echo "::error::The patch changes more than the Bazel image tag in the Cloud Build files."
+            exit 1
+          fi
+          if ! git diff --quiet -- .bazelversion &&
+             ! grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' .bazelversion; then
+            echo "::error::Unexpected .bazelversion content."
+            exit 1
+          fi
           git diff --stat
 
       - name: Create a GitHub App token
@@ -163,7 +187,12 @@ jobs:
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -euo pipefail
-          title="Update Node.js and pnpm toolchain versions"
+          title="Update the toolchain versions"
+          # Labels to find the PR easily: "dependencies" as on the Dependabot
+          # PRs, and "toolchain" for this one (created if missing).
+          labels="dependencies,toolchain"
+          gh label create toolchain --color 0e8a16 \
+            --description "Toolchain version updates (Bazel, Node.js, pnpm)" 2>/dev/null || true
           summary="${RUNNER_TEMP}/out/summary.md"
           # Only this repo's PR opened by the App (not one from a fork with the
           # same branch name).
@@ -187,7 +216,7 @@ jobs:
           if [[ -n "${existing}" ]] && git fetch -q origin "${BRANCH}" &&
              git diff --quiet FETCH_HEAD -- "${files[@]}"; then
             echo "The PR is up to date; only updating its description."
-            gh pr edit "${existing}" --body-file "${summary}"
+            gh pr edit "${existing}" --body-file "${summary}" --add-label "${labels}"
             exit 0
           fi
 
@@ -228,8 +257,9 @@ jobs:
             push --force origin "HEAD:refs/heads/${BRANCH}"
 
           if [[ -n "${existing}" ]]; then
-            gh pr edit "${existing}" --title "${title}" --body-file "${summary}"
+            gh pr edit "${existing}" --title "${title}" --body-file "${summary}" \
+              --add-label "${labels}"
           else
             gh pr create --base "${GITHUB_REF_NAME}" --head "${BRANCH}" \
-              --title "${title}" --body-file "${summary}"
+              --title "${title}" --body-file "${summary}" --label "${labels}"
           fi
