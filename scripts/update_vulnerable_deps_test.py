@@ -54,6 +54,161 @@ def ok_result():
     return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
 
+class ParseLockfileTests(unittest.TestCase):
+    def test_multi_document_lockfile_ignores_earlier_documents(self):
+        lines = [
+            "---\n",
+            "lockfileVersion: '9.0'\n",
+            "packages:\n",
+            "  '@pnpm/exe.linux-x64@12.19.0':\n",
+            "    resolution: {integrity: sha512-pm==}\n",
+            "  pnpm@12.19.0:\n",
+            "    resolution: {integrity: sha512-pm==}\n",
+            "--- # project lockfile\n",
+            "lockfileVersion: '9.0'\n",
+            "packages:\n",
+            "  lodash@4.17.21:\n",
+            "    resolution: {integrity: sha512-a==}\n",
+            "  semver@7.5.2:\n",
+            "    resolution: {integrity: sha512-b==}\n",
+            "  semver@7.6.0:\n",
+            "    resolution: {integrity: sha512-c==}\n",
+            "snapshots:\n",
+            "  ignored-in-snapshots@1.0.0: {}\n",
+        ]
+        self.assertEqual(
+            tool.parse_lockfile(lines),
+            {"lodash": {"4.17.21"}, "semver": {"7.5.2", "7.6.0"}},
+        )
+
+    def test_quoted_keys_peer_suffixes_and_prereleases(self):
+        lines = [
+            "packages:\n",
+            "  '@scope/single@1.2.3':\n",
+            "    resolution: {integrity: sha512-a==}\n",
+            "  \"@scope/double@2.0.0-rc.1\":\n",
+            "    resolution: {integrity: sha512-b==}\n",
+            "  'plain-quoted@3.4.5+build.1':\n",
+            "    resolution: {integrity: sha512-c==}\n",
+            "  '@rollup/plugin-commonjs@28.0.9(rollup@3.30.0)':\n",
+            "    resolution: {integrity: sha512-d==}\n",
+        ]
+        self.assertEqual(
+            tool.parse_lockfile(lines),
+            {
+                "@scope/single": {"1.2.3"},
+                "@scope/double": {"2.0.0-rc.1"},
+                "plain-quoted": {"3.4.5+build.1"},
+                "@rollup/plugin-commonjs": {"28.0.9"},
+            },
+        )
+
+    def test_skips_non_registry_and_invalid_entries(self):
+        lines = [
+            "packages:\n",
+            "  valid-pkg@1.0.0:\n",
+            "    resolution: {integrity: sha512-a==}\n",
+            "  local-file@file:packages/local:\n",
+            "    resolution: {directory: packages/local}\n",
+            "  linked-pkg@link:../other:\n",
+            "    resolution: {directory: ../other}\n",
+            "  ws-pkg@workspace:*:\n",
+            "    resolution: {directory: packages/ws}\n",
+            "  git-pkg@git+https://github.com/org/repo.git#deadbeef:\n",
+            "    resolution: {commit: deadbeef}\n",
+            "  url-pkg@https://example.com/pkg-1.0.0.tgz:\n",
+            "    resolution: {tarball: https://example.com/pkg-1.0.0.tgz}\n",
+            "  InvalidUpper@1.0.0:\n",
+            "    resolution: {integrity: sha512-b==}\n",
+            "  bad-version@latest:\n",
+            "    resolution: {integrity: sha512-c==}\n",
+        ]
+        self.assertEqual(tool.parse_lockfile(lines), {"valid-pkg": {"1.0.0"}})
+
+
+class ReadOverridesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="read-overrides-test-")
+        self.old_cwd = os.getcwd()
+        os.chdir(self.tmp)
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        shutil.rmtree(self.tmp)
+
+    def write_workspace(self, content):
+        with open(tool.PNPM_WORKSPACE, "w") as f:
+            f.write(content)
+
+    def test_empty_inline_overrides_mapping(self):
+        self.write_workspace(
+            "packages:\n"
+            "  - \".\"\n"
+            "overrides: {} # none\n"
+            "allowBuilds:\n"
+            "  protobufjs: true\n"
+        )
+        _, entries = tool.read_overrides()
+        self.assertEqual(entries, {})
+
+    def test_column_zero_comments_and_blank_lines_do_not_end_block(self):
+        self.write_workspace(
+            "packages:\n"
+            "  - \".\"\n"
+            "overrides:\n"
+            "  first: \"^1.0.0\"\n"
+            "# column-0 comment inside overrides\n"
+            "\n"
+            "  # indented comment inside overrides\n"
+            "  second: ^2.0.0 # trailing comment\n"
+            "allowBuilds:\n"
+            "  protobufjs: true\n"
+        )
+        _, entries = tool.read_overrides()
+        self.assertEqual(
+            {k: v for k, (_, v) in entries.items()},
+            {"first": "^1.0.0", "second": "^2.0.0"},
+        )
+        self.assertEqual(entries["first"][0], 3)
+        self.assertEqual(entries["second"][0], 7)
+
+    def test_quoted_scoped_and_selector_override_keys(self):
+        self.write_workspace(
+            "overrides:\n"
+            "  \"js-beautify@1.15.4>glob\": \"14.0.3\"\n"
+            "  \"@eslint-community/eslint-utils\": \"^4.9.1\"\n"
+            "  \"minimatch@11.0.3>@isaacs/nonrecursive-glob-match\": \"1.0.3\"\n"
+            "  \"minimatch@>=7.0.0 <11.0.1\": \"^11.0.1\"\n"
+            "  'rimraf@5.0.10>glob': '14.0.3'\n"
+        )
+        _, entries = tool.read_overrides()
+        self.assertEqual(
+            {k: v for k, (_, v) in entries.items()},
+            {
+                "js-beautify@1.15.4>glob": "14.0.3",
+                "@eslint-community/eslint-utils": "^4.9.1",
+                "minimatch@11.0.3>@isaacs/nonrecursive-glob-match": "1.0.3",
+                "minimatch@>=7.0.0 <11.0.1": "^11.0.1",
+                "rimraf@5.0.10>glob": "14.0.3",
+            },
+        )
+
+    def test_malformed_override_lines_raise(self):
+        bad_lines = [
+            "  missing-value:\n",
+            "  missing-value-space:   \n",
+            "  no-colon-here\n",
+            "  - sequence-item\n",
+            "  \"unclosed-quote: \"1.0.0\"\n",
+            "  no-space-after-colon:\"1.0.0\"\n",
+        ]
+        for line in bad_lines:
+            with self.subTest(line=line):
+                self.write_workspace("overrides:\n" + line)
+                with self.assertRaisesRegex(RuntimeError, "unexpected line in overrides"):
+                    tool.read_overrides()
+
+
 class ReleaseAgeTests(unittest.TestCase):
     def test_default_cooldown_minutes(self):
         with mock.patch.object(tool, "COOLDOWN_DAYS", 14):
