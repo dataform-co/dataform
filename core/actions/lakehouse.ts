@@ -197,3 +197,72 @@ export function validateLakehouseBigQueryOptions(
     );
   }
 }
+
+const BIGQUERY_DATASET_NAME_REGEX = /^[A-Za-z0-9_]{1,1024}$/;
+
+function isInformationSchemaDataset(dataset: string): boolean {
+  const dotIndex = dataset.indexOf(".");
+  if (dotIndex <= 0 || dotIndex !== dataset.lastIndexOf(".")) {
+    return false;
+  }
+  return dataset.slice(dotIndex + 1).toUpperCase() === "INFORMATION_SCHEMA";
+}
+
+export function projectUsesLakehouse(session: Session): boolean {
+  return (
+    Boolean(
+      session.projectConfig?.defaultLakehouseConfig?.catalog ||
+      session.projectConfig?.defaultLakehouseConfig?.namespace,
+    ) || session.actions.some((action) => action.isLakehouse())
+  );
+}
+
+export function validateLakehouseDefaultDataset(session: Session) {
+  const defaultDataset = session.projectConfig?.defaultSchema;
+  if (defaultDataset && !BIGQUERY_DATASET_NAME_REGEX.test(defaultDataset)) {
+    session.compileError(
+      new Error(
+        `defaultDataset ("${defaultDataset}") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+      ),
+      "workflow_settings.yaml",
+    );
+  }
+}
+
+export function validateLakehouseDefaultAssertionDataset(session: Session) {
+  const defaultAssertionDataset = session.projectConfig?.assertionSchema;
+  if (defaultAssertionDataset && !BIGQUERY_DATASET_NAME_REGEX.test(defaultAssertionDataset)) {
+    session.compileError(
+      new Error(
+        `defaultAssertionDataset ("${defaultAssertionDataset}") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+      ),
+      "workflow_settings.yaml",
+    );
+  }
+}
+
+export function validateLakehouseDeclarations(
+  session: Session,
+  declarations: Array<{
+    configuredDataset?: string;
+    fileName: string;
+    target: dataform.ITarget;
+    isLakehouse: boolean;
+  }>,
+) {
+  for (const declaration of declarations) {
+    if (
+      !declaration.isLakehouse &&
+      declaration.configuredDataset?.includes(".") &&
+      !isInformationSchemaDataset(declaration.configuredDataset)
+    ) {
+      session.compileError(
+        new Error(
+          `Declaration dataset ("${declaration.configuredDataset}") cannot include '.' in a project that uses Lakehouse. Use a 'lakehouse' block to declare a Lakehouse table, or set 'project' and 'dataset' separately to reference another project.`,
+        ),
+        declaration.fileName,
+        declaration.target,
+      );
+    }
+  }
+}
