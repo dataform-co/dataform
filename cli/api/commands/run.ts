@@ -18,11 +18,12 @@ import {
   CREATE_SCHEMA_WRAPPER_LINE_OFFSET,
   wrapWithCreateSchemaIfNotExists,
 } from "df/cli/api/utils/query_transforms";
+import { isLakehouseTarget, targetIdentityKey } from "df/cli/api/utils/targets";
 import { Timer } from "df/cli/api/utils/timer";
 import { Flags } from "df/common/flags";
 import { retry } from "df/common/promises";
 import { deepClone, equals } from "df/common/protos";
-import { isCatalogSchema, targetAsReadableString, targetStringifier } from "df/core/targets";
+import { targetAsReadableString } from "df/core/targets";
 import { version } from "df/core/version";
 import { dataform } from "df/protos/ts";
 
@@ -242,27 +243,24 @@ export class Runner {
     }
     this.executionSql = new ExecutionSql(graph.projectConfig, version);
     this.allActionTargets = new Set<string>(
-      graph.actions.map((action) => targetStringifier.stringify(action.target)),
+      graph.actions.map((action) => targetIdentityKey(action.target)),
     );
     this.warehouseStateByTarget = new Map<string, dataform.ITableMetadata>();
     graph.warehouseState.tables?.forEach((tableMetadata) =>
-      this.warehouseStateByTarget.set(
-        targetStringifier.stringify(tableMetadata.target),
-        tableMetadata,
-      ),
+      this.warehouseStateByTarget.set(targetIdentityKey(tableMetadata.target), tableMetadata),
     );
     this.executedActionTargets = new Set(
       this.runResult.actions
         .filter((action) => action.status !== dataform.ActionResult.ExecutionStatus.RUNNING)
-        .map((action) => targetStringifier.stringify(action.target)),
+        .map((action) => targetIdentityKey(action.target)),
     );
     this.successfullyExecutedActionTargets = new Set<string>(
       this.runResult.actions
         .filter(isSuccessfulAction)
-        .map((action) => targetStringifier.stringify(action.target)),
+        .map((action) => targetIdentityKey(action.target)),
     );
     this.pendingActions = graph.actions.filter(
-      (action) => !this.executedActionTargets.has(targetStringifier.stringify(action.target)),
+      (action) => !this.executedActionTargets.has(targetIdentityKey(action.target)),
     );
     this.eEmitter = new EventEmitter();
     // There could feasibly be thousands of listeners to this, 0 makes the limit infinite.
@@ -450,7 +448,7 @@ export class Runner {
     if (!action.target?.schema || !writesToTarget(action)) {
       return null;
     }
-    if (isCatalogSchema(action.target.schema)) {
+    if (isLakehouseTarget(action.target)) {
       const onSchemaChange = action.onSchemaChange ?? dataform.OnSchemaChange.IGNORE;
       return action.tableType === "incremental" && onSchemaChange !== dataform.OnSchemaChange.IGNORE
         ? this.executionSql.lakehouseScratchDataset()
@@ -502,8 +500,8 @@ export class Runner {
         // have executed successfully.
         pendingAction.dependencyTargets.every(
           (dependency) =>
-            !this.allActionTargets.has(targetStringifier.stringify(dependency)) ||
-            this.successfullyExecutedActionTargets.has(targetStringifier.stringify(dependency)),
+            !this.allActionTargets.has(targetIdentityKey(dependency)) ||
+            this.successfullyExecutedActionTargets.has(targetIdentityKey(dependency)),
         )
       ) {
         executableActions.push(pendingAction);
@@ -512,8 +510,8 @@ export class Runner {
         // exist in the graph, or have completed execution.
         pendingAction.dependencyTargets.every(
           (dependency) =>
-            !this.allActionTargets.has(targetStringifier.stringify(dependency)) ||
-            this.executedActionTargets.has(targetStringifier.stringify(dependency)),
+            !this.allActionTargets.has(targetIdentityKey(dependency)) ||
+            this.executedActionTargets.has(targetIdentityKey(dependency)),
         )
       ) {
         skippableActions.push(pendingAction);
@@ -534,7 +532,7 @@ export class Runner {
           });
           // A skipped action has completed too, so that the actions depending on it are skipped
           // in turn rather than left pending forever.
-          this.executedActionTargets.add(targetStringifier.stringify(skippableAction.target));
+          this.executedActionTargets.add(targetIdentityKey(skippableAction.target));
         });
         if (skippableActions.length > 0) {
           this.notifyListeners();
@@ -544,11 +542,9 @@ export class Runner {
       Promise.all(
         executableActions.map(async (executableAction) => {
           const actionResult = await this.executeAction(executableAction);
-          this.executedActionTargets.add(targetStringifier.stringify(executableAction.target));
+          this.executedActionTargets.add(targetIdentityKey(executableAction.target));
           if (isSuccessfulAction(actionResult)) {
-            this.successfullyExecutedActionTargets.add(
-              targetStringifier.stringify(executableAction.target),
-            );
+            this.successfullyExecutedActionTargets.add(targetIdentityKey(executableAction.target));
           }
           await this.executeAllActionsReadyForExecution();
         }),
@@ -703,7 +699,7 @@ export class Runner {
       }
     }
 
-    this.warehouseStateByTarget.delete(targetStringifier.stringify(action.target));
+    this.warehouseStateByTarget.delete(targetIdentityKey(action.target));
 
     if (actionResult.status === dataform.ActionResult.ExecutionStatus.RUNNING) {
       actionResult.status = dataform.ActionResult.ExecutionStatus.SUCCESSFUL;
@@ -974,7 +970,7 @@ export class Runner {
       return this.executionSql.createTableTasks(
         table,
         this.graph.runConfig,
-        this.warehouseStateByTarget.get(targetStringifier.stringify(action.target)),
+        this.warehouseStateByTarget.get(targetIdentityKey(action.target)),
       );
     } else if (jitResponse.operation) {
       const operation = dataform.Operation.create({
@@ -1000,7 +996,7 @@ export class Runner {
       return this.executionSql.createTableTasks(
         table,
         this.graph.runConfig,
-        this.warehouseStateByTarget.get(targetStringifier.stringify(action.target)),
+        this.warehouseStateByTarget.get(targetIdentityKey(action.target)),
       );
     }
     return [];

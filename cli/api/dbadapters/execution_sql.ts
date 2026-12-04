@@ -3,9 +3,9 @@ import * as semver from "semver";
 
 import { Task, Tasks } from "df/cli/api/dbadapters/tasks";
 import { concatenateQueries, terminateStatements } from "df/cli/api/utils/query_transforms";
+import { isLakehouseTarget } from "df/cli/api/utils/targets";
 import { ErrorWithCause } from "df/common/errors/errors";
 import { CompilationSql, quoteIdentifierPath } from "df/core/compilation_sql";
-import { isLakehouseTarget } from "df/core/targets";
 import { tableTypeEnumToString } from "df/core/utils";
 import { dataform } from "df/protos/ts";
 

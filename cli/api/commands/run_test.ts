@@ -40,6 +40,7 @@ suite("Runner with 4-part Lakehouse targets", () => {
             database: "my-gcp-project",
             schema: "ecommerce_catalog.sales_dw",
             name: "customer_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
           },
           tasks: [{ type: "statement", statement: lakehouseStatement }],
           dependencyTargets: [],
@@ -51,6 +52,7 @@ suite("Runner with 4-part Lakehouse targets", () => {
             database: "my-gcp-project",
             schema: "ecommerce_catalog.sales_dw",
             name: "audit_log",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
           },
           tasks: [{ type: "statement", statement: opStatement }],
           dependencyTargets: [],
@@ -105,7 +107,12 @@ suite("Runner with 4-part Lakehouse targets", () => {
         {
           type: "table",
           tableType: "table",
-          target: { database: "my-gcp-project", schema: "my_cat.my_ns", name: "lh_table" },
+          target: {
+            database: "my-gcp-project",
+            schema: "my_cat.my_ns",
+            name: "lh_table",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
           tasks: [{ type: "statement", statement: lakehouseStatement }],
           dependencyTargets: [],
         },
@@ -128,11 +135,17 @@ suite("Runner with 4-part Lakehouse targets", () => {
       database: "my-gcp-project",
       schema: "ecommerce_catalog.sales_dw",
       name: "customer_orders",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
     };
     when(mockedDbAdapter.table(anything())).thenResolve(
       dataform.TableMetadata.create({
         type: dataform.TableMetadata.Type.TABLE,
-        target: lakehouseTarget,
+        // Warehouse state targets built from BigQuery metadata may omit targetType.
+        target: {
+          database: "my-gcp-project",
+          schema: "ecommerce_catalog.sales_dw",
+          name: "customer_orders",
+        },
         fields: [{ name: "order_id", primitive: dataform.Field.Primitive.INTEGER }],
         lastUpdatedMillis: Long.ZERO,
       }),
@@ -186,6 +199,7 @@ suite("Runner with 4-part Lakehouse targets", () => {
             database: "my-gcp-project",
             schema: "ecommerce_catalog.sales_dw",
             name: "customer_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
           },
           actionDescriptor: {
             description: "Lakehouse orders table",
@@ -259,7 +273,12 @@ suite("Runner with 4-part Lakehouse targets", () => {
           type: "table",
           tableType: "incremental",
           onSchemaChange: dataform.OnSchemaChange.EXTEND,
-          target: { database: "catalog-proj", schema: "my_cat.my_ns", name: "lh_inc" },
+          target: {
+            database: "catalog-proj",
+            schema: "my_cat.my_ns",
+            name: "lh_inc",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
           tasks: [{ type: "statement", statement: incStatement }],
           dependencyTargets: [],
         },
@@ -296,7 +315,12 @@ suite("Runner with 4-part Lakehouse targets", () => {
           type: "table",
           tableType: "incremental",
           onSchemaChange: dataform.OnSchemaChange.EXTEND,
-          target: { database: "my-gcp-project", schema: "my_cat.my_ns", name: "lh_inc" },
+          target: {
+            database: "my-gcp-project",
+            schema: "my_cat.my_ns",
+            name: "lh_inc",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
           tasks: [{ type: "statement", statement: incStatement }],
           dependencyTargets: [],
         },
@@ -316,11 +340,13 @@ suite("Runner with 4-part Lakehouse targets", () => {
       database: "my-gcp-project",
       schema: "ecommerce_catalog.sales_dw",
       name: "customer_orders",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
     };
     const extendTarget: dataform.ITarget = {
       database: "my-gcp-project",
       schema: "ecommerce_catalog.sales_dw",
       name: "customer_orders_extend",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
     };
     when(mockedDbAdapter.table(anything())).thenResolve(null);
     const executedStatements: string[] = [];
@@ -348,6 +374,7 @@ suite("Runner with 4-part Lakehouse targets", () => {
             database: "my-gcp-project",
             schema: "ecommerce_catalog.sales_dw",
             name: "customer_orders_ignore",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
           },
           query: "SELECT 1 AS order_id",
           incrementalQuery: "SELECT 2 AS order_id",
@@ -392,5 +419,106 @@ suite("Runner with 4-part Lakehouse targets", () => {
       instance(mockedDbAdapter),
     );
     expect(extendGraph.actions[0].onSchemaChange).equals(dataform.OnSchemaChange.EXTEND);
+  });
+
+  test("treats standard action in a dotted dataset without TARGET_TYPE_LAKEHOUSE as a regular dataset", async () => {
+    const mockedDbAdapter = mock(BigQueryDbAdapter);
+    const executedStatements: string[] = [];
+    when(mockedDbAdapter.schemas("my-gcp-project")).thenResolve([]);
+    when(mockedDbAdapter.execute(anyString(), anything())).thenCall(async (statement: string) => {
+      executedStatements.push(statement);
+      return { rows: [], metadata: {} };
+    });
+
+    const dottedStatement =
+      "create or replace table `my-gcp-project..dotted_dataset.std_table` as select 1";
+    const graph = dataform.ExecutionGraph.create({
+      projectConfig: {
+        warehouse: "bigquery",
+        defaultDatabase: "my-gcp-project",
+        defaultSchema: ".dotted_dataset",
+      },
+      runConfig: {},
+      warehouseState: {},
+      actions: [
+        {
+          type: "table",
+          tableType: "table",
+          target: { database: "my-gcp-project", schema: ".dotted_dataset", name: "std_table" },
+          tasks: [{ type: "statement", statement: dottedStatement }],
+          dependencyTargets: [],
+        },
+      ],
+    });
+
+    const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    verify(mockedDbAdapter.schemas("my-gcp-project")).once();
+    expect(executedStatements).deep.equals([
+      wrapWithCreateSchemaIfNotExists("my-gcp-project", ".dotted_dataset", dottedStatement),
+    ]);
+  });
+
+  test("Runner matches JiT Lakehouse incremental action against warehouseState target without targetType", async () => {
+    const mockedDbAdapter = mock(BigQueryDbAdapter);
+    const executedStatements: string[] = [];
+    when(mockedDbAdapter.execute(anyString(), anything())).thenCall(async (statement: string) => {
+      executedStatements.push(statement);
+      return { rows: [], metadata: {} };
+    });
+
+    const graph = dataform.ExecutionGraph.create({
+      projectConfig,
+      runConfig: { fullRefresh: false },
+      warehouseState: {
+        tables: [
+          {
+            // Warehouse targets built from BigQuery metadata omit targetType.
+            target: {
+              database: "my-gcp-project",
+              schema: "ecommerce_catalog.sales_dw",
+              name: "jit_orders",
+            },
+            type: dataform.TableMetadata.Type.TABLE,
+            fields: [{ name: "order_id", primitive: dataform.Field.Primitive.INTEGER }],
+          },
+        ],
+      },
+      actions: [
+        {
+          type: "table",
+          tableType: "incremental",
+          target: {
+            database: "my-gcp-project",
+            schema: "ecommerce_catalog.sales_dw",
+            name: "jit_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
+          jitCode: "/* compiled by mock jitCompiler */",
+          tasks: [],
+          dependencyTargets: [],
+        },
+      ],
+    });
+
+    const result = await new Runner(instance(mockedDbAdapter), graph, {
+      jitCompiler: async () =>
+        dataform.JitCompilationResponse.create({
+          incrementalTable: {
+            regular: { query: "SELECT 1 AS order_id" },
+            incremental: { query: "SELECT 2 AS order_id" },
+          },
+        }),
+    })
+      .execute()
+      .result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    verify(mockedDbAdapter.schemas(anything())).never();
+    expect(executedStatements).to.have.lengthOf(1);
+    expect(executedStatements[0]).to.include(
+      "insert into `my-gcp-project.ecommerce_catalog.sales_dw.jit_orders`",
+    );
   });
 });

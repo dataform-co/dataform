@@ -191,6 +191,7 @@ suite("prune", () => {
     database: "p",
     schema: "cat.ns",
     name: "orders",
+    targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
   };
   const LAKEHOUSE_ACTION: dataform.ITable = {
     type: "table",

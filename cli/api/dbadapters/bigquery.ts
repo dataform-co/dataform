@@ -28,10 +28,10 @@ import {
 } from "df/cli/api/dbadapters/index";
 import { parseBigqueryEvalError } from "df/cli/api/utils/error_parsing";
 import { LimitedResultSet } from "df/cli/api/utils/results";
+import { isLakehouseTarget } from "df/cli/api/utils/targets";
 import { coerceAsError } from "df/common/errors/errors";
 import { retry } from "df/common/promises";
 import { quoteIdentifierPath } from "df/core/compilation_sql";
-import { isLakehouseTarget } from "df/core/targets";
 import { dataform } from "df/protos/ts";
 
 // Needed to query BigQuery external tables backed by Google Drive.

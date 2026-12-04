@@ -99,6 +99,32 @@ suite("jit_rpc", () => {
     expect(response.length).equals(0);
   });
 
+  test("DeleteTable RPC preserves TARGET_TYPE_LAKEHOUSE on target", async () => {
+    const mockAdapter = mock<IDbAdapter>();
+    const mockClient = mock<IDbClient>();
+
+    const target: dataform.ITarget = {
+      database: "db",
+      schema: "cat.ns",
+      name: "lh_tab",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    };
+    const request = dataform.DeleteTableRequest.create({ target });
+    const encodedRequest = dataform.DeleteTableRequest.encode(request).finish();
+
+    await handleDbRequest(
+      instance(mockAdapter),
+      instance(mockClient),
+      "DeleteTable",
+      encodedRequest,
+      { location: "us-central1" },
+    );
+
+    verify(mockAdapter.deleteTable(anything(), anything())).once();
+    const [capturedTarget] = capture(mockAdapter.deleteTable).last();
+    expect(capturedTarget.targetType).equals(dataform.TargetType.TARGET_TYPE_LAKEHOUSE);
+  });
+
   test("Execute RPC handles null and empty result sets", async () => {
     const mockAdapter = mock<IDbAdapter>();
     const mockClient = mock<IDbClient>();

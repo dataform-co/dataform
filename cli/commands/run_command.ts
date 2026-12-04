@@ -8,6 +8,7 @@ import { LineageEmitter } from "df/cli/api/lineage/emitter";
 import { createLineageEmitter as createLineageEmitterFromFactory } from "df/cli/api/lineage/emitter_factory";
 import { prettyJsonStringify } from "df/cli/api/utils";
 import { buildDryRunValidationQueries } from "df/cli/api/utils/dry_run_validation";
+import { targetIdentityKey } from "df/cli/api/utils/targets";
 import {
   buildOnlyOption,
   dryRunOption,
@@ -53,7 +54,7 @@ export function warnAboutOverrideProtectedFullRefresh(
   const existingTableTargets = new Set(
     (executionGraph.warehouseState?.tables ?? [])
       .filter((table) => table.target && table.type !== dataform.TableMetadata.Type.VIEW)
-      .map((table) => targetStringifier.stringify(table.target!)),
+      .map((table) => targetIdentityKey(table.target!)),
   );
 
   const incrementalActions = (executionGraph.actions ?? []).filter(
@@ -62,7 +63,7 @@ export function warnAboutOverrideProtectedFullRefresh(
       action.tableType === "incremental" &&
       ((action.tasks?.length ?? 0) > 0 || !!action.jitCode) &&
       !!action.target &&
-      existingTableTargets.has(targetStringifier.stringify(action.target)),
+      existingTableTargets.has(targetIdentityKey(action.target)),
   );
   if (incrementalActions.length === 0) {
     return;
@@ -71,13 +72,11 @@ export function warnAboutOverrideProtectedFullRefresh(
   const protectedTargets = new Set(
     compiledTables
       .filter((table) => table.protected && table.target)
-      .map((table) => targetStringifier.stringify(table.target!)),
+      .map((table) => targetIdentityKey(table.target!)),
   );
 
   const affectedTables = incrementalActions
-    .filter(
-      (action) => action.target && protectedTargets.has(targetStringifier.stringify(action.target)),
-    )
+    .filter((action) => action.target && protectedTargets.has(targetIdentityKey(action.target)))
     .map((action) => {
       const name = targetAsReadableString(action.target!);
       return `  ${name}`;

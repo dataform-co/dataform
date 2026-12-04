@@ -2,6 +2,7 @@ import * as readlineSync from "readline-sync";
 
 import { IInitResult } from "df/cli/api/commands/init";
 import { prettyJsonStringify } from "df/cli/api/utils";
+import { targetIdentityKey } from "df/cli/api/utils/targets";
 import { mermaidRepresentation, mermaidSizeWarning } from "df/cli/mermaid";
 import {
   formatBytesInHumanReadableFormat,
@@ -9,7 +10,6 @@ import {
   formatExecutionSuffix,
   tableTypeLabel,
 } from "df/cli/util";
-import { targetStringifier } from "df/core/targets";
 import { setOrValidateTableEnumType, tableTypeEnumToString } from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
@@ -355,7 +355,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
     const tableMetadataByTarget = new Map<string, dataform.ITableMetadata>();
     executionGraph.warehouseState?.tables?.forEach((tableMetadata) => {
       if (tableMetadata.target) {
-        tableMetadataByTarget.set(targetStringifier.stringify(tableMetadata.target), tableMetadata);
+        tableMetadataByTarget.set(targetIdentityKey(tableMetadata.target), tableMetadata);
       }
     });
 
@@ -381,7 +381,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
       writeStdOut(`${datasetActions.length} dataset(s):`);
       datasetActions.forEach((datasetAction) => {
         const tableMetadata = datasetAction.target
-          ? tableMetadataByTarget.get(targetStringifier.stringify(datasetAction.target))
+          ? tableMetadataByTarget.get(targetIdentityKey(datasetAction.target))
           : undefined;
         const datasetType = datasetAction.tableType || datasetAction.type;
         writeStdOut(

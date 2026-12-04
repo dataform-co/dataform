@@ -571,6 +571,7 @@ suite("ExecutionSql for 4-part Lakehouse targets", () => {
     database: "project-id",
     schema: "ecommerce_catalog.sales_dw",
     name: "customer_orders",
+    targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
   };
 
   const lakehouseMetadata: dataform.ITableMetadata = {
@@ -885,6 +886,7 @@ suite("ExecutionSql for 4-part Lakehouse targets", () => {
         database: "catalog-project",
         schema: "ecommerce_catalog.sales_dw",
         name: "customer_orders",
+        targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
       },
       query: "SELECT 1 AS order_id",
       incrementalQuery: "SELECT 1 AS order_id",
@@ -942,6 +944,58 @@ suite("ExecutionSql for 4-part Lakehouse targets", () => {
     );
     expect(sql).to.equal(expectedSql.trim());
     expect(sql.match(/\bmerge\b/gi)?.length).to.equal(1);
+  });
+
+  test("treats standard targets with dotted schema without TARGET_TYPE_LAKEHOUSE as regular 3-part targets", () => {
+    const dottedTarget: dataform.ITarget = {
+      database: "project-id",
+      schema: ".dotted_dataset",
+      name: "std_orders",
+    };
+    const incompatibleMetadata: dataform.ITableMetadata = {
+      type: dataform.TableMetadata.Type.VIEW,
+      target: dottedTarget,
+      fields: [],
+    };
+    const regularTable: dataform.ITable = {
+      type: "table",
+      enumType: dataform.TableType.TABLE,
+      target: dottedTarget,
+      query: "SELECT 1 AS order_id",
+    };
+    const tableSql = executionSql
+      .publishTasks(regularTable, { fullRefresh: false }, incompatibleMetadata)
+      .build()[0].statement;
+    expect(tableSql).to.include("drop view if exists `project-id..dotted_dataset.std_orders`");
+
+    const incTable: dataform.ITable = {
+      type: "incremental",
+      enumType: dataform.TableType.INCREMENTAL,
+      target: dottedTarget,
+      query: "SELECT 1 AS order_id",
+      incrementalQuery: "SELECT 1 AS order_id, 'new' AS status",
+      onSchemaChange: dataform.OnSchemaChange.EXTEND,
+    };
+    // Initial incremental creation still uses CREATE OR REPLACE TABLE for standard targets.
+    const firstRunSql = executionSql
+      .publishTasks(incTable, { fullRefresh: false })
+      .build()[0].statement;
+    expect(firstRunSql).to.include(
+      "create or replace table `project-id..dotted_dataset.std_orders`",
+    );
+
+    // Incremental onSchemaChange queries the target dataset's own INFORMATION_SCHEMA (no scratch dataset).
+    const existingMetadata: dataform.ITableMetadata = {
+      type: dataform.TableMetadata.Type.TABLE,
+      target: dottedTarget,
+      fields: [{ name: "order_id", primitive: dataform.Field.Primitive.INTEGER }],
+    };
+    const oscSql = executionSql
+      .publishTasks(incTable, { fullRefresh: false }, existingMetadata)
+      .build()[0].statement;
+    expect(oscSql).to.include("FROM `project-id..dotted_dataset.INFORMATION_SCHEMA.COLUMNS`");
+    expect(oscSql).to.not.include("default_dataset");
+    expect(oscSql).to.not.include("expiration_timestamp");
   });
 });
 

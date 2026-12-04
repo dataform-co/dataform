@@ -3,7 +3,7 @@ import Long from "long";
 import * as path from "path";
 
 import { toLineageActionType } from "df/cli/api/lineage/action_type";
-import { isLakehouseTarget } from "df/core/targets";
+import { isLakehouseTarget } from "df/cli/api/utils/targets";
 import { version } from "df/core/version";
 import { dataform } from "df/protos/ts";
 

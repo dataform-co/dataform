@@ -1344,6 +1344,7 @@ suite("BigQueryDbAdapter", () => {
           database: "my-gcp-project",
           schema: "ecommerce_catalog.sales_dw",
           name: "customer_orders",
+          targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
         },
         actionDescriptor: {
           description: "Orders' main\ntable",
@@ -1381,6 +1382,7 @@ suite("BigQueryDbAdapter", () => {
       database: "my-gcp-project",
       schema: "ecommerce_catalog.sales_dw",
       name: "customer_orders",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
     };
 
     await adapter.setMetadata(
@@ -1440,6 +1442,7 @@ suite("BigQueryDbAdapter", () => {
       database: "my-gcp-project",
       schema: "ecommerce_catalog.sales_dw",
       name: "customer_orders",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
     };
 
     // Only Knowledge Catalog metadata: neither ALTER TABLE nor Dataplex updateEntry runs.
@@ -1499,6 +1502,7 @@ suite("BigQueryDbAdapter", () => {
         database: "explicit-project",
         schema: "ecommerce_catalog.sales_dw",
         name: "customer_orders",
+        targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
       },
       { bigquery: { location: "us-central1" } },
     );
@@ -1507,6 +1511,7 @@ suite("BigQueryDbAdapter", () => {
       await adapter.deleteTable({
         schema: "ecommerce_catalog.sales_dw",
         name: "missing_project_orders",
+        targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
       });
     } catch (e) {
       thrownError = e as Error;
@@ -1520,6 +1525,58 @@ suite("BigQueryDbAdapter", () => {
         location: "us-central1",
       },
     ]);
+  });
+
+  test("setMetadata() and deleteTable() use REST APIs for standard targets with dotted schema without TARGET_TYPE_LAKEHOUSE", async () => {
+    let restSetMetadataCalled = false;
+    let restDeleteCalled = false;
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "p", location: "US" }),
+      {
+        clientProvider: () =>
+          ({
+            dataset: (schema: string) => {
+              expect(schema).to.equal(".dotted_dataset");
+              return {
+                table: (name: string) => {
+                  expect(name).to.equal("std_table");
+                  return {
+                    getMetadata: () => Promise.resolve([{ schema: { fields: [] } }]),
+                    setMetadata: () => {
+                      restSetMetadataCalled = true;
+                      return Promise.resolve([]);
+                    },
+                    delete: () => {
+                      restDeleteCalled = true;
+                      return Promise.resolve();
+                    },
+                  };
+                },
+              };
+            },
+          }) as any,
+      },
+    );
+    adapter.execute = async () => {
+      throw new Error("Lakehouse SQL path must not be used for non-Lakehouse dotted dataset");
+    };
+
+    const dottedTarget: dataform.ITarget = {
+      database: "p",
+      schema: ".dotted_dataset",
+      name: "std_table",
+    };
+
+    await adapter.setMetadata(
+      dataform.ExecutionAction.create({
+        target: dottedTarget,
+        actionDescriptor: { description: "Standard table in dotted dataset" },
+      }),
+    );
+    await adapter.deleteTable(dottedTarget);
+
+    expect(restSetMetadataCalled).to.equal(true);
+    expect(restDeleteCalled).to.equal(true);
   });
 
   test("deleteTable() uses REST table.delete for standard 3-part targets", async () => {
