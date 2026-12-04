@@ -131,7 +131,9 @@ class EditTest(unittest.TestCase):
                       '    pnpm_version_integrity = "%s",\n)' % INTEGRITY, module)
 
     def test_rejects_invalid_integrity(self):
-        for integrity in ('sha512-abc"; evil()', "sha1-abc=", "", "sha512-abc==\n"):
+        # The last two are valid base64, but not a SHA-512 digest (too short / long).
+        for integrity in ('sha512-abc"; evil()', "sha1-abc=", "", "sha512-abc==\n",
+                          "sha512-YWJj", INTEGRITY[:-2] + "AAAA=="):
             with self.assertRaises(ValueError, msg=integrity):
                 tool.set_pnpm_version(MODULE, "9.15.9", integrity)
 
@@ -203,6 +205,12 @@ class PlanUpdatesTest(unittest.TestCase):
     def test_invalid_integrity_is_an_error(self):
         updates, errors = self.plan(fetch_node_releases=lambda: [],
                                     fetch_pnpm=lambda: pnpm_doc('sha512-x"); evil()'))
+        self.assertEqual(updates, [])
+        self.assertIn("unexpected integrity", errors[0])
+
+    def test_wrong_length_integrity_is_an_error(self):
+        updates, errors = self.plan(fetch_node_releases=lambda: [],
+                                    fetch_pnpm=lambda: pnpm_doc("sha512-YWJj"))
         self.assertEqual(updates, [])
         self.assertIn("unexpected integrity", errors[0])
 

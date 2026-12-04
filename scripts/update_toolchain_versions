@@ -27,10 +27,13 @@ If a lookup fails (network error, unexpected data, invalid integrity), the
 script prints the errors and exits with 1 without changing any files, so that
 a failed lookup is never mistaken for "up to date" or a partial update.
 
-MODULE.bazel.lock must be refreshed afterwards, e.g. with
-`bazel build --nobuild --lockfile_mode=update //...`, and when pnpm changes,
-pnpm-lock.yaml too (pnpm 11+ records its own version there), e.g. with
-`bazel run -- @pnpm --dir "$PWD" install --lockfile-only`. Review its diff: for
+The lockfiles must be refreshed afterwards, in this order (as in the Toolchain
+updates workflow):
+  1. when pnpm changes, pnpm-lock.yaml (pnpm 11+ records its own version
+     there), with `bazel run -- @pnpm --dir "$PWD" install --lockfile-only`;
+  2. MODULE.bazel.lock, which depends on pnpm-lock.yaml, with
+     `bazel build --nobuild --lockfile_mode=update //...`.
+Review the MODULE.bazel.lock diff: for
 Node.js versions newer than the ones rules_nodejs has built-in checksums for,
 the node extension downloads the release's SHASUMS256.txt during the refresh,
 so the checksums of the Node.js archives are only pinned in MODULE.bazel.lock.
@@ -69,7 +72,8 @@ NPM_REGISTRY = "https://registry.npmjs.org/"
 FETCH_ERRORS = (OSError, http.client.HTTPException, ValueError, KeyError, TypeError)
 
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-INTEGRITY = re.compile(r"^sha512-[A-Za-z0-9+/]+={0,2}\Z")
+# A SHA-512 digest (64 bytes) in base64: 86 characters and "==".
+INTEGRITY = re.compile(r"^sha512-[A-Za-z0-9+/]{86}==\Z")
 NODE_VERSION_ATTR = re.compile(r'(node\.toolchain\([^)]*?node_version\s*=\s*")([^"]+)(")', re.S)
 PNPM_CALL = re.compile(r"(?P<head>pnpm\.pnpm\()(?P<args>[^)]*)(?P<tail>\))", re.S)
 PNPM_VERSION_ATTR = re.compile(r'(\bpnpm_version\s*=\s*")([^"]+)(")')
