@@ -152,6 +152,7 @@ suite("filter", () => {
     ["NOT", "expected a condition after NOT"],
     ["tags:A AND NOT", "expected a condition after NOT"],
     ["(tags:A AND)", "expected a condition after AND"],
+    ["(tags:A AND NOT)", "expected a condition after NOT"],
     ['tags:"a"(', "expected whitespace or ')' after the quoted tag"],
     ["name :x", "only 'tags' is supported"],
   ]) {
@@ -162,5 +163,8 @@ suite("filter", () => {
 
   test("errors report a 1-based position", () => {
     expect(() => parseFilter("tags:A AND name:x")).throws("Invalid filter at position 12:");
+    expect(() => parseFilter("(tags:A AND NOT)")).throws(
+      "Invalid filter at position 16: expected a condition after NOT",
+    );
   });
 });

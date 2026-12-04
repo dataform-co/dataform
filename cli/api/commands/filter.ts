@@ -167,8 +167,11 @@ export function parseFilter(filter: string): FilterNode {
     const token = peek();
     if (token?.kind === "text" && token.value === "NOT") {
       p++;
-      if (!peek()) {
-        throw new FilterParseError("expected a condition after NOT", endPosition);
+      if (!peek() || peek().kind === ")") {
+        throw new FilterParseError(
+          "expected a condition after NOT",
+          peek()?.position ?? endPosition,
+        );
       }
       if (peek().kind !== "ws") {
         throw new FilterParseError("NOT must be followed by whitespace", token.position);
