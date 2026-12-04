@@ -46,15 +46,32 @@ integrationSuite("@dataform/integration/evaluate", ({ before, after }) => {
   });
 
   test("evaluate from valid compiled graph as valid", async () => {
-    // Create and run the project.
+    // Create and run only the actions evaluated below (and their dependencies).
     const compiledGraph = await compile(
       "tests/integration/bigquery_project",
       `${EVALUATE_SCHEMA_SUFFIX}_${uniqueSuffix}`,
     );
     const dataset = `${EVALUATE_DATASET}_${uniqueSuffix}`;
     const assertionsDataset = `${EVALUATE_ASSERTIONS_DATASET}_${uniqueSuffix}`;
-    const executionGraph = await dfapi.build(compiledGraph, {}, dbadapter);
-    await dfapi.run(dbadapter, executionGraph).result();
+    const executionGraph = await dfapi.build(
+      compiledGraph,
+      {
+        actions: [
+          "example_view",
+          "example_materialized_view",
+          "example_table",
+          "example_operation",
+          "example_assertion_pass",
+          "example_incremental",
+        ],
+        includeDependencies: true,
+      },
+      dbadapter,
+    );
+    const runResult = await dfapi.run(dbadapter, executionGraph).result();
+    expect(dataform.RunResult.ExecutionStatus[runResult.status]).eql(
+      dataform.RunResult.ExecutionStatus[dataform.RunResult.ExecutionStatus.SUCCESSFUL],
+    );
 
     const tablesByName = keyBy(compiledGraph.tables, (t) => targetAsReadableString(t.target));
     const operationsByName = keyBy(compiledGraph.operations, (t) =>
@@ -65,37 +82,62 @@ integrationSuite("@dataform/integration/evaluate", ({ before, after }) => {
     );
 
     const view = tablesByName[`${INTEGRATION_TEST_PROJECT}.${dataset}.example_view`];
-    let evaluations = await dbadapter.evaluate(dataform.Table.create(view));
-    expect(evaluations.length).to.equal(1);
-    expect(evaluations[0].status).to.equal(dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS);
-
     const materializedView =
       tablesByName[`${INTEGRATION_TEST_PROJECT}.${dataset}.example_materialized_view`];
-    evaluations = await dbadapter.evaluate(dataform.Table.create(materializedView));
-    expect(evaluations.length).to.equal(1);
-    expect(evaluations[0].status).to.equal(dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS);
-
     const table = tablesByName[`${INTEGRATION_TEST_PROJECT}.${dataset}.example_table`];
-    evaluations = await dbadapter.evaluate(dataform.Table.create(table));
-    expect(evaluations.length).to.equal(1);
-    expect(evaluations[0].status).to.equal(dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS);
-
     const operation = operationsByName[`${INTEGRATION_TEST_PROJECT}.${dataset}.example_operation`];
-    evaluations = await dbadapter.evaluate(dataform.Operation.create(operation));
-    expect(evaluations.length).to.equal(1);
-    expect(evaluations[0].status).to.equal(dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS);
-
     const assertion =
       assertionsByName[`${INTEGRATION_TEST_PROJECT}.${assertionsDataset}.example_assertion_pass`];
-    evaluations = await dbadapter.evaluate(dataform.Assertion.create(assertion));
-    expect(evaluations.length).to.equal(1);
-    expect(evaluations[0].status).to.equal(dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS);
-
     const incremental = tablesByName[`${INTEGRATION_TEST_PROJECT}.${dataset}.example_incremental`];
-    evaluations = await dbadapter.evaluate(dataform.Table.create(incremental));
-    expect(evaluations.length).to.equal(2);
-    expect(evaluations[0].status).to.equal(dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS);
-    expect(evaluations[1].status).to.equal(dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS);
+
+    const [
+      viewEvaluations,
+      materializedViewEvaluations,
+      tableEvaluations,
+      operationEvaluations,
+      assertionEvaluations,
+      incrementalEvaluations,
+    ] = await Promise.all([
+      dbadapter.evaluate(dataform.Table.create(view)),
+      dbadapter.evaluate(dataform.Table.create(materializedView)),
+      dbadapter.evaluate(dataform.Table.create(table)),
+      dbadapter.evaluate(dataform.Operation.create(operation)),
+      dbadapter.evaluate(dataform.Assertion.create(assertion)),
+      dbadapter.evaluate(dataform.Table.create(incremental)),
+    ]);
+
+    expect(viewEvaluations.length).to.equal(1);
+    expect(viewEvaluations[0].status).to.equal(
+      dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS,
+    );
+
+    expect(materializedViewEvaluations.length).to.equal(1);
+    expect(materializedViewEvaluations[0].status).to.equal(
+      dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS,
+    );
+
+    expect(tableEvaluations.length).to.equal(1);
+    expect(tableEvaluations[0].status).to.equal(
+      dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS,
+    );
+
+    expect(operationEvaluations.length).to.equal(1);
+    expect(operationEvaluations[0].status).to.equal(
+      dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS,
+    );
+
+    expect(assertionEvaluations.length).to.equal(1);
+    expect(assertionEvaluations[0].status).to.equal(
+      dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS,
+    );
+
+    expect(incrementalEvaluations.length).to.equal(2);
+    expect(incrementalEvaluations[0].status).to.equal(
+      dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS,
+    );
+    expect(incrementalEvaluations[1].status).to.equal(
+      dataform.QueryEvaluation.QueryEvaluationStatus.SUCCESS,
+    );
   });
 
   test("variable persistence validated correctly", async () => {
