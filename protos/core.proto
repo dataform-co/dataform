@@ -102,6 +102,15 @@ message Target {
   string schema = 1;
   string name = 2;
   bool include_dependent_assertions = 4;
+  // The type of the target. Unset for a standard target. Core sets
+  // TARGET_TYPE_LAKEHOUSE on the target of an action that has a `lakehouse`
+  // block, and on every copy of that target in the compiled graph.
+  TargetType target_type = 5;
+}
+
+enum TargetType {
+  TARGET_TYPE_UNSPECIFIED = 0;
+  TARGET_TYPE_LAKEHOUSE = 1;
 }
 
 enum FileFormat {
