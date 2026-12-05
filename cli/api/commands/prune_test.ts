@@ -562,4 +562,78 @@ suite("prune", () => {
       );
     });
   });
+
+  suite("filter", () => {
+    const table = (name: string, tags: string[], dependencies: string[] = []): dataform.ITable => ({
+      type: "table",
+      target: { database: "p", schema: "d", name },
+      tags,
+      dependencyTargets: dependencies.map((dependency) => ({
+        database: "p",
+        schema: "d",
+        name: dependency,
+      })),
+    });
+    // only_c <- ab_child; the others are independent.
+    const graph = (): dataform.ICompiledGraph => ({
+      tables: [
+        table("only_a", ["A"]),
+        table("a_and_b", ["A", "B"]),
+        table("only_c", ["C"]),
+        table("ab_child", ["A", "B"], ["only_c"]),
+        table("untagged", []),
+      ],
+    });
+    const names = (pruned: dataform.ICompiledGraph) =>
+      pruned.tables.map((t) => t.target.name).sort();
+
+    test("selects the actions matching the filter", () => {
+      expect(names(prune(graph(), { filter: "tags:A AND tags:B" }))).deep.equals([
+        "a_and_b",
+        "ab_child",
+      ]);
+      expect(names(prune(graph(), { filter: "NOT tags:A" }))).deep.equals(["only_c", "untagged"]);
+    });
+
+    test("a filter that matches nothing selects nothing, not everything", () => {
+      const pruned = prune(graph(), { filter: "tags:nope" });
+      expect(pruned.tables).deep.equals([]);
+      expect(pruned.operations).deep.equals([]);
+      expect(pruned.assertions).deep.equals([]);
+    });
+
+    test("--include-deps expands after filtering, so it can re-add excluded actions", () => {
+      expect(
+        names(prune(graph(), { filter: "tags:A AND NOT tags:C", includeDependencies: true })),
+      ).deep.equals(["a_and_b", "ab_child", "only_a", "only_c"]);
+    });
+
+    test("--include-dependents expands after filtering", () => {
+      expect(names(prune(graph(), { filter: "tags:C", includeDependents: true }))).deep.equals([
+        "ab_child",
+        "only_c",
+      ]);
+    });
+
+    test("can't be combined with actions or tags", () => {
+      expect(() => prune(graph(), { filter: "tags:A", tags: ["B"] })).throws(
+        "can't be combined with actions or tags",
+      );
+      expect(() => prune(graph(), { filter: "tags:A", actions: ["only_a"] })).throws(
+        "can't be combined with actions or tags",
+      );
+    });
+
+    test("matches tagged property graphs", () => {
+      const compiledGraph: dataform.ICompiledGraph = {
+        tables: [TABLE_ACTION],
+        propertyGraphs: [GRAPH_ACTION, TAGGED_GRAPH_ACTION],
+      };
+      const pruned = prune(compiledGraph, { filter: "tags:nightly" });
+      expect(pruned.tables).deep.equals([]);
+      expect(pruned.propertyGraphs.map((g) => g.target.name)).deep.equals([
+        TAGGED_GRAPH_TARGET.name,
+      ]);
+    });
+  });
 });

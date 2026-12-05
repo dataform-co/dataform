@@ -182,8 +182,9 @@ Compiles the project and prints a summary (or JSON / Graphviz DOT / Mermaid repr
 | `--timeout` | string | `'60s'` | Duration to allow project compilation to complete, e.g. '1s', '10m'. |
 | `--output-actions` | array | — | Filters the printed output to these actions (comma-separated or repeatable). Each entry is an action name or a fully-qualified database.schema.name target, and may include '\*' wildcards. The whole project is still compiled. |
 | `--output-tags` | array | — | Filters the printed output to actions with any of these tags (comma-separated or repeatable). |
-| `--output-include-deps` | boolean | — | Also includes upstream dependencies of the selected actions in the output. Requires --output-actions or --output-tags. |
-| `--output-include-dependents` | boolean | — | Also includes downstream dependents of the selected actions in the output. Requires --output-actions or --output-tags. |
+| `--output-filter` | string | — | Filters the printed output by tag with a subset of AIP-160 filtering, e.g. 'tags:a AND NOT tags:b'. OR binds tighter than AND, so use parentheses when mixing them. Cannot be combined with --output-actions or --output-tags. |
+| `--output-include-deps` | boolean | — | Also includes upstream dependencies of the selected actions in the output. Requires --output-actions, --output-tags or --output-filter. |
+| `--output-include-dependents` | boolean | — | Also includes downstream dependents of the selected actions in the output. Requires --output-actions, --output-tags or --output-filter. |
 | Project-config overrides | — | — | See [Shared project-config flags](#shared-project-config-flags). |
 <!-- END GENERATED: options compile -->
 
@@ -192,7 +193,7 @@ Compiles the project and prints a summary (or JSON / Graphviz DOT / Mermaid repr
 - `--json` outputs the compiled graph and can't be combined with `--dot` or `--mermaid`.
 - `--mermaid` prints a Mermaid flowchart (using the widely supported `graph` keyword), which GitHub, GitLab and other Mermaid-enabled documentation tools render natively. To render it in Markdown, wrap the output in a `mermaid` code fence. Mermaid limits diagram size by default (500 edges and 50,000 characters; renderers can change these, and GitHub refuses diagrams over 50,000 characters), so for large projects use `--output-actions` / `--output-tags` to print part of the graph. A warning is printed to stderr when the diagram exceeds these limits. With `--watch`, each recompilation prints a new diagram (plus status messages), so the output isn't a single Mermaid document.
 - `--watch` ignores `node_modules`, recompiles with a debounce of 500ms, and runs until interrupted with Ctrl+C.
-- `--output-actions`, `--output-tags`, `--output-include-deps` and `--output-include-dependents` only prune what's printed; the whole project still compiles. `--output-actions` entries support `*` wildcards (matched against the full target when the pattern contains `.`, or the action name otherwise); an exact bare action name that matches several actions is an error.
+- `--output-actions`, `--output-tags`, `--output-filter`, `--output-include-deps` and `--output-include-dependents` only prune what's printed; the whole project still compiles. `--output-filter` takes the same filter syntax as `run --filter` (see the `run` notes). As with `--output-tags`, notebooks and data preparations are always printed, since the CLI doesn't run them. `--output-actions` entries support `*` wildcards (matched against the full target when the pattern contains `.`, or the action name otherwise); an exact bare action name that matches several actions is an error.
 
 ---
 
@@ -259,10 +260,11 @@ Compiles and executes the project against BigQuery (or validates it with `--dry-
 | `--action-retry-limit` | number | `0` | Retries idempotent actions up to this many times on failure. |
 | `--actions` | array | — | Actions to run (comma-separated or repeatable). Each entry is an action name or a fully-qualified database.schema.name target, and may include '\*' wildcards. |
 | `--tags` | array | — | Tags to filter the actions to run (comma-separated or repeatable). |
-| `--include-deps` | boolean | — | Also runs upstream dependencies of the selected actions. Requires --actions or --tags. |
-| `--include-dependents` | boolean | — | Also runs downstream dependents of the selected actions. Requires --actions or --tags. |
+| `--filter` | string | — | Selects actions by tag with a subset of AIP-160 filtering, e.g. 'tags:a AND NOT tags:b'. OR binds tighter than AND, so use parentheses when mixing them. Cannot be combined with --actions or --tags. |
+| `--include-deps` | boolean | — | Also runs upstream dependencies of the selected actions. Requires --actions, --tags or --filter. |
+| `--include-dependents` | boolean | — | Also runs downstream dependents of the selected actions. Requires --actions, --tags or --filter. |
 | `--full-refresh` | boolean | `false` | Forces incremental tables (unless marked protected; see --override-protected) to be rebuilt from scratch. |
-| `--override-protected` | boolean | `false` | Also rebuilds incremental tables marked protected from scratch. This will purge data from all protected incremental tables (unless excluded by a --actions/--tags selector), potentially leading to permanent data loss. Requires --full-refresh. |
+| `--override-protected` | boolean | `false` | Also rebuilds incremental tables marked protected from scratch. This will purge data from all protected incremental tables (unless excluded by a --actions/--tags/--filter selector), potentially leading to permanent data loss. Requires --full-refresh. |
 | `--credentials` | string | `.df-credentials.json` | Path to the credentials JSON file to use. |
 | `--json` | boolean | `false` | Outputs the result as JSON instead of human-readable text. |
 | `--timeout` | string | `'60s'` | Duration to allow project compilation to complete, e.g. '1s', '10m'. |
@@ -278,6 +280,12 @@ Compiles and executes the project against BigQuery (or validates it with `--dry-
 **Notes**
 
 - `--actions` entries support `*` wildcards (matched against the full target when the pattern contains `.`, or the action name otherwise); an exact bare action name that matches several actions is an error.
+- `--filter` selects actions by tag with a subset of [AIP-160](https://google.aip.dev/160) filtering: `tags:x` conditions combined with `AND`, `OR`, `NOT` (or `-`) and parentheses, e.g. `--filter 'tags:daily AND NOT tags:slow'`.
+  - As in AIP-160, `OR` binds tighter than `AND`: `tags:a AND tags:b OR tags:c` means `tags:a AND (tags:b OR tags:c)`. Use parentheses when mixing them.
+  - Matching is exact and case-sensitive. Operators are upper case. A tag must be double-quoted unless it's ASCII letters, digits and `_`, starts with a letter or `_`, and isn't `AND`, `OR` or `NOT`, e.g. `tags:"daily-run"`, `tags:"2024"`. `*` isn't supported, and parentheses can be nested at most 64 levels deep.
+  - A filter starting with `-` must be passed as `--filter=-tags:x`.
+  - `--filter` can't be combined with `--actions` or `--tags`. `--include-deps` and `--include-dependents` expand the filter's result, so they can add actions the filter excluded.
+  - A filter that matches no actions selects nothing, never every action; as with `--tags`, `run` then has no actions to run.
 - `--full-refresh` only affects incremental tables; regular tables and views are always rebuilt.
 - `--timeout` bounds compilation only, not execution. If it's set without `--execution-timeout`, `run` prints a warning reminding you of that.
 - `--job-labels` override `defaultJobLabels`, action `jobLabels` and table `labels` that use the same key.
@@ -406,6 +414,9 @@ dataform run --actions=my-gcp-project-id.my_schema.my_table --include-dependents
 
 # Run everything tagged "daily", including their dependencies
 dataform run --tags=daily --include-deps
+
+# Run actions tagged both "daily" and "finance", except those tagged "slow"
+dataform run --filter 'tags:daily AND tags:finance AND NOT tags:slow'
 
 # Force a full rebuild of the "my_incremental_table" incremental table
 dataform run --actions=my_incremental_table --full-refresh

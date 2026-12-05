@@ -13,6 +13,11 @@ message RunConfig {
   repeated string tags = 5;
   bool include_dependencies = 3;
   bool include_dependents = 11;
+
+  // A filter over action tags in a subset of AIP-160, as accepted by the CLI's --filter option.
+  // It can't be combined with `actions` or `tags`. A filter that matches nothing selects nothing,
+  // never all actions.
+  string filter = 13;
   bool full_refresh = 2;
 
   // If true, a full refresh also rebuilds incremental tables that are marked

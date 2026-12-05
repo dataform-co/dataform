@@ -522,6 +522,65 @@ SELECT * FROM (SELECT 1 AS id) WHERE id >= min_id
     });
   });
 
+  test("--filter selects actions by tag filter, plus their dependents", async () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    await setupProject(tmpDirFixture, projectDir);
+    writeDefinitionFile(
+      projectDir,
+      "both.sqlx",
+      `config { type: "view", tags: ["a", "b"] }\nSELECT 1 AS id`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "only_a.sqlx",
+      `config { type: "view", tags: ["a"] }\nSELECT 1 AS id`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "a_and_c.sqlx",
+      `config { type: "view", tags: ["a", "c"] }\nSELECT 1 AS id`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "both_child.sqlx",
+      `config { type: "view" }\nSELECT * FROM \${ref("both")}`,
+    );
+    // Only selected if the filter were read as (tags:a AND tags:b) OR NOT tags:c.
+    writeDefinitionFile(projectDir, "untagged.sqlx", `config { type: "view" }\nSELECT 1 AS id`);
+
+    const result = await runCli("run", [
+      projectDir,
+      "--credentials",
+      CREDENTIALS_PATH,
+      "--build-only",
+      "--json",
+      "--filter",
+      "tags:a AND tags:b OR NOT tags:c",
+      "--include-dependents",
+    ]);
+
+    // OR binds tighter: tags:a AND (tags:b OR NOT tags:c).
+    expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
+    const executionGraph = JSON.parse(result.stdout);
+    expect(
+      executionGraph.actions.map((action: dataform.IExecutionAction) => action.target.name).sort(),
+    ).deep.equals(["both", "both_child", "only_a"]);
+    expect(executionGraph.runConfig.filter).equals("tags:a AND tags:b OR NOT tags:c");
+
+    // A filter that matches nothing selects nothing, never everything, and isn't an error.
+    const emptyResult = await runCli("run", [
+      projectDir,
+      "--credentials",
+      CREDENTIALS_PATH,
+      "--build-only",
+      "--json",
+      "--filter",
+      "tags:nope",
+    ]);
+    expect(emptyResult.exitCode, emptyResult.stderr).equals(0);
+    expect(JSON.parse(emptyResult.stdout).actions ?? []).deep.equals([]);
+  });
+
   suite("json output", ({ before, beforeEach, after }) => {
     const dbadapter = new BigQueryDbAdapter(dfapi.credentials.read(CREDENTIALS_PATH));
     const uniqueDataset = `${JSON_OUTPUT_DATASET}_${makeUniqueSuffix()}`;
