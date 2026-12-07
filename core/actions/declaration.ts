@@ -80,10 +80,14 @@ export class Declaration extends ActionBuilder<dataform.Declaration> {
   /** @hidden Explicit dataset configured on the declaration (before falling back to defaultDataset). */
   private configuredDataset?: string;
 
+  /** @hidden Path of the actions.yaml file that defined this declaration, used only for error attribution. */
+  private configPath?: string;
+
   /** @hidden */
-  constructor(session?: Session, unverifiedConfig?: any, filename?: string) {
+  constructor(session?: Session, unverifiedConfig?: any, filename?: string, configPath?: string) {
     super(session);
     this.session = session;
+    this.configPath = configPath;
 
     if (!unverifiedConfig) {
       return;
@@ -166,6 +170,11 @@ export class Declaration extends ActionBuilder<dataform.Declaration> {
   /** @hidden */
   public getConfiguredDataset() {
     return this.configuredDataset;
+  }
+
+  /** @hidden */
+  public getErrorFileName(): string | undefined {
+    return this.proto.fileName || this.configPath;
   }
 
   /** @hidden */

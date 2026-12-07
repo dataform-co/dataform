@@ -14,8 +14,7 @@ import { IncrementalTable } from "df/core/actions/incremental_table";
 import {
   projectUsesLakehouse,
   validateLakehouseDeclarations,
-  validateLakehouseDefaultAssertionDataset,
-  validateLakehouseDefaultDataset,
+  validateLakehouseDefaultDatasets,
 } from "df/core/actions/lakehouse";
 import { Notebook } from "df/core/actions/notebook";
 import { Operation, OperationContext } from "df/core/actions/operation";
@@ -632,15 +631,14 @@ export class Session {
     this.checkPropertyGraphTargetsHaveDataset(compiledGraph.propertyGraphs);
 
     if (projectUsesLakehouse(this)) {
-      validateLakehouseDefaultDataset(this);
-      validateLakehouseDefaultAssertionDataset(this);
+      validateLakehouseDefaultDatasets(this);
       validateLakehouseDeclarations(
         this,
         this.actions
           .filter((action): action is Declaration => action instanceof Declaration)
           .map((declaration) => ({
             configuredDataset: declaration.getConfiguredDataset(),
-            fileName: declaration.getFileName(),
+            fileName: declaration.getErrorFileName(),
             target: declaration.getTarget(),
             isLakehouse: declaration.isLakehouse(),
           })),

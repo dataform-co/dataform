@@ -1,5 +1,7 @@
 import { expect } from "chai";
 
+import { Declaration } from "df/core/actions/declaration";
+import { Session } from "df/core/session";
 import { dataform } from "df/protos/ts";
 import {
   asPlainObject,
@@ -275,30 +277,48 @@ suite("Lakehouse strict dataset naming rules", ({ afterEach }) => {
     expectNoTargetType(graph.declarations[0].target);
   });
 
-  test("evaluates defaultDataset and defaultAssertionDataset after compilation overrides, before datasetSuffix, and detects JiT Lakehouse actions", () => {
-    // Invalid YAML overridden to valid values + hyphenated datasetSuffix -> succeeds (checked post-override, pre-suffix).
-    const cleanOverrideDir = tmpDirFixture.createNewTmpDir();
+  test("evaluates defaultDataset, defaultAssertionDataset, and datasetSuffix after compilation overrides and detects JiT Lakehouse actions", () => {
+    // Invalid YAML with only defaultDataset/defaultAssertionDataset overridden -> still rejects bad datasetSuffix from YAML.
+    const partialOverrideDir = tmpDirFixture.createNewTmpDir();
     writeWorkflowSettingsFile(
-      cleanOverrideDir,
+      partialOverrideDir,
       `defaultProject: my-project\ndefaultDataset: "my-bad-ds"\ndefaultAssertionDataset: "c.d"\ndatasetSuffix: "bad-suf"\ndefaultLocation: US\n`,
     );
     writeDefinitionFile(
-      cleanOverrideDir,
+      partialOverrideDir,
       "jit_lh.sqlx",
       `config { type: "table", compilation_mode: "jit", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
     );
-    const cleanGraph = runMainInVm(
+    const partialOverrideGraph = runMainInVm(
       coreExecutionRequestFromPath(
-        cleanOverrideDir,
+        partialOverrideDir,
         dataform.ProjectConfig.create({
           defaultSchema: "clean_ds",
           assertionSchema: "clean_assertions",
         }),
       ),
     ).compile.compiledGraph;
-    expect(cleanGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(partialOverrideGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `datasetSuffix ("bad-suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`,
+    ]);
+    expect(partialOverrideGraph.graphErrors.compilationErrors[0].fileName).equals(
+      "workflow_settings.yaml",
+    );
 
-    // Clean YAML overridden to invalid values with JiT Lakehouse table -> fails on both settings.
+    // Invalid YAML with all three overridden to valid values -> succeeds.
+    const cleanOverrideGraph = runMainInVm(
+      coreExecutionRequestFromPath(
+        partialOverrideDir,
+        dataform.ProjectConfig.create({
+          defaultSchema: "clean_ds",
+          assertionSchema: "clean_assertions",
+          schemaSuffix: "good_suf",
+        }),
+      ),
+    ).compile.compiledGraph;
+    expect(cleanOverrideGraph.graphErrors.compilationErrors).deep.equals([]);
+
+    // Clean YAML overridden to invalid values with JiT Lakehouse table -> fails on all three settings.
     const invalidOverrideDir = tmpDirFixture.createNewTmpDir();
     writeWorkflowSettingsFile(
       invalidOverrideDir,
@@ -315,13 +335,202 @@ suite("Lakehouse strict dataset naming rules", ({ afterEach }) => {
         dataform.ProjectConfig.create({
           defaultSchema: "my-bad-override",
           assertionSchema: "ovr.assertions",
+          schemaSuffix: "ovr-suf",
         }),
       ),
     ).compile.compiledGraph;
     expect(invalidGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
       `defaultDataset ("my-bad-override") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
       `defaultAssertionDataset ("ovr.assertions") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+      `datasetSuffix ("ovr-suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`,
     ]);
+
+    const soloSuffixOverrideGraph = runMainInVm(
+      coreExecutionRequestFromPath(
+        invalidOverrideDir,
+        dataform.ProjectConfig.create({
+          schemaSuffix: "ovr.suf",
+        }),
+      ),
+    ).compile.compiledGraph;
+    expect(soloSuffixOverrideGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals(
+      [
+        `datasetSuffix ("ovr.suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`,
+      ],
+    );
+    expect(soloSuffixOverrideGraph.graphErrors.compilationErrors[0].fileName).equals(
+      "workflow_settings.yaml",
+    );
+  });
+
+  lakehouseTriggerModes.forEach(({ modeLabel, extraSettings, addLakehouseAction }) => {
+    [
+      { label: "hyphenated", value: "bad-suf" },
+      { label: "dotted", value: "a.b" },
+      { label: "space", value: "bad suf" },
+    ].forEach(({ label, value }) => {
+      test(`rejects invalid datasetSuffix (${label}) in workflow_settings.yaml when project uses Lakehouse (${modeLabel}) and allows it without Lakehouse`, () => {
+        const lhDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          lhDir,
+          `defaultProject: my-project\ndefaultDataset: plain_ds\ndatasetSuffix: "${value}"\ndefaultLocation: US\n${extraSettings}`,
+        );
+        addLakehouseAction(lhDir);
+        writeDefinitionFile(lhDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+
+        const lhGraph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
+        expect(lhGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+          `datasetSuffix ("${value}") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`,
+        ]);
+        expect(lhGraph.graphErrors.compilationErrors[0].fileName).equals("workflow_settings.yaml");
+
+        const plainDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          plainDir,
+          `defaultProject: my-project\ndefaultDataset: ".name"\ndatasetSuffix: "${value}"\ndefaultLocation: US\n`,
+        );
+        writeDefinitionFile(plainDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+        const plainGraph = runMainInVm(coreExecutionRequestFromPath(plainDir)).compile
+          .compiledGraph;
+        expect(plainGraph.graphErrors.compilationErrors).deep.equals([]);
+        expect(plainGraph.tables[0].target.schema).equals(`.name_${value}`);
+      });
+    });
+
+    test(`allows valid datasetSuffix, empty datasetSuffix, and unchecked projectSuffix/namePrefix in Lakehouse (${modeLabel})`, () => {
+      for (const suffixLine of [`datasetSuffix: "dev_1"\n`, `datasetSuffix: ""\n`, ""]) {
+        const projectDir = tmpDirFixture.createNewTmpDir();
+        writeWorkflowSettingsFile(
+          projectDir,
+          `defaultProject: my-project\ndefaultDataset: plain_ds\n${suffixLine}projectSuffix: "bad-proj"\nnamePrefix: "bad-pref"\ndefaultLocation: US\n${extraSettings}`,
+        );
+        addLakehouseAction(projectDir);
+        writeDefinitionFile(projectDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+
+        const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+      }
+    });
+  });
+
+  test("rejects dotted declaration in definitions/actions.yaml and attributes the error to actions.yaml while preserving compiled fileName", () => {
+    const lhDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      lhDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      lhDir,
+      "lh_tbl.sqlx",
+      `config { type: "table", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+    );
+    writeDefinitionFile(
+      lhDir,
+      "actions.yaml",
+      `actions:\n  - declaration:\n      name: ext_tbl\n      dataset: ext.ds\n`,
+    );
+    const lhGraph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
+    expect(lhGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `Declaration dataset ("ext.ds") cannot include '.' in a project that uses Lakehouse. Use a 'lakehouse' block to declare a Lakehouse table, or set 'project' and 'dataset' separately to reference another project.`,
+    ]);
+    expect(lhGraph.graphErrors.compilationErrors[0].fileName).equals("definitions/actions.yaml");
+
+    const plainDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      plainDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      plainDir,
+      "actions.yaml",
+      `actions:\n  - declaration:\n      name: ext_tbl\n      dataset: ext.ds\n`,
+    );
+    const plainGraph = runMainInVm(coreExecutionRequestFromPath(plainDir)).compile.compiledGraph;
+    expect(plainGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect("fileName" in asPlainObject(plainGraph.declarations[0])).equals(false);
+
+    const validLhDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      validLhDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      validLhDir,
+      "lh_tbl.sqlx",
+      `config { type: "table", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+    );
+    writeDefinitionFile(
+      validLhDir,
+      "actions.yaml",
+      `actions:\n  - declaration:\n      name: ext_tbl\n      dataset: ext_ds\n`,
+    );
+    const validLhGraph = runMainInVm(coreExecutionRequestFromPath(validLhDir)).compile
+      .compiledGraph;
+    expect(validLhGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect("fileName" in asPlainObject(validLhGraph.declarations[0])).equals(false);
+  });
+
+  test("rejects dotted declaration via JavaScript declare() and attributes the error to the JS file", () => {
+    const lhDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      lhDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      lhDir,
+      "lh_tbl.sqlx",
+      `config { type: "table", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+    );
+    writeDefinitionFile(lhDir, "decls.js", `declare({ dataset: "ext.ds", name: "ext_tbl" });\n`);
+    const lhGraph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
+    expect(lhGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `Declaration dataset ("ext.ds") cannot include '.' in a project that uses Lakehouse. Use a 'lakehouse' block to declare a Lakehouse table, or set 'project' and 'dataset' separately to reference another project.`,
+    ]);
+    expect(lhGraph.graphErrors.compilationErrors[0].fileName).equals("definitions/decls.js");
+
+    const plainDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      plainDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(plainDir, "decls.js", `declare({ dataset: "ext.ds", name: "ext_tbl" });\n`);
+    const plainGraph = runMainInVm(coreExecutionRequestFromPath(plainDir)).compile.compiledGraph;
+    expect(plainGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(asPlainObject(plainGraph.declarations[0].target)).deep.equals({
+      database: "my-project",
+      schema: "ext.ds",
+      name: "ext_tbl",
+    });
+  });
+
+  test("allows a Lakehouse project with defaultDataset omitted and a non-incremental Lakehouse table", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(projectDir, `defaultProject: my-project\ndefaultLocation: US\n`);
+    writeDefinitionFile(
+      projectDir,
+      "lh_tbl.sqlx",
+      `config { type: "table", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+    );
+
+    const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+    expect(graph.graphErrors.compilationErrors).deep.equals([]);
+    expect(graph.tables[0].target.targetType).equals(dataform.TargetType.TARGET_TYPE_LAKEHOUSE);
+  });
+
+  test("falls back to workflow_settings.yaml when a Declaration without a file name fails outside VM", () => {
+    const projectConfig = dataform.ProjectConfig.create({
+      defaultDatabase: "my-project",
+      defaultSchema: "plain_ds",
+      defaultLakehouseConfig: { catalog: "cat", namespace: "ns" },
+    });
+    const session = new Session("/tmp/nonexistent-project", projectConfig, projectConfig);
+    session.actions.push(new Declaration(session, { dataset: "ext.ds", name: "ext_tbl" }));
+
+    const graph = session.compile();
+    expect(graph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `Declaration dataset ("ext.ds") cannot include '.' in a project that uses Lakehouse. Use a 'lakehouse' block to declare a Lakehouse table, or set 'project' and 'dataset' separately to reference another project.`,
+    ]);
+    expect(graph.graphErrors.compilationErrors[0].fileName).equals("workflow_settings.yaml");
   });
 
   test("compiles a mixed Lakehouse project that follows the rule with TARGET_TYPE_LAKEHOUSE marks only on Lakehouse actions", () => {
