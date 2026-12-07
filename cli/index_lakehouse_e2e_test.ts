@@ -18,7 +18,12 @@ import {
 } from "df/cli/index_test_base";
 import { dataform } from "df/protos/ts";
 import { test, writeDefinitionFile } from "df/testing";
-import { dropDatasets, dropStaleDatasets, makeUniqueSuffix } from "df/testing/bigquery";
+import {
+  dropDatasets,
+  dropStaleDatasets,
+  makeUniqueSuffix,
+  UNIQUE_SUFFIX_PATTERN,
+} from "df/testing/bigquery";
 import { integrationSuite, readTestCredentialsConfig } from "df/testing/credentials";
 import { TmpDirFixture } from "df/testing/fixtures";
 
@@ -40,7 +45,7 @@ type ScratchDatasetPrefix = (typeof SCRATCH_DATASET_PREFIX)[keyof typeof SCRATCH
 
 const SCRATCH_DATASET_PREFIXES: string[] = Object.values(SCRATCH_DATASET_PREFIX);
 
-const STALE_TABLE_REGEX = /^lh_e2e_[a-z0-9_]+_(\d+)_[0-9a-f]{8}$/;
+const STALE_TABLE_REGEX = new RegExp(`^lh_e2e_[a-z0-9_]+_(\\d+)_${UNIQUE_SUFFIX_PATTERN}$`);
 const STALE_TABLE_MIN_AGE_HOURS = 6;
 
 integrationSuite("lakehouse e2e", { parallel: true }, ({ before, after }) => {
