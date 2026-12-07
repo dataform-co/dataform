@@ -1,12 +1,12 @@
 {
   "dependencies": {
-    "@google-cloud/bigquery": "~8.3.0",
-    "@google-cloud/dataplex": "~5.4.0",
-    "@google-cloud/lineage": "^2.1.1",
+    "@google-cloud/bigquery": "^9.6.1",
+    "@google-cloud/dataplex": "^6.3.0",
+    "@google-cloud/lineage": "^3.2.0",
     "chokidar": "^4.0.3",
     "fs-extra": "^9.0.0",
     "glob": "14.0.6",
-    "google-auth-library": "~10.5.0",
+    "google-auth-library": "^11.3.4",
     "google-sql-syntax-ts": "^1.0.3",
     "ignore": "^7.0.8",
     "js-beautify": "1.15.4",
