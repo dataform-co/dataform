@@ -227,7 +227,7 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
         .publishTasks(table, { fullRefresh: false }, tableMetadata)
         .build()[0].statement;
 
-      const errorHandler = fullSql.split("EXCEPTION WHEN ERROR THEN")[1];
+      const errorHandler = fullSql.split("\nEXCEPTION WHEN ERROR THEN\n")[1];
       const droppedTables = [...errorHandler.matchAll(/DROP TABLE IF EXISTS `([^`]+)`/g)].map(
         (match) => match[1],
       );
@@ -374,8 +374,17 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
     );
   });
 
-  test("pre-validates column type changes before staging and applies ALTER COLUMN before DROP/ADD without IF EXISTS", () => {
-    for (const strategy of [dataform.OnSchemaChange.EXTEND, dataform.OnSchemaChange.SYNCHRONIZE]) {
+  test("filters narrowing type changes before validating and applies ALTER COLUMN before DROP/ADD without IF EXISTS", () => {
+    const emptyAlterLiteral =
+      '"ALTER TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` "';
+    const emptyCreateLiteral =
+      '"CREATE OR REPLACE TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` ("';
+
+    for (const strategy of [
+      dataform.OnSchemaChange.FAIL,
+      dataform.OnSchemaChange.EXTEND,
+      dataform.OnSchemaChange.SYNCHRONIZE,
+    ]) {
       const sql = executionSql
         .publishTasks(
           { ...baseTable, onSchemaChange: strategy, uniqueKey: ["id"] },
@@ -384,23 +393,30 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
         )
         .build()[0].statement;
 
-      const preValidateCreateIdx = sql.indexOf(
-        '"CREATE OR REPLACE TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` ("',
-      );
-      const preValidateAlterIdx = sql.indexOf(
-        '"ALTER TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` "',
-      );
+      const reverseAlterIdx = sql.indexOf(emptyAlterLiteral);
       const stagingIdx = sql.indexOf("CREATE OR REPLACE TEMP TABLE `staging_table_temp_test_uuid`");
+      expect(reverseAlterIdx).to.be.greaterThan(-1);
+      expect(stagingIdx).to.be.greaterThan(reverseAlterIdx);
+      expect(sql).to.not.include("ALTER COLUMN IF EXISTS");
+
+      if (strategy === dataform.OnSchemaChange.FAIL) {
+        const raiseIdx = sql.indexOf("Schema mismatch defined by on_schema_change = 'FAIL'.");
+        expect(raiseIdx).to.be.greaterThan(reverseAlterIdx);
+        expect(sql).to.not.include(emptyCreateLiteral);
+        continue;
+      }
+
+      const preValidateCreateIdx = sql.indexOf(emptyCreateLiteral);
+      const forwardAlterIdx = sql.indexOf(emptyAlterLiteral, preValidateCreateIdx);
       const applySection = sql.slice(stagingIdx);
       const alterTypeIdx = applySection.indexOf("ALTER COLUMN `%s` SET DATA TYPE %s");
       const addColIdx = applySection.indexOf("ADD COLUMN IF NOT EXISTS");
 
-      expect(preValidateCreateIdx).to.be.greaterThan(-1);
-      expect(preValidateAlterIdx).to.be.greaterThan(preValidateCreateIdx);
-      expect(stagingIdx).to.be.greaterThan(preValidateAlterIdx);
+      expect(preValidateCreateIdx).to.be.greaterThan(reverseAlterIdx);
+      expect(forwardAlterIdx).to.be.greaterThan(preValidateCreateIdx);
+      expect(stagingIdx).to.be.greaterThan(forwardAlterIdx);
       expect(alterTypeIdx).to.be.greaterThan(-1);
       expect(addColIdx).to.be.greaterThan(alterTypeIdx);
-      expect(sql).to.not.include("ALTER COLUMN IF EXISTS");
 
       if (strategy === dataform.OnSchemaChange.SYNCHRONIZE) {
         const dropColIdx = applySection.indexOf("DROP COLUMN IF EXISTS");
@@ -635,7 +651,7 @@ suite("ExecutionSql default uniqueIdGenerator", () => {
     const emptyTempMatches = sql.match(/tbl_df_temp_[0-9a-f]{16}_empty/g);
     const stagingMatches = sql.match(/`staging_table_temp_[0-9a-f]{16}`/g);
 
-    expect(emptyTempMatches).to.have.lengthOf(6);
+    expect(emptyTempMatches).to.have.lengthOf(7);
     expect(new Set(emptyTempMatches).size).to.equal(1);
     expect(stagingMatches).to.have.lengthOf(4);
     expect(new Set(stagingMatches).size).to.equal(1);

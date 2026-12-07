@@ -209,16 +209,20 @@ enum OnSchemaChange {
   // _Default value_.
   IGNORE = 0;
   // Fails if the query would result in a new column(s) being added, deleted,
-  // renamed, or having their data type changed.
+  // renamed, or having a data type that cannot be coerced to the existing
+  // column type. Narrower types coercible to the existing column type are
+  // allowed without altering the table.
   FAIL = 1;
   // New columns will be added to the target table, and compatible data type
-  // widenings are applied. Fails if columns are deleted, renamed, or changed
-  // to an incompatible or narrower data type.
+  // widenings are applied. Narrower types coercible to the existing column
+  // type are allowed without altering the table. Fails if columns are
+  // deleted, renamed, or changed to an incompatible data type.
   EXTEND = 2;
   // Allows columns to be added, deleted, or renamed, and applies compatible
-  // data type widenings. Fails if a column is changed to an incompatible or
-  // narrower data type. Partitioned or clustered columns and columns of the
-  // unique key cannot be deleted or renamed.
+  // data type widenings. Narrower types coercible to the existing column type
+  // are allowed without altering the table. Fails if a column is changed to
+  // an incompatible data type. Partitioned or clustered columns and columns
+  // of the unique key cannot be deleted or renamed.
   SYNCHRONIZE = 3;
 }
 

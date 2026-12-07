@@ -348,7 +348,8 @@ DECLARE dataform_columns_list STRING;`;
 DECLARE dataform_temp_table_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
 DECLARE dataform_columns_added ARRAY<STRUCT<column_name STRING, data_type STRING>>;
 DECLARE dataform_columns_removed ARRAY<STRING>;
-DECLARE dataform_columns_type_changed ARRAY<STRUCT<column_name STRING, old_data_type STRING, new_data_type STRING>>;`;
+DECLARE dataform_columns_type_candidates ARRAY<STRUCT<column_name STRING, old_data_type STRING, new_data_type STRING>>;
+DECLARE dataform_columns_type_changed ARRAY<STRUCT<column_name STRING, old_data_type STRING, new_data_type STRING>> DEFAULT [];`;
 
     if (onSchemaChange === dataform.OnSchemaChange.SYNCHRONIZE) {
       sql += `\nDECLARE dataform_invalid_removed_columns ARRAY<STRING>;`;
@@ -393,7 +394,7 @@ SET dataform_columns_removed = (
   FROM UNNEST(dataform_columns) AS column_info
   WHERE column_info.column_name NOT IN (SELECT col.column_name FROM UNNEST(dataform_temp_table_columns) AS col)
 );
-SET dataform_columns_type_changed = (
+SET dataform_columns_type_candidates = (
   SELECT IFNULL(
     ARRAY_AGG(STRUCT(old_col.column_name, old_col.data_type AS old_data_type, new_col.data_type AS new_data_type)),
     []
@@ -421,6 +422,8 @@ SET dataform_columns_type_changed = (
     switch (onSchemaChange) {
       case dataform.OnSchemaChange.FAIL:
         sql += `
+${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
+
 IF ARRAY_LENGTH(dataform_columns_added) > 0 OR ARRAY_LENGTH(dataform_columns_removed) > 0 OR ARRAY_LENGTH(dataform_columns_type_changed) > 0 THEN
   RAISE USING MESSAGE = FORMAT(
     "Schema mismatch defined by on_schema_change = 'FAIL'. Added columns: %T, removed columns: %T, changed column types: %T",
@@ -439,6 +442,8 @@ IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
   );
 END IF;
 
+${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
+
 ${this.validateColumnTypeChangesSql(emptyTempTableName)}`;
         break;
       case dataform.OnSchemaChange.SYNCHRONIZE:
@@ -454,6 +459,8 @@ IF ARRAY_LENGTH(dataform_invalid_removed_columns) > 0 THEN
     dataform_invalid_removed_columns
   );
 END IF;
+
+${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
 ${this.validateColumnTypeChangesSql(emptyTempTableName)}`;
         break;
@@ -512,6 +519,24 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
       return trimmed.toLowerCase();
     });
     return Array.from(new Set(normalized));
+  }
+
+  private filterNarrowingTypeChangesSql(emptyTempTableName: string): string {
+    return `IF ARRAY_LENGTH(dataform_columns_type_candidates) > 0 THEN
+  FOR dataform_col IN (
+    SELECT column_name, old_data_type, new_data_type
+    FROM UNNEST(dataform_columns_type_candidates)
+  ) DO
+    BEGIN
+      EXECUTE IMMEDIATE (
+        "ALTER TABLE ${this.escapeSqlString(emptyTempTableName)} " ||
+        FORMAT("ALTER COLUMN \`%s\` SET DATA TYPE %s", dataform_col.column_name, dataform_col.old_data_type)
+      );
+    EXCEPTION WHEN ERROR THEN
+      SET dataform_columns_type_changed = ARRAY_CONCAT(dataform_columns_type_changed, [dataform_col]);
+    END;
+  END FOR;
+END IF;`;
   }
 
   private validateColumnTypeChangesSql(emptyTempTableName: string): string {
