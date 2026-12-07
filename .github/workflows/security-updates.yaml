@@ -1,11 +1,12 @@
 name: Security updates
 
-# Updates npm dependencies affected by security advisories to fixed versions
-# released at least 14 days ago (see scripts/update_vulnerable_deps) and opens
-# or updates a PR from the deps/security-updates branch. The branch is
-# rewritten when the updates change, so don't push changes to it. The run
-# summary lists the updated packages and the vulnerable ones that are waiting,
-# changed in other PRs or need a manual update.
+# Updates npm dependencies affected by security advisories to the latest
+# compatible version (at least the fixed version) released at least 14 days ago
+# (see scripts/update_vulnerable_deps) and opens or updates a PR from the
+# deps/security-updates branch. The branch is rewritten when the updates change,
+# so don't push changes to it. The run summary lists the updated packages and
+# the vulnerable ones that are waiting, changed in other PRs or need a manual
+# update.
 #
 # The branch is pushed and the PR opened with an installation token of the
 # dataform-security-updates GitHub App (repo secrets SECURITY_UPDATES_APP_ID
@@ -86,7 +87,7 @@ jobs:
             --jq 'map(select((.isCrossRepository | not) and .author.login == env.APP_AUTHOR))
                   | .[0].number // empty')"
 
-          if git diff --quiet -- package.json pnpm-lock.yaml; then
+          if git diff --quiet -- pnpm-workspace.yaml pnpm-lock.yaml; then
             echo "No updates."
             if [[ -n "${existing}" ]]; then
               gh pr close "${existing}" --delete-branch \
@@ -99,7 +100,7 @@ jobs:
           # days when no new fix passed the cooldown); only refresh its
           # description, which includes the waiting and manual updates.
           if [[ -n "${existing}" ]] && git fetch -q origin "${BRANCH}" &&
-             git diff --quiet FETCH_HEAD -- package.json pnpm-lock.yaml; then
+             git diff --quiet FETCH_HEAD -- pnpm-workspace.yaml pnpm-lock.yaml; then
             echo "The PR is up to date; only updating its description."
             gh pr edit "${existing}" --body-file "${RUNNER_TEMP}/summary.md"
             exit 0
@@ -135,7 +136,7 @@ jobs:
           git config user.name "${bot}"
           git config user.email "${bot_id}+${bot}@users.noreply.github.com"
           git switch -c "${BRANCH}"
-          git commit -q -m "${title}" -- package.json pnpm-lock.yaml
+          git commit -q -m "${title}" -- pnpm-workspace.yaml pnpm-lock.yaml
           auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
           echo "::add-mask::${auth}"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \

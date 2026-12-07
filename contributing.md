@@ -204,7 +204,7 @@ prefixing them with `//:node_modules/...`.
 
 ### Update Transitive NPM Dependencies
 
-With pnpm, Dependabot can only update direct dependencies (the ones listed in `package.json`). A vulnerable transitive dependency is fixed by adding or updating an entry in `pnpm.overrides` in `package.json` and regenerating the lockfile:
+With pnpm, Dependabot can only update direct dependencies (the ones listed in `package.json`). A vulnerable transitive dependency is fixed by adding or updating an entry in `overrides` in `pnpm-workspace.yaml` and regenerating the lockfile:
 
 ```bash
 $ bazel run -- @pnpm --dir "$PWD" install --lockfile-only
@@ -218,7 +218,7 @@ Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 - **Security updates:** Dependabot updates vulnerable direct dependencies, and the Security updates workflow fixes vulnerable transitive ones (`deps/security-updates`).
 - **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies and Bazel modules (`MODULE.bazel`), and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, Bazel modules, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI.
-- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates the Node.js and pnpm versions in `MODULE.bazel` and `package.json` within their current major version, and opens or updates a PR from `deps/toolchain-updates`.
+- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates Bazel (`.bazelversion` and the `gcr.io/bazel-public/bazel` image of the Cloud Build steps, together), Node.js (`MODULE.bazel`) and pnpm (`packageManager` in `package.json`) within their current major version, and opens or updates a PR from `deps/toolchain-updates` (labels `dependencies` and `toolchain`).
 - **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand. Every Monday the Major updates report workflow (`scripts/report_major_updates`) lists the newer majors of the toolchain (Bazel, Node.js, pnpm, with end-of-life dates), Bazel modules and direct npm dependencies in the "Major updates available" issue (label `major-updates`), to plan the upgrades. To see the report locally, run `./scripts/report_major_updates`.
 
 `pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.
