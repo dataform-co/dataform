@@ -118,6 +118,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read # Check out the repo; writes use the GitHub App token.
+      issues: write # Create the "toolchain" label (the App can't: no issues permission).
     env:
       BAZEL_IMAGE_FILES: >-
         cloudbuild-canary-test.yaml cloudbuild-publish.yaml cloudbuild-test.yaml
@@ -157,20 +158,36 @@ jobs:
           done < <(git apply --numstat "${patch}")
           git apply "${patch}"
           # The update job runs code that Bazel downloads, so check the content
-          # of the Bazel files too: the Cloud Build files (one of them
-          # publishes to npm) may only change the image tag, and .bazelversion
-          # may only contain a version.
-          if git diff -U0 -- ${BAZEL_IMAGE_FILES} | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' |
-               grep -vE '^[-+] *(- )?(name: |.*"name": ")gcr\.io/bazel-public/bazel:[0-9]+\.[0-9]+\.[0-9]+"?'; then
-            echo "::error::The patch changes more than the Bazel image tag in the Cloud Build files."
-            exit 1
-          fi
+          # of the Bazel files too. The Cloud Build files (one of them
+          # publishes to npm) may only change the image tag: with the tag
+          # replaced by a placeholder, they must be identical to HEAD.
+          read -r -a bazel_image_files <<< "${BAZEL_IMAGE_FILES}"
+          normalize() { sed -E 's|gcr\.io/bazel-public/bazel:[0-9]+\.[0-9]+\.[0-9]+|gcr.io/bazel-public/bazel:VERSION|g'; }
+          for file in "${bazel_image_files[@]}"; do
+            if ! cmp -s <(git show "HEAD:${file}" | normalize) <(normalize < "${file}"); then
+              echo "::error::The patch changes more than the Bazel image tag in ${file}."
+              exit 1
+            fi
+          done
+          # .bazelversion may only contain a single version line.
           if ! git diff --quiet -- .bazelversion &&
-             ! grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' .bazelversion; then
+             { [[ "$(wc -l < .bazelversion)" -ne 1 ]] ||
+               grep -qvxE '[0-9]+\.[0-9]+\.[0-9]+' .bazelversion; }; then
             echo "::error::Unexpected .bazelversion content."
             exit 1
           fi
           git diff --stat
+
+      # Labels to find the PR easily: "dependencies" as on the Dependabot PRs,
+      # and "toolchain" for this one. The App has no issues permission, so
+      # labels are created and added with GITHUB_TOKEN (issues: write).
+      - name: Create the toolchain label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh label create toolchain --force --color 0e8a16
+          --description "Toolchain version updates (Bazel, Node.js, pnpm)"
 
       - name: Create a GitHub App token
         id: app-token
@@ -184,15 +201,16 @@ jobs:
       - name: Open, update or close the PR
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          LABEL_TOKEN: ${{ github.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -euo pipefail
           title="Update the toolchain versions"
-          # Labels to find the PR easily: "dependencies" as on the Dependabot
-          # PRs, and "toolchain" for this one (created if missing).
-          labels="dependencies,toolchain"
-          gh label create toolchain --color 0e8a16 \
-            --description "Toolchain version updates (Bazel, Node.js, pnpm)" 2>/dev/null || true
+          add_labels() {
+            GH_TOKEN="${LABEL_TOKEN}" gh api --silent -X POST \
+              "repos/{owner}/{repo}/issues/${1}/labels" \
+              -f "labels[]=dependencies" -f "labels[]=toolchain"
+          }
           summary="${RUNNER_TEMP}/out/summary.md"
           # Only this repo's PR opened by the App (not one from a fork with the
           # same branch name).
@@ -216,7 +234,8 @@ jobs:
           if [[ -n "${existing}" ]] && git fetch -q origin "${BRANCH}" &&
              git diff --quiet FETCH_HEAD -- "${files[@]}"; then
             echo "The PR is up to date; only updating its description."
-            gh pr edit "${existing}" --body-file "${summary}" --add-label "${labels}"
+            gh pr edit "${existing}" --body-file "${summary}"
+            add_labels "${existing}"
             exit 0
           fi
 
@@ -257,9 +276,10 @@ jobs:
             push --force origin "HEAD:refs/heads/${BRANCH}"
 
           if [[ -n "${existing}" ]]; then
-            gh pr edit "${existing}" --title "${title}" --body-file "${summary}" \
-              --add-label "${labels}"
+            gh pr edit "${existing}" --title "${title}" --body-file "${summary}"
+            add_labels "${existing}"
           else
-            gh pr create --base "${GITHUB_REF_NAME}" --head "${BRANCH}" \
-              --title "${title}" --body-file "${summary}" --label "${labels}"
+            url="$(gh pr create --base "${GITHUB_REF_NAME}" --head "${BRANCH}" \
+              --title "${title}" --body-file "${summary}")"
+            add_labels "${url##*/}"
           fi

@@ -10,6 +10,7 @@ import importlib.machinery
 import importlib.util
 import io
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -301,6 +302,48 @@ class BazelTest(unittest.TestCase):
             text = open(os.path.join(root, path)).read()
             tags = {m.group(2) for m in tool.BAZEL_IMAGE_TAG.finditer(text)}
             self.assertEqual(tags, {version}, path)
+
+
+class BazelFileListsTest(unittest.TestCase):
+    """Keeps the lists of files with the Cloud Build image tag in sync: in the
+    script, in the repo, and in the Toolchain updates workflow (FILES, which
+    the patch may change, and BAZEL_IMAGE_FILES, whose content is checked)."""
+
+    ROOT = os.path.dirname(SCRIPTS)
+    WORKFLOW = os.path.join(ROOT, ".github", "workflows", "toolchain-updates.yaml")
+
+    def workflow_list(self, name):
+        text = tool.read(self.WORKFLOW)
+        # A folded scalar: the lines indented more than the key.
+        match = re.search(r"^( *)%s: >-\n((?:\1 {2,}\S.*\n)+)" % name, text, re.M)
+        self.assertIsNotNone(match, name)
+        return set(match.group(2).split())
+
+    def test_every_file_with_the_image_is_listed(self):
+        # The reverse direction of test_image_files_exist_and_match_bazelversion:
+        # a new Cloud Build config with the image must be added to the lists.
+        using = set()
+        for directory, _, names in os.walk(self.ROOT):
+            if any(part in directory for part in ("/.git", "/node_modules", "/bazel-")):
+                continue
+            for name in names:
+                if name.endswith((".yaml", ".yml", ".py")):
+                    path = os.path.join(directory, name)
+                    try:
+                        text = tool.read(path)
+                    except (OSError, UnicodeDecodeError):
+                        continue
+                    # This test uses the image in its own test data.
+                    if tool.BAZEL_IMAGE_TAG.search(text) and \
+                            os.path.abspath(path) != os.path.abspath(__file__):
+                        using.add(os.path.relpath(path, self.ROOT))
+        self.assertEqual(using, set(tool.BAZEL_IMAGE_FILES))
+
+    def test_workflow_lists_match(self):
+        self.assertEqual(self.workflow_list("BAZEL_IMAGE_FILES"), set(tool.BAZEL_IMAGE_FILES))
+        files = self.workflow_list("FILES")
+        self.assertTrue(set(tool.BAZEL_IMAGE_FILES) <= files)
+        self.assertIn(tool.BAZEL_VERSION_FILE, files)
 
 
 class MainTest(unittest.TestCase):
