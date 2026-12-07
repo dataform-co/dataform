@@ -20,16 +20,19 @@ const UNQUOTED_TOP_LEVEL_COLUMN_REGEX =
   /^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_]*))*$/;
 
 /**
- * JavaScript body for the temporary BigQuery UDF `dataform_quote_data_type(root_path, raw_type,
- * field_entries)`. Re-quotes every STRUCT subfield name in backticks using exact field paths from
- * `INFORMATION_SCHEMA.COLUMN_FIELD_PATHS` (dots and backticks are disallowed in BigQuery column
- * names) while preserving field order from `INFORMATION_SCHEMA.COLUMNS.data_type`.
+ * JavaScript body for the temporary BigQuery UDF `dataform_format_data_type(root_path, raw_type,
+ * field_entries, collation_entries)`. Re-quotes every STRUCT subfield name in backticks using exact
+ * field paths from `INFORMATION_SCHEMA.COLUMN_FIELD_PATHS` (dots and backticks are disallowed in
+ * BigQuery column names) while preserving field order from `INFORMATION_SCHEMA.COLUMNS.data_type`,
+ * and attaches `COLLATE '...'` clauses from `collation_entries` onto matching `STRING` /
+ * `STRING(...)` leaf types (including inside `ARRAY` and `STRUCT`).
  *
  * @internal
  */
-export const QUOTE_STRUCT_DATA_TYPE_JS = `const stripTicks = (s) =>
+export const FORMAT_DATA_TYPE_JS = `const stripTicks = (s) =>
   s.length >= 2 && s[0] === "\`" && s[s.length - 1] === "\`" ? s.slice(1, -1) : s;
 const normalizePath = (p) => p.split(".").map(stripTicks).join(".");
+const escapeSqlSingleQuoted = (s) => s.replace(/\\\\/g, "\\\\\\\\").replace(/'/g, "\\\\'");
 const root = normalizePath(root_path);
 const childrenByParent = Object.create(null);
 for (const entry of field_entries || []) {
@@ -41,6 +44,16 @@ for (const entry of field_entries || []) {
   const name = normPath.slice(lastDot + 1);
   if (!childrenByParent[parent]) childrenByParent[parent] = [];
   childrenByParent[parent].push({ name, path: normPath, rawType: entry.data_type });
+}
+const collationByPath = Object.create(null);
+for (const entry of collation_entries || []) {
+  if (
+    entry.collation_name !== null &&
+    entry.collation_name !== undefined &&
+    entry.collation_name !== "NULL"
+  ) {
+    collationByPath[normalizePath(entry.field_path).toLowerCase()] = entry.collation_name;
+  }
 }
 function matchFields(inner, pos, remaining) {
   if (remaining.length === 0) {
@@ -85,6 +98,12 @@ function formatType(path, typeStr) {
       ordered.map((c) => "\`" + c.name + "\` " + formatType(c.path, c.rawType)).join(", ") +
       ">"
     );
+  }
+  if (typeStr === "STRING" || typeStr.startsWith("STRING(")) {
+    const collation = collationByPath[path.toLowerCase()];
+    if (collation !== undefined) {
+      return typeStr + " COLLATE '" + escapeSqlSingleQuoted(collation) + "'";
+    }
   }
   return typeStr;
 }
@@ -419,7 +438,7 @@ DECLARE dataform_columns_list STRING;`;
 DECLARE dataform_temp_table_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
 DECLARE dataform_columns_added ARRAY<STRUCT<column_name STRING, data_type STRING>>;
 DECLARE dataform_columns_removed ARRAY<STRING>;
-DECLARE dataform_columns_type_candidates ARRAY<STRUCT<column_name STRING, old_data_type STRING, new_data_type STRING>>;
+DECLARE dataform_columns_type_candidates ARRAY<STRUCT<column_name STRING, old_data_type STRING, new_data_type STRING, reverse_old_data_type STRING>>;
 DECLARE dataform_columns_type_changed ARRAY<STRUCT<column_name STRING, old_data_type STRING, new_data_type STRING>> DEFAULT [];`;
 
     if (onSchemaChange === dataform.OnSchemaChange.SYNCHRONIZE) {
@@ -467,7 +486,7 @@ SET dataform_columns_removed = (
 );
 SET dataform_columns_type_candidates = (
   SELECT IFNULL(
-    ARRAY_AGG(STRUCT(old_col.column_name, old_col.data_type AS old_data_type, new_col.data_type AS new_data_type)),
+    ARRAY_AGG(STRUCT(old_col.column_name, old_col.data_type AS old_data_type, new_col.data_type AS new_data_type, old_col.data_type AS reverse_old_data_type)),
     []
   )
   FROM UNNEST(dataform_columns) AS old_col
@@ -500,7 +519,7 @@ SET dataform_columns_type_candidates = (
     switch (onSchemaChange) {
       case dataform.OnSchemaChange.FAIL:
         sql += `
-${this.quoteStructDataTypesSql(table.target, emptyTempTableTarget, false)}
+${this.formatColumnDataTypesSql(table.target, emptyTempTableTarget, false)}
 
 ${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
@@ -522,7 +541,7 @@ IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
   );
 END IF;
 
-${this.quoteStructDataTypesSql(table.target, emptyTempTableTarget, true)}
+${this.formatColumnDataTypesSql(table.target, emptyTempTableTarget, true)}
 
 ${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
@@ -542,7 +561,7 @@ IF ARRAY_LENGTH(dataform_invalid_removed_columns) > 0 THEN
   );
 END IF;
 
-${this.quoteStructDataTypesSql(table.target, emptyTempTableTarget, true)}
+${this.formatColumnDataTypesSql(table.target, emptyTempTableTarget, true)}
 
 ${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
@@ -605,32 +624,32 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
     return Array.from(new Set(normalized));
   }
 
-  private quoteStructDataTypesSql(
+  private formatColumnDataTypesSql(
     target: dataform.ITarget,
     emptyTempTableTarget: dataform.ITarget,
     includeAdded: boolean,
   ): string {
-    const hasStructCandidates =
-      "EXISTS (SELECT 1 FROM UNNEST(dataform_columns_type_candidates) WHERE STRPOS(old_data_type, 'STRUCT<') > 0 OR STRPOS(new_data_type, 'STRUCT<') > 0)";
-    const hasStructAdded =
-      "EXISTS (SELECT 1 FROM UNNEST(dataform_columns_added) WHERE STRPOS(data_type, 'STRUCT<') > 0)";
+    const needsFormat = (expr: string) =>
+      `STRPOS(${expr}, 'STRUCT<') > 0 OR STRPOS(${expr}, 'STRING') > 0`;
+    const hasCandidatesToFormat = `EXISTS (SELECT 1 FROM UNNEST(dataform_columns_type_candidates) WHERE ${needsFormat("old_data_type")} OR ${needsFormat("new_data_type")})`;
+    const hasAddedToFormat = `EXISTS (SELECT 1 FROM UNNEST(dataform_columns_added) WHERE ${needsFormat("data_type")})`;
     const outerCondition = includeAdded
-      ? `${hasStructCandidates} OR ${hasStructAdded}`
-      : hasStructCandidates;
+      ? `${hasCandidatesToFormat} OR ${hasAddedToFormat}`
+      : hasCandidatesToFormat;
     const targetFieldPaths = this.informationSchemaColumnFieldPaths(target);
     const emptyFieldPaths = this.informationSchemaColumnFieldPaths(emptyTempTableTarget);
     const targetTableName = this.CompilationSql.sqlString(target.name);
     const emptyTableName = this.CompilationSql.sqlString(emptyTempTableTarget.name);
 
-    const quoteCandidatesSql = `SET dataform_columns_type_candidates = (
+    const formatCandidatesSql = `SET dataform_columns_type_candidates = (
   WITH old_fp AS (
-    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type, collation_name)) AS entries
     FROM ${targetFieldPaths}
     WHERE table_name = ${targetTableName}
     GROUP BY column_name
   ),
   new_fp AS (
-    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type, collation_name)) AS entries
     FROM ${emptyFieldPaths}
     WHERE table_name = ${emptyTableName}
     GROUP BY column_name
@@ -640,15 +659,20 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
       STRUCT(
         col.column_name,
         IF(
-          STRPOS(col.old_data_type, 'STRUCT<') > 0,
-          dataform_quote_data_type(col.column_name, col.old_data_type, old_fp.entries),
+          ${needsFormat("col.old_data_type")},
+          dataform_format_data_type(col.column_name, col.old_data_type, old_fp.entries, old_fp.entries),
           col.old_data_type
         ) AS old_data_type,
         IF(
-          STRPOS(col.new_data_type, 'STRUCT<') > 0,
-          dataform_quote_data_type(col.column_name, col.new_data_type, new_fp.entries),
+          ${needsFormat("col.new_data_type")},
+          dataform_format_data_type(col.column_name, col.new_data_type, new_fp.entries, old_fp.entries),
           col.new_data_type
-        ) AS new_data_type
+        ) AS new_data_type,
+        IF(
+          ${needsFormat("col.old_data_type")},
+          dataform_format_data_type(col.column_name, col.old_data_type, old_fp.entries, new_fp.entries),
+          col.old_data_type
+        ) AS reverse_old_data_type
       )
     ),
     []
@@ -660,9 +684,9 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
     ON new_fp.column_name = col.column_name
 );`;
 
-    const quoteAddedSql = `SET dataform_columns_added = (
+    const formatAddedSql = `SET dataform_columns_added = (
   WITH new_fp AS (
-    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type, collation_name)) AS entries
     FROM ${emptyFieldPaths}
     WHERE table_name = ${emptyTableName}
     GROUP BY column_name
@@ -672,8 +696,8 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
       STRUCT(
         col.column_name,
         IF(
-          STRPOS(col.data_type, 'STRUCT<') > 0,
-          dataform_quote_data_type(col.column_name, col.data_type, new_fp.entries),
+          ${needsFormat("col.data_type")},
+          dataform_format_data_type(col.column_name, col.data_type, new_fp.entries, new_fp.entries),
           col.data_type
         ) AS data_type
       )
@@ -692,42 +716,46 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
         .join("\n");
 
     const body = includeAdded
-      ? `  IF ${hasStructAdded} THEN
-${indent(quoteAddedSql, 4)}
+      ? `  IF ${hasAddedToFormat} THEN
+${indent(formatAddedSql, 4)}
   END IF;
-  IF ${hasStructCandidates} THEN
-${indent(quoteCandidatesSql, 4)}
+  IF ${hasCandidatesToFormat} THEN
+${indent(formatCandidatesSql, 4)}
   END IF;`
-      : indent(quoteCandidatesSql, 2);
+      : indent(formatCandidatesSql, 2);
 
     return `IF ${outerCondition} THEN
-  CREATE TEMP FUNCTION dataform_quote_data_type(
+  CREATE TEMP FUNCTION dataform_format_data_type(
     root_path STRING,
     raw_type STRING,
-    field_entries ARRAY<STRUCT<field_path STRING, data_type STRING>>
+    field_entries ARRAY<STRUCT<field_path STRING, data_type STRING, collation_name STRING>>,
+    collation_entries ARRAY<STRUCT<field_path STRING, data_type STRING, collation_name STRING>>
   )
   RETURNS STRING
   LANGUAGE js AS r"""
-${QUOTE_STRUCT_DATA_TYPE_JS}
+${FORMAT_DATA_TYPE_JS}
 """;
 ${body}
-  DROP FUNCTION IF EXISTS dataform_quote_data_type;
+  DROP FUNCTION IF EXISTS dataform_format_data_type;
 END IF;`;
   }
 
   private filterNarrowingTypeChangesSql(emptyTempTableName: string): string {
     return `IF ARRAY_LENGTH(dataform_columns_type_candidates) > 0 THEN
   FOR dataform_col IN (
-    SELECT column_name, old_data_type, new_data_type
+    SELECT column_name, old_data_type, new_data_type, reverse_old_data_type
     FROM UNNEST(dataform_columns_type_candidates)
   ) DO
     BEGIN
       EXECUTE IMMEDIATE (
         "ALTER TABLE ${this.escapeSqlString(emptyTempTableName)} " ||
-        FORMAT("ALTER COLUMN \`%s\` SET DATA TYPE %s", dataform_col.column_name, dataform_col.old_data_type)
+        FORMAT("ALTER COLUMN \`%s\` SET DATA TYPE %s", dataform_col.column_name, dataform_col.reverse_old_data_type)
       );
     EXCEPTION WHEN ERROR THEN
-      SET dataform_columns_type_changed = ARRAY_CONCAT(dataform_columns_type_changed, [dataform_col]);
+      SET dataform_columns_type_changed = ARRAY_CONCAT(
+        dataform_columns_type_changed,
+        [STRUCT(dataform_col.column_name, dataform_col.old_data_type, dataform_col.new_data_type)]
+      );
     END;
   END FOR;
 END IF;`;

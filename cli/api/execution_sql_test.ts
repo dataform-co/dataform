@@ -2,7 +2,7 @@ import { expect } from "chai";
 import * as fs from "fs-extra";
 import * as vm from "vm";
 
-import { ExecutionSql, QUOTE_STRUCT_DATA_TYPE_JS } from "df/cli/api/dbadapters/execution_sql";
+import { ExecutionSql, FORMAT_DATA_TYPE_JS } from "df/cli/api/dbadapters/execution_sql";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
 
@@ -394,12 +394,12 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
         )
         .build()[0].statement;
 
-      const quoteUdfIdx = sql.indexOf("CREATE TEMP FUNCTION dataform_quote_data_type");
-      const dropUdfIdx = sql.indexOf("DROP FUNCTION IF EXISTS dataform_quote_data_type;");
+      const formatUdfIdx = sql.indexOf("CREATE TEMP FUNCTION dataform_format_data_type");
+      const dropUdfIdx = sql.indexOf("DROP FUNCTION IF EXISTS dataform_format_data_type;");
       const reverseAlterIdx = sql.indexOf(emptyAlterLiteral);
       const stagingIdx = sql.indexOf("CREATE OR REPLACE TEMP TABLE `staging_table_temp_test_uuid`");
-      expect(quoteUdfIdx).to.be.greaterThan(-1);
-      expect(dropUdfIdx).to.be.greaterThan(quoteUdfIdx);
+      expect(formatUdfIdx).to.be.greaterThan(-1);
+      expect(dropUdfIdx).to.be.greaterThan(formatUdfIdx);
       expect(reverseAlterIdx).to.be.greaterThan(dropUdfIdx);
       expect(stagingIdx).to.be.greaterThan(reverseAlterIdx);
       expect(sql).to.not.include("ALTER COLUMN IF EXISTS");
@@ -687,16 +687,24 @@ suite("ExecutionSql default uniqueIdGenerator", () => {
   });
 });
 
-suite("QUOTE_STRUCT_DATA_TYPE_JS", () => {
-  const quoteDataType = (
+suite("FORMAT_DATA_TYPE_JS", () => {
+  type FieldPathEntry = {
+    field_path: string;
+    data_type: string;
+    collation_name?: string | null;
+  };
+
+  const formatDataType = (
     rootPath: string,
     rawType: string,
-    fieldEntries: Array<{ field_path: string; data_type: string }> | null,
+    fieldEntries: FieldPathEntry[] | null,
+    collationEntries: FieldPathEntry[] | null = fieldEntries,
   ): string =>
-    vm.runInNewContext(`(() => {\n${QUOTE_STRUCT_DATA_TYPE_JS}\n})()`, {
+    vm.runInNewContext(`(() => {\n${FORMAT_DATA_TYPE_JS}\n})()`, {
       root_path: rootPath,
       raw_type: rawType,
       field_entries: fieldEntries,
+      collation_entries: collationEntries,
     }) as string;
 
   test("re-quotes flexible and reserved subfield names in exact raw_type order even when field_entries are shuffled", () => {
@@ -711,7 +719,7 @@ suite("QUOTE_STRUCT_DATA_TYPE_JS", () => {
       { field_path: "s.my field", data_type: "STRING" },
       { field_path: "s.sub-a", data_type: "INT64" },
     ];
-    expect(quoteDataType("s", rawType, shuffledEntries)).to.equal(
+    expect(formatDataType("s", rawType, shuffledEntries)).to.equal(
       "STRUCT<`sub-a` INT64, `my field` STRING, `a<b` INT64, `a>b` INT64, `order` STRING, `foo int64` STRING>",
     );
   });
@@ -728,14 +736,14 @@ suite("QUOTE_STRUCT_DATA_TYPE_JS", () => {
       { field_path: "col.arr-f", data_type: "ARRAY<STRUCT<k>v STRING(5)>>" },
       { field_path: "col", data_type: rawType },
     ];
-    expect(quoteDataType("col", rawType, entries)).to.equal(
+    expect(formatDataType("col", rawType, entries)).to.equal(
       "ARRAY<STRUCT<`outer-f` STRUCT<`z-1` NUMERIC(10, 2), `a 2` RANGE<DATE>, `fut` FUTURE_TYPE>, `arr-f` ARRAY<STRUCT<`k>v` STRING(5)>>>>",
     );
   });
 
   test("handles backticked path segments, prototype property names, and backtracking on ambiguous angle-bracket names", () => {
     expect(
-      quoteDataType("`order`", "STRUCT<constructor INT64, toString STRING>", [
+      formatDataType("`order`", "STRUCT<constructor INT64, toString STRING>", [
         { field_path: "`order`.toString", data_type: "STRING" },
         { field_path: "`order`.constructor", data_type: "INT64" },
       ]),
@@ -743,7 +751,7 @@ suite("QUOTE_STRUCT_DATA_TYPE_JS", () => {
 
     const ambiguousType = "STRUCT<a STRUCT<x INT64> INT64, a STRUCT<x INT64>>";
     expect(
-      quoteDataType("s", ambiguousType, [
+      formatDataType("s", ambiguousType, [
         { field_path: "s.a", data_type: "STRUCT<x INT64>" },
         { field_path: "s.a.x", data_type: "INT64" },
         { field_path: "s.a STRUCT<x INT64>", data_type: "INT64" },
@@ -751,10 +759,88 @@ suite("QUOTE_STRUCT_DATA_TYPE_JS", () => {
     ).to.equal("STRUCT<`a STRUCT<x INT64>` INT64, `a` STRUCT<`x` INT64>>");
   });
 
+  test("attaches COLLATE clauses for STRING, STRING(L), ARRAY<STRING>, and nested STRUCT paths", () => {
+    expect(
+      formatDataType("c", "STRING", [
+        { field_path: "c", data_type: "STRING", collation_name: "und:ci" },
+      ]),
+    ).to.equal("STRING COLLATE 'und:ci'");
+    expect(
+      formatDataType("c", "STRING(5)", [
+        { field_path: "c", data_type: "STRING(5)", collation_name: "und:ci" },
+      ]),
+    ).to.equal("STRING(5) COLLATE 'und:ci'");
+    expect(
+      formatDataType("c", "STRING(5)", [
+        { field_path: "c", data_type: "STRING(5)", collation_name: "" },
+      ]),
+    ).to.equal("STRING(5) COLLATE ''");
+    expect(
+      formatDataType("c", "STRING", [
+        { field_path: "c", data_type: "STRING", collation_name: "NULL" },
+      ]),
+    ).to.equal("STRING");
+    expect(
+      formatDataType("c", "STRING", [
+        { field_path: "c", data_type: "STRING", collation_name: null },
+      ]),
+    ).to.equal("STRING");
+    expect(formatDataType("c", "STRING", [{ field_path: "c", data_type: "STRING" }])).to.equal(
+      "STRING",
+    );
+    expect(
+      formatDataType("arr", "ARRAY<STRING>", [
+        { field_path: "arr", data_type: "ARRAY<STRING>", collation_name: "und:ci" },
+      ]),
+    ).to.equal("ARRAY<STRING COLLATE 'und:ci'>");
+    expect(
+      formatDataType("arr", "ARRAY<STRING(5)>", [
+        { field_path: "arr", data_type: "ARRAY<STRING(5)>", collation_name: "" },
+      ]),
+    ).to.equal("ARRAY<STRING(5) COLLATE ''>");
+
+    const structType =
+      "STRUCT<sub-a STRING, arr ARRAY<STRING>, empty_c STRING(10), plain STRING, items ARRAY<STRUCT<label STRING>>>";
+    const structEntries: FieldPathEntry[] = [
+      { field_path: "s", data_type: structType, collation_name: "NULL" },
+      { field_path: "s.sub-a", data_type: "STRING", collation_name: "und:ci" },
+      { field_path: "s.arr", data_type: "ARRAY<STRING>", collation_name: "und:ci" },
+      { field_path: "s.empty_c", data_type: "STRING(10)", collation_name: "" },
+      { field_path: "s.plain", data_type: "STRING", collation_name: "NULL" },
+      { field_path: "s.items", data_type: "ARRAY<STRUCT<label STRING>>", collation_name: "NULL" },
+      { field_path: "s.items.label", data_type: "STRING", collation_name: "und:ci" },
+    ];
+    expect(formatDataType("s", structType, structEntries)).to.equal(
+      "STRUCT<`sub-a` STRING COLLATE 'und:ci', `arr` ARRAY<STRING COLLATE 'und:ci'>, `empty_c` STRING(10) COLLATE '', `plain` STRING, `items` ARRAY<STRUCT<`label` STRING COLLATE 'und:ci'>>>",
+    );
+  });
+
+  test("applies separate collation_entries case-insensitively, skips non-STRING types, and escapes quotes/backslashes", () => {
+    const newEntries: FieldPathEntry[] = [
+      { field_path: "s.A", data_type: "STRING", collation_name: "NULL" },
+      { field_path: "s.B", data_type: "INT64", collation_name: "NULL" },
+      { field_path: "s.c", data_type: "NUMERIC", collation_name: "NULL" },
+    ];
+    const oldEntries: FieldPathEntry[] = [
+      { field_path: "s.a", data_type: "STRING(5)", collation_name: "und:ci" },
+      { field_path: "s.b", data_type: "STRING", collation_name: "und:ci" },
+      { field_path: "s.c", data_type: "INT64", collation_name: "NULL" },
+    ];
+    expect(
+      formatDataType("s", "STRUCT<A STRING, B INT64, c NUMERIC>", newEntries, oldEntries),
+    ).to.equal("STRUCT<`A` STRING COLLATE 'und:ci', `B` INT64, `c` NUMERIC>");
+
+    expect(
+      formatDataType("c", "STRING", null, [
+        { field_path: "c", data_type: "STRING", collation_name: String.raw`a\b'c` },
+      ]),
+    ).to.equal(String.raw`STRING COLLATE 'a\\b\'c'`);
+  });
+
   test("returns scalar types unchanged and throws on mismatched field_entries", () => {
-    expect(quoteDataType("id", "INT64", null)).to.equal("INT64");
+    expect(formatDataType("id", "INT64", null)).to.equal("INT64");
     expect(() =>
-      quoteDataType("s", "STRUCT<a INT64, b STRING>", [{ field_path: "s.a", data_type: "INT64" }]),
+      formatDataType("s", "STRUCT<a INT64, b STRING>", [{ field_path: "s.a", data_type: "INT64" }]),
     ).to.throw("Failed to parse STRUCT data_type");
   });
 });

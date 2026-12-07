@@ -115,6 +115,7 @@ ts_test_suite(
     name = "integration_tests",
     srcs = [
         "index_compile_isolated_environment_test.ts",
+        "index_incremental_collate_test.ts",
         "index_incremental_test.ts",
         "index_incremental_type_changes_test.ts",
         "index_location_test.ts",
