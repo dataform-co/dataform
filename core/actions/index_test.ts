@@ -1163,6 +1163,119 @@ WHERE NOT (idv2 IS NOT NULL)
 `);
     });
 
+    test(`${tableType} reports a compilation error when chained .assertions() is called twice`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}" })
+  .assertions({ uniqueKey: ["id"] })
+  .assertions({ nonNull: ["id"] })
+  .query("SELECT 1 AS id");
+
+publish("other", { type: "${tableType}" }).query("SELECT 2 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      const compilationErrors = result.compile.compiledGraph.graphErrors.compilationErrors;
+      expect(compilationErrors.length).equals(1);
+      expect(compilationErrors[0].message).contains(
+        "Inline assertions have already been defined for this action.",
+      );
+      expect(compilationErrors[0].fileName).equals("definitions/file.js");
+      expect(asPlainObject(compilationErrors[0].actionTarget)).deep.equals({
+        database: "defaultProject",
+        schema: "defaultDataset",
+        name: "name",
+      });
+      expect(
+        result.compile.compiledGraph.assertions.map((assertion) => asPlainObject(assertion.target)),
+      ).deep.equals([
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "defaultDataset_name_assertions_uniqueKey_0",
+        },
+      ]);
+      expect(
+        result.compile.compiledGraph.tables.map((table) => asPlainObject(table.target)),
+      ).deep.equals([
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "name",
+        },
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "other",
+        },
+      ]);
+    });
+
+    test(`${tableType} reports a compilation error when .assertions() is called after config assertions`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}", assertions: { uniqueKey: ["id"] } })
+  .assertions({ nonNull: ["id"] })
+  .query("SELECT 1 AS id");
+
+publish("other", { type: "${tableType}" }).query("SELECT 2 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      const compilationErrors = result.compile.compiledGraph.graphErrors.compilationErrors;
+      expect(compilationErrors.length).equals(1);
+      expect(compilationErrors[0].message).contains(
+        "Inline assertions have already been defined for this action.",
+      );
+      expect(compilationErrors[0].fileName).equals("definitions/file.js");
+      expect(asPlainObject(compilationErrors[0].actionTarget)).deep.equals({
+        database: "defaultProject",
+        schema: "defaultDataset",
+        name: "name",
+      });
+      expect(
+        result.compile.compiledGraph.assertions.map((assertion) => asPlainObject(assertion.target)),
+      ).deep.equals([
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "defaultDataset_name_assertions_uniqueKey_0",
+        },
+      ]);
+      expect(
+        result.compile.compiledGraph.tables.map((table) => asPlainObject(table.target)),
+      ).deep.equals([
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "name",
+        },
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "other",
+        },
+      ]);
+    });
+
     [
       { projectKey: "database", datasetKey: "schema" },
       { projectKey: "project", datasetKey: "dataset" },

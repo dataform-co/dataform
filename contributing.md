@@ -204,7 +204,7 @@ prefixing them with `//:node_modules/...`.
 
 ### Update Transitive NPM Dependencies
 
-With pnpm, Dependabot can only update direct dependencies (the ones listed in `package.json`). A vulnerable transitive dependency is fixed by adding or updating an entry in `pnpm.overrides` in `package.json` and regenerating the lockfile:
+With pnpm, Dependabot can only update direct dependencies (the ones listed in `package.json`). A vulnerable transitive dependency is fixed by adding or updating an entry in `overrides` in `pnpm-workspace.yaml` and regenerating the lockfile:
 
 ```bash
 $ bazel run -- @pnpm --dir "$PWD" install --lockfile-only
@@ -218,12 +218,12 @@ Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 - **Security updates:** Dependabot updates vulnerable direct dependencies, and the Security updates workflow fixes vulnerable transitive ones (`deps/security-updates`).
 - **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies and Bazel modules (`MODULE.bazel`), and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, Bazel modules, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI.
-- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates the Node.js and pnpm versions in `MODULE.bazel` and `package.json` within their current major version, and opens or updates a PR from `deps/toolchain-updates`.
-- **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand.
+- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates Bazel (`.bazelversion` and the `gcr.io/bazel-public/bazel` image of the Cloud Build steps, together), Node.js (`MODULE.bazel`) and pnpm (`packageManager` in `package.json`) within their current major version, and opens or updates a PR from `deps/toolchain-updates` (labels `dependencies` and `toolchain`).
+- **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand. Every Monday the Major updates report workflow (`scripts/report_major_updates`) lists the newer majors of the toolchain (Bazel, Node.js, pnpm, with end-of-life dates), Bazel modules and direct npm dependencies in the "Major updates available" issue (label `major-updates`), to plan the upgrades. To see the report locally, run `./scripts/report_major_updates`.
 
 `pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.
 
-To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
+To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the checks have already finished when you approve, the workflow merges the PR right away, but only if no check failed: a `neutral` result passes (the `CodeQL` check is sometimes `neutral` with "configurations not found" on Dependabot PRs, which means the analyses didn't run on that commit, not that anything was found), while a failed check that isn't required leaves the PR unmerged with a warning in the workflow run. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
 
 ### Automated Version Bumps
 
@@ -331,6 +331,14 @@ and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
    1. The automated integration tests must pass.
 
    1. Once a pull request is accepted and all automated integration tests are passing, we will merge it for you.
+
+### Auto-Merge Queue for Maintainers
+
+Because `main` requires branches to be up to date before merging, merging one PR leaves other ready PRs behind `main`. For same-repo PRs (not forks and not dependency bot PRs), click **Enable auto-merge** before or after approval to join the FIFO queue once approved:
+
+- The **Update queued PRs** workflow (`.github/workflows/update-queued-prs.yaml`, `scripts/update_queued_prs`) automatically updates the branch of one approved, queued PR at a time after merges to `main`, keeping existing approvals and letting GitHub squash-merge once checks pass.
+- PRs with merge conflicts, unresolved review threads, failed required checks, or branch updates that touch `.github/workflows/` (which the GitHub App token cannot update) are skipped so they do not block PRs behind them; update those branches manually.
+- PRs without **Enable auto-merge** are left untouched and continue to work manually.
 
 ### Reporting Issues (!)
 
