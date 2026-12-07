@@ -1,5 +1,6 @@
 import * as $protobuf from "protobufjs";
 
+import { toStandaloneUint8Array } from "df/common/protos";
 import { JitAssertionResult } from "df/core/actions/assertion";
 import { JitOperationResult } from "df/core/actions/operation";
 import { JitTableResult } from "df/core/actions/table";
@@ -139,7 +140,7 @@ export function jitCompiler(rpcCallback: RpcCallback): IJitCompiler {
     compile: (request: Uint8Array) => {
       const requestMessage = dataform.JitCompilationRequest.decode(request);
       return jitCompile(requestMessage, rpcCallback).then((response) =>
-        dataform.JitCompilationResponse.encode(response).finish(),
+        toStandaloneUint8Array(dataform.JitCompilationResponse.encode(response).finish()),
       );
     },
   };

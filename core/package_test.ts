@@ -1,6 +1,9 @@
 import { expect } from "chai";
 import * as fs from "fs";
+import * as vm from "vm";
 
+import { decode64, encode64 } from "df/common/protos";
+import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
 
 const PACKAGED_MODULES: ReadonlyArray<{ name: string; dir: string }> = [
@@ -42,3 +45,113 @@ for (const pkg of PACKAGED_MODULES) {
     });
   });
 }
+
+suite("@dataform/core bare V8 runtime", () => {
+  const CORE_BUNDLE_PATH = "core/node_modules/@dataform/core/bundle.js";
+
+  function loadCoreInBareVm(projectFiles: Record<string, string>) {
+    const bundleSource = fs.readFileSync(CORE_BUNDLE_PATH, "utf8");
+    const sandbox: Record<string, unknown> = {};
+    const context = vm.createContext(sandbox);
+    sandbox.global = context;
+    sandbox.globalThis = context;
+
+    const executeInContext = (code: string, filename: string) => {
+      const mod = { exports: {} as any };
+      const fn = vm.compileFunction(code, ["exports", "require", "module"], {
+        filename,
+        parsingContext: context,
+      });
+      fn.call(mod.exports, mod.exports, sandboxRequire, mod);
+      return mod.exports;
+    };
+
+    const sandboxRequire = (id: string) => {
+      if (id === "@dataform/core") {
+        return coreExports;
+      }
+      if (Object.prototype.hasOwnProperty.call(projectFiles, id)) {
+        const compiled = coreExports.compiler(projectFiles[id], id);
+        return executeInContext(compiled, id);
+      }
+      throw new Error(`Cannot find module '${id}'`);
+    };
+
+    const coreExports = executeInContext(bundleSource, CORE_BUNDLE_PATH);
+    return { context, core: coreExports };
+  }
+
+  test("loads and compiles via Uint8Array and base64 IPC without TextDecoder or Node globals", () => {
+    const longUtf8Comment =
+      "zażółć gęślą jaźń — 日本語コメント — 🚀🎉 " + "0123456789abcdef".repeat(6);
+    const projectFiles: Record<string, string> = {
+      "workflow_settings.yaml": [
+        "defaultProject: test-project",
+        "defaultDataset: test_dataset",
+        "defaultLocation: US",
+      ].join("\n"),
+      "definitions/sample_utf8.sqlx": [
+        'config { type: "table", description: ' + JSON.stringify(longUtf8Comment) + " }",
+        `SELECT ${JSON.stringify(longUtf8Comment)} AS label`,
+      ].join("\n"),
+    };
+
+    const { context, core } = loadCoreInBareVm(projectFiles);
+
+    // Ensure the bare V8 context has no TextDecoder / Node globals, and that loading the
+    // bundle did not define a global TextDecoder in it.
+    expect(vm.runInContext("typeof TextDecoder", context)).to.equal("undefined");
+    expect(vm.runInContext("typeof Buffer", context)).to.equal("undefined");
+    expect(vm.runInContext("typeof process", context)).to.equal("undefined");
+
+    const request = dataform.CoreExecutionRequest.create({
+      compile: {
+        compileConfig: {
+          projectDir: "",
+          filePaths: Object.keys(projectFiles),
+          projectConfigOverride: {
+            vars: {
+              longUtf8Var: longUtf8Comment,
+            },
+          },
+        },
+      },
+    });
+
+    // Binary (Uint8Array) IPC path: construct request inside the VM realm so
+    // `instanceof Uint8Array` matches inside the isolated context.
+    const hostEncodedRequest = dataform.CoreExecutionRequest.encode(request).finish();
+    const vmUint8ArrayCtor = vm.runInContext("Uint8Array", context);
+    const vmRequest = new vmUint8ArrayCtor(hostEncodedRequest);
+
+    const binaryResponse = core.main(vmRequest);
+    expect(binaryResponse.byteOffset).to.equal(0);
+    expect(binaryResponse.byteLength).to.equal(binaryResponse.buffer.byteLength);
+
+    // Decode from the start of the backing ArrayBuffer (byteOffset 0) to verify
+    // standalone buffer layout for native callers.
+    const decodedBinary = dataform.CoreExecutionResponse.decode(
+      new Uint8Array(binaryResponse.buffer, 0, binaryResponse.byteLength),
+    );
+    expect(
+      decodedBinary.compile?.compiledGraph?.graphErrors?.compilationErrors ?? [],
+    ).to.deep.equal([]);
+    expect(decodedBinary.compile?.compiledGraph?.tables).to.have.lengthOf(1);
+    expect(decodedBinary.compile?.compiledGraph?.tables[0].actionDescriptor?.description).to.equal(
+      longUtf8Comment,
+    );
+    expect(decodedBinary.compile?.compiledGraph?.projectConfig?.vars?.longUtf8Var).to.equal(
+      longUtf8Comment,
+    );
+
+    // Base64 IPC path.
+    const base64Request = encode64(dataform.CoreExecutionRequest, request);
+    const base64Response = core.main(base64Request);
+    expect(base64Response).to.be.a("string");
+    const decodedBase64 = decode64(dataform.CoreExecutionResponse, base64Response);
+    expect(decodedBase64.compile?.compiledGraph?.tables).to.have.lengthOf(1);
+    expect(decodedBase64.compile?.compiledGraph?.tables[0].actionDescriptor?.description).to.equal(
+      longUtf8Comment,
+    );
+  });
+});
