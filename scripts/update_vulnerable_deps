@@ -334,12 +334,14 @@ def lockfile_fixes(locked_versions, row):
 
 
 def packages_fixed_by_open_prs(planned):
-    """Returns {package name: PR number} for the planned updates that an open
-    PR from this repo (a bot or a person) already fixes, to avoid proposing
+    """Returns {(package name, fix): PR number} for the planned updates that an
+    open PR from this repo (a bot or a person) already fixes, to avoid proposing
     the same update twice. A PR only counts if its lockfile fixes the package:
     one that just touches the lockfile, or is behind the base branch, must not
     hold back a security update."""
     fixed = {}
+    if not planned:  # Nothing to update: no need to list PRs or fetch lockfiles.
+        return fixed
     try:
         prs, _ = get_json("https://api.github.com/repos/%s/pulls?state=open&per_page=100"
                           % GITHUB_REPO, github=True)
@@ -359,8 +361,11 @@ def packages_fixed_by_open_prs(planned):
             log("WARNING: could not read the lockfile of PR #%d: %s" % (pr["number"], e))
             continue
         for r in planned:
-            if r["name"] not in fixed and lockfile_fixes(head.get(r["name"], set()), r):
-                fixed[r["name"]] = pr["number"]
+            # Keyed by fix, not name: a package can have rows on several major
+            # lines, and a PR may fix only one of them.
+            key = (r["name"], r["fix"])
+            if key not in fixed and lockfile_fixes(head.get(r["name"], set()), r):
+                fixed[key] = pr["number"]
     return fixed
 
 
@@ -509,8 +514,9 @@ def main():
     work = tempfile.mkdtemp()
     for r in planned:
         name, fix = r["name"], r["fix"]
-        if name in in_prs:
-            in_other_prs.append(dict(r, reason="fixed in PR #%d" % in_prs[name]))
+        key = (name, fix)
+        if key in in_prs:
+            in_other_prs.append(dict(r, reason="fixed in PR #%d" % in_prs[key]))
             continue
         _, entries = read_overrides()
         scoped = [key for key in entries if ">" in key and

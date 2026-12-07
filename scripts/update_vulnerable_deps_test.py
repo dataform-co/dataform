@@ -455,7 +455,19 @@ class FixedByOpenPrsTests(unittest.TestCase):
                      "sha13": {"glob": {"14.0.3"}, "terser": {"5.51.3"}, "ws": {"8.0.0"}}}
         planned = [planned_row(), planned_row("terser", "5.51.3", ("5.39.0",)),
                    planned_row("ws", "8.0.1", ("8.0.0",))]
-        self.assertEqual(self.run_fixed(prs, lockfiles, planned), {"glob": 12, "terser": 13})
+        self.assertEqual(self.run_fixed(prs, lockfiles, planned),
+                         {("glob", "14.0.6"): 12, ("terser", "5.51.3"): 13})
+
+    def test_pr_that_fixes_one_major_line_only_holds_back_that_line(self):
+        prs = [open_pr(12, "dependabot/npm_and_yarn/glob")]
+        lockfiles = {"sha12": {"glob": {"8.0.3", "14.0.6"}}}  # 8.0.3 still vulnerable.
+        planned = [planned_row(fix="8.0.4", vulnerable=("8.0.3",)), planned_row()]
+        self.assertEqual(self.run_fixed(prs, lockfiles, planned), {("glob", "14.0.6"): 12})
+
+    def test_nothing_planned_skips_the_github_api(self):
+        with mock.patch.object(tool, "get_json") as get_json:
+            self.assertEqual(tool.packages_fixed_by_open_prs([]), {})
+        get_json.assert_not_called()
 
     def test_feature_pr_behind_main_does_not_hold_back(self):
         # The case that held back glob: a feature PR whose lockfile differs
@@ -603,6 +615,43 @@ class MainAndSummaryTests(unittest.TestCase):
         self.assertNotIn("| `beta` | 2.0.0 | 3.0.0", summary)
         self.assertIn("| `beta` | 2.0.0 | 2.0.5 |", summary)
         self.assertIn("locked version is still below the fixed version 2.0.5 (2.0.3 locked)", summary)
+
+    def test_main_skips_only_the_major_line_fixed_in_another_pr(self):
+        with open(tool.LOCKFILE, "w") as f:
+            f.write(make_lockfile({"glob": {"8.0.3", "14.0.3"}}))
+        planned = [
+            {"name": "glob", "fix": "8.0.4", "from": "8.0.3", "vulnerable": {"8.0.3"},
+             "ids": ["GHSA-aaaa"]},
+            {"name": "glob", "fix": "14.0.6", "from": "14.0.3", "vulnerable": {"14.0.3"},
+             "ids": ["GHSA-bbbb"]},
+        ]
+        applied = []
+
+        def fake_apply(name, fix):
+            applied.append((name, fix))
+            with open(tool.LOCKFILE, "w") as f:
+                f.write(make_lockfile({"glob": {"8.0.4", "14.0.3"}}))
+
+        old_date = tool.datetime.datetime(2025, 1, 1, tzinfo=tool.datetime.timezone.utc)
+        summary_path = os.path.join(self.tmp, "summary.md")
+        with mock.patch.object(sys, "argv", ["update_vulnerable_deps", "--summary", summary_path]), \
+                mock.patch.object(tool, "advisory_fixes", return_value=({}, [])), \
+                mock.patch.object(tool, "plan_updates", return_value=(planned, [])), \
+                mock.patch.object(tool, "packages_fixed_by_open_prs",
+                                  return_value={("glob", "14.0.6"): 12}), \
+                mock.patch.object(tool, "apply_fix", side_effect=fake_apply), \
+                mock.patch.object(tool, "published", return_value=old_date), \
+                mock.patch.object(sys, "stdout", new_callable=io.StringIO), \
+                mock.patch.object(sys, "stderr", new_callable=io.StringIO):
+            tool.main()
+
+        with open(summary_path) as f:
+            summary = f.read()
+
+        self.assertEqual(applied, [("glob", "8.0.4")])
+        self.assertIn("| `glob` | 8.0.3 | 8.0.4 |", summary)
+        self.assertEqual(summary.count("fixed in PR #12"), 1)
+        self.assertIn("### Fixed in other PRs", summary)
 
 
 if __name__ == "__main__":
