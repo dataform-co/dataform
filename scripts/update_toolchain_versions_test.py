@@ -323,9 +323,10 @@ class BazelFileListsTest(unittest.TestCase):
         # The reverse direction of test_image_files_exist_and_match_bazelversion:
         # a new Cloud Build config with the image must be added to the lists.
         using = set()
-        for directory, _, names in os.walk(self.ROOT):
-            if any(part in directory for part in ("/.git", "/node_modules", "/bazel-")):
-                continue
+        for directory, dirs, names in os.walk(self.ROOT):
+            # Prune in place so os.walk doesn't descend into these at all.
+            dirs[:] = [d for d in dirs
+                       if d not in (".git", "node_modules") and not d.startswith("bazel-")]
             for name in names:
                 if name.endswith((".yaml", ".yml", ".py")):
                     path = os.path.join(directory, name)
