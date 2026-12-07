@@ -66,6 +66,145 @@ IF ARRAY_LENGTH(dataform_invalid_removed_columns) > 0 THEN
   );
 END IF;
 
+IF EXISTS (SELECT 1 FROM UNNEST(dataform_columns_type_candidates) WHERE STRPOS(old_data_type, 'STRUCT<') > 0 OR STRPOS(new_data_type, 'STRUCT<') > 0) OR EXISTS (SELECT 1 FROM UNNEST(dataform_columns_added) WHERE STRPOS(data_type, 'STRUCT<') > 0) THEN
+  CREATE TEMP FUNCTION dataform_quote_data_type(
+    root_path STRING,
+    raw_type STRING,
+    field_entries ARRAY<STRUCT<field_path STRING, data_type STRING>>
+  )
+  RETURNS STRING
+  LANGUAGE js AS r"""
+const stripTicks = (s) =>
+  s.length >= 2 && s[0] === "`" && s[s.length - 1] === "`" ? s.slice(1, -1) : s;
+const normalizePath = (p) => p.split(".").map(stripTicks).join(".");
+const root = normalizePath(root_path);
+const childrenByParent = Object.create(null);
+for (const entry of field_entries || []) {
+  const normPath = normalizePath(entry.field_path);
+  if (normPath === root) continue;
+  const lastDot = normPath.lastIndexOf(".");
+  if (lastDot === -1) continue;
+  const parent = normPath.slice(0, lastDot);
+  const name = normPath.slice(lastDot + 1);
+  if (!childrenByParent[parent]) childrenByParent[parent] = [];
+  childrenByParent[parent].push({ name, path: normPath, rawType: entry.data_type });
+}
+function matchFields(inner, pos, remaining) {
+  if (remaining.length === 0) {
+    return pos === inner.length ? [] : null;
+  }
+  for (let i = 0; i < remaining.length; i++) {
+    const child = remaining[i];
+    const variants = [child.name + " " + child.rawType, "`" + child.name + "` " + child.rawType];
+    for (const variant of variants) {
+      if (!inner.startsWith(variant, pos)) continue;
+      let nextPos = pos + variant.length;
+      if (remaining.length > 1) {
+        if (!inner.startsWith(", ", nextPos)) continue;
+        nextPos += 2;
+      } else if (nextPos !== inner.length) {
+        continue;
+      }
+      const rest = remaining.slice(0, i).concat(remaining.slice(i + 1));
+      const tail = matchFields(inner, nextPos, rest);
+      if (tail !== null) {
+        return [child].concat(tail);
+      }
+    }
+  }
+  return null;
+}
+function formatType(path, typeStr) {
+  if (typeStr.startsWith("ARRAY<") && typeStr.endsWith(">")) {
+    return "ARRAY<" + formatType(path, typeStr.slice(6, -1)) + ">";
+  }
+  if (typeStr.startsWith("STRUCT<") && typeStr.endsWith(">")) {
+    const children = childrenByParent[path];
+    if (!children || children.length === 0) {
+      return typeStr;
+    }
+    const ordered = matchFields(typeStr.slice(7, -1), 0, children);
+    if (ordered === null) {
+      throw new Error("Failed to parse STRUCT data_type for " + path + ": " + typeStr);
+    }
+    return (
+      "STRUCT<" +
+      ordered.map((c) => "`" + c.name + "` " + formatType(c.path, c.rawType)).join(", ") +
+      ">"
+    );
+  }
+  return typeStr;
+}
+return formatType(root, raw_type);
+""";
+  IF EXISTS (SELECT 1 FROM UNNEST(dataform_columns_added) WHERE STRPOS(data_type, 'STRUCT<') > 0) THEN
+    SET dataform_columns_added = (
+      WITH new_fp AS (
+        SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+        FROM `project-id.dataset-id.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS`
+        WHERE table_name = 'incremental_on_schema_change_df_temp_test_uuid_empty'
+        GROUP BY column_name
+      )
+      SELECT IFNULL(
+        ARRAY_AGG(
+          STRUCT(
+            col.column_name,
+            IF(
+              STRPOS(col.data_type, 'STRUCT<') > 0,
+              dataform_quote_data_type(col.column_name, col.data_type, new_fp.entries),
+              col.data_type
+            ) AS data_type
+          )
+        ),
+        []
+      )
+      FROM UNNEST(dataform_columns_added) AS col
+      LEFT JOIN new_fp
+        ON new_fp.column_name = col.column_name
+    );
+  END IF;
+  IF EXISTS (SELECT 1 FROM UNNEST(dataform_columns_type_candidates) WHERE STRPOS(old_data_type, 'STRUCT<') > 0 OR STRPOS(new_data_type, 'STRUCT<') > 0) THEN
+    SET dataform_columns_type_candidates = (
+      WITH old_fp AS (
+        SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+        FROM `project-id.dataset-id.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS`
+        WHERE table_name = 'incremental_on_schema_change'
+        GROUP BY column_name
+      ),
+      new_fp AS (
+        SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+        FROM `project-id.dataset-id.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS`
+        WHERE table_name = 'incremental_on_schema_change_df_temp_test_uuid_empty'
+        GROUP BY column_name
+      )
+      SELECT IFNULL(
+        ARRAY_AGG(
+          STRUCT(
+            col.column_name,
+            IF(
+              STRPOS(col.old_data_type, 'STRUCT<') > 0,
+              dataform_quote_data_type(col.column_name, col.old_data_type, old_fp.entries),
+              col.old_data_type
+            ) AS old_data_type,
+            IF(
+              STRPOS(col.new_data_type, 'STRUCT<') > 0,
+              dataform_quote_data_type(col.column_name, col.new_data_type, new_fp.entries),
+              col.new_data_type
+            ) AS new_data_type
+          )
+        ),
+        []
+      )
+      FROM UNNEST(dataform_columns_type_candidates) AS col
+      LEFT JOIN old_fp
+        ON old_fp.column_name = col.column_name
+      LEFT JOIN new_fp
+        ON new_fp.column_name = col.column_name
+    );
+  END IF;
+  DROP FUNCTION IF EXISTS dataform_quote_data_type;
+END IF;
+
 IF ARRAY_LENGTH(dataform_columns_type_candidates) > 0 THEN
   FOR dataform_col IN (
     SELECT column_name, old_data_type, new_data_type

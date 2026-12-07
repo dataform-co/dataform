@@ -217,7 +217,7 @@ ${query}
         };
 
         const initialRun = await writeAndRun(
-          "SELECT 1 AS id, 10 AS `my-val`, 'keep' AS drop_me, STRUCT(1 AS sub_a, 'v1' AS `order`) AS s",
+          "SELECT 1 AS id, 10 AS `my-val`, 'keep' AS drop_me, STRUCT(1 AS `sub-a`, 'v1' AS `order`, 2 AS `a<b`, 3 AS `a>b`, 'sp' AS `my field`, 'kw' AS `foo int64`) AS s",
         );
         expect(
           initialRun.exitCode,
@@ -226,60 +226,71 @@ ${query}
 
         // Drop + incompatible type change must fail without dropping drop_me.
         const invalidRun = await writeAndRun(
-          "SELECT 1 AS id, 'not_int' AS `my-val`, STRUCT(1 AS sub_a, 'v2' AS `order`) AS s",
+          "SELECT 1 AS id, 'not_int' AS `my-val`, STRUCT(1 AS `sub-a`, 'v2' AS `order`, 2 AS `a<b`, 3 AS `a>b`, 'sp' AS `my field`, 'kw' AS `foo int64`) AS s",
         );
         expect(invalidRun.exitCode).equals(1);
         expect(await getColumnTypes(tableName)).deep.equals({
           id: "INT64",
           "my-val": "INT64",
           drop_me: "STRING",
-          s: "STRUCT<sub_a INT64, `order` STRING>",
+          s: "STRUCT<sub-a INT64, `order` STRING, a<b INT64, a>b INT64, my field STRING, foo int64 STRING>",
         });
 
-        // Combined uniqueKey widening, quoted column widening, nested STRUCT widening (with a
-        // reserved-word subfield), drop, and add.
+        // Combined uniqueKey widening, quoted column widening, nested STRUCT widening with
+        // flexible subfield names (hyphens, spaces, <, >, reserved words, keywords), drop, and
+        // ADD COLUMN for new STRUCT and ARRAY<STRUCT> columns with flexible subfield names.
         const syncRun = await writeAndRun(
-          "SELECT NUMERIC '1' AS id, 12.5 AS `my-val`, STRUCT(NUMERIC '2.5' AS sub_a, 'v2' AS `order`) AS s, 'new' AS added",
+          "SELECT NUMERIC '1' AS id, 12.5 AS `my-val`, STRUCT(NUMERIC '2.5' AS `sub-a`, 'v2' AS `order`, 2.5 AS `a<b`, 3 AS `a>b`, 'sp2' AS `my field`, 'kw2' AS `foo int64`) AS s, STRUCT('x' AS `new-sub`, 'y' AS `new field`) AS added_struct, [STRUCT(1 AS `arr-sub`, 'z' AS `a<b`)] AS added_arr",
         );
         expect(syncRun.exitCode, `stdout:\n${syncRun.stdout}\nstderr:\n${syncRun.stderr}`).equals(
           0,
         );
-        expect(await getColumnTypes(tableName)).deep.equals({
+        const expectedSyncedTypes = {
           id: "NUMERIC",
           "my-val": "FLOAT64",
-          s: "STRUCT<sub_a NUMERIC, `order` STRING>",
-          added: "STRING",
-        });
+          s: "STRUCT<sub-a NUMERIC, `order` STRING, a<b FLOAT64, a>b INT64, my field STRING, foo int64 STRING>",
+          added_struct: "STRUCT<new-sub STRING, new field STRING>",
+          added_arr: "ARRAY<STRUCT<arr-sub INT64, a<b STRING>>",
+        };
+        expect(await getColumnTypes(tableName)).deep.equals(expectedSyncedTypes);
 
         const { rows } = await dbadapter.execute(
-          `SELECT CAST(id AS STRING) AS id, \`my-val\` AS my_val, CAST(s.sub_a AS STRING) AS sub_a, s.\`order\` AS ord, added FROM \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.${tableName}\``,
+          `SELECT CAST(id AS STRING) AS id, \`my-val\` AS my_val, CAST(s.\`sub-a\` AS STRING) AS sub_a, s.\`order\` AS ord, s.\`a<b\` AS lt, s.\`a>b\` AS gt, s.\`my field\` AS mf, s.\`foo int64\` AS kw, added_struct.\`new-sub\` AS new_sub, added_struct.\`new field\` AS new_field, added_arr[OFFSET(0)].\`arr-sub\` AS arr_sub, added_arr[OFFSET(0)].\`a<b\` AS arr_lt FROM \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.${tableName}\``,
           { bigquery: { location: INTEGRATION_TEST_LOCATION } },
         );
         expect(rows).deep.equals([
-          { id: "1", my_val: 12.5, sub_a: "2.5", ord: "v2", added: "new" },
+          {
+            id: "1",
+            my_val: 12.5,
+            sub_a: "2.5",
+            ord: "v2",
+            lt: 2.5,
+            gt: 3,
+            mf: "sp2",
+            kw: "kw2",
+            new_sub: "x",
+            new_field: "y",
+            arr_sub: 1,
+            arr_lt: "z",
+          },
         ]);
 
-        // Merging narrower types (including uniqueKey and nested STRUCT subfield) succeeds and
-        // preserves the wider target column types.
+        // Merging narrower types (including uniqueKey and flexible nested STRUCT subfields)
+        // succeeds and preserves the wider target column types.
         const narrowSyncRun = await writeAndRun(
-          "SELECT 1 AS id, 20 AS `my-val`, STRUCT(4 AS sub_a, 'v3' AS `order`) AS s, 'kept' AS added",
+          "SELECT 1 AS id, 20 AS `my-val`, STRUCT(4 AS `sub-a`, 'v3' AS `order`, 5 AS `a<b`, 6 AS `a>b`, 'sp3' AS `my field`, 'kw3' AS `foo int64`) AS s, STRUCT('x2' AS `new-sub`, 'y2' AS `new field`) AS added_struct, [STRUCT(2 AS `arr-sub`, 'z2' AS `a<b`)] AS added_arr",
         );
         expect(
           narrowSyncRun.exitCode,
           `stdout:\n${narrowSyncRun.stdout}\nstderr:\n${narrowSyncRun.stderr}`,
         ).equals(0);
-        expect(await getColumnTypes(tableName)).deep.equals({
-          id: "NUMERIC",
-          "my-val": "FLOAT64",
-          s: "STRUCT<sub_a NUMERIC, `order` STRING>",
-          added: "STRING",
-        });
+        expect(await getColumnTypes(tableName)).deep.equals(expectedSyncedTypes);
         const { rows: rowsAfterNarrow } = await dbadapter.execute(
-          `SELECT CAST(id AS STRING) AS id, \`my-val\` AS my_val, CAST(s.sub_a AS STRING) AS sub_a, s.\`order\` AS ord, added FROM \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.${tableName}\``,
+          `SELECT CAST(id AS STRING) AS id, \`my-val\` AS my_val, CAST(s.\`sub-a\` AS STRING) AS sub_a, s.\`order\` AS ord, s.\`a<b\` AS lt, added_struct.\`new-sub\` AS new_sub FROM \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.${tableName}\``,
           { bigquery: { location: INTEGRATION_TEST_LOCATION } },
         );
         expect(rowsAfterNarrow).deep.equals([
-          { id: "1", my_val: 20, sub_a: "4", ord: "v3", added: "kept" },
+          { id: "1", my_val: 20, sub_a: "4", ord: "v3", lt: 5, new_sub: "x2" },
         ]);
       },
     );
@@ -353,7 +364,7 @@ ${query}
         };
 
         const initialRun = await writeAndRun(
-          "SELECT 1 AS id, NUMERIC '10' AS amount, STRUCT(1 AS a, NUMERIC '2' AS b) AS s",
+          "SELECT 1 AS id, NUMERIC '10' AS amount, STRUCT(1 AS `sub-a`, NUMERIC '2' AS `sub-b`) AS s",
         );
         expect(
           initialRun.exitCode,
@@ -362,7 +373,7 @@ ${query}
 
         // Widening id alongside narrowing amount reports only id in changed column types.
         const widenResult = await writeAndRun(
-          "SELECT NUMERIC '2' AS id, 20 AS amount, STRUCT(1 AS a, NUMERIC '2' AS b) AS s",
+          "SELECT NUMERIC '2' AS id, 20 AS amount, STRUCT(1 AS `sub-a`, NUMERIC '2' AS `sub-b`) AS s",
         );
         expect(widenResult.exitCode).equals(1);
         expect(widenResult.stderr).to.include(
@@ -370,9 +381,9 @@ ${query}
         );
         expect(widenResult.stderr).to.include('changed column types: [("id", "INT64", "NUMERIC")]');
 
-        // Narrowing scalar and nested STRUCT fields succeeds without changing the table schema.
+        // Narrowing scalar and flexible nested STRUCT fields succeeds without changing the table schema.
         const narrowResult = await writeAndRun(
-          "SELECT 2 AS id, 20 AS amount, STRUCT(2 AS a, 3 AS b) AS s",
+          "SELECT 2 AS id, 20 AS amount, STRUCT(2 AS `sub-a`, 3 AS `sub-b`) AS s",
         );
         expect(
           narrowResult.exitCode,
@@ -381,11 +392,11 @@ ${query}
         expect(await getColumnTypes(tableName)).deep.equals({
           id: "INT64",
           amount: "NUMERIC",
-          s: "STRUCT<a INT64, b NUMERIC>",
+          s: "STRUCT<sub-a INT64, sub-b NUMERIC>",
         });
 
         const incompatibleResult = await writeAndRun(
-          "SELECT 'bad' AS id, NUMERIC '10' AS amount, STRUCT(1 AS a, NUMERIC '2' AS b) AS s",
+          "SELECT 'bad' AS id, NUMERIC '10' AS amount, STRUCT(1 AS `sub-a`, NUMERIC '2' AS `sub-b`) AS s",
         );
         expect(incompatibleResult.exitCode).equals(1);
         expect(incompatibleResult.stderr).to.include(
@@ -393,7 +404,7 @@ ${query}
         );
 
         const structWidenResult = await writeAndRun(
-          "SELECT 3 AS id, NUMERIC '10' AS amount, STRUCT(NUMERIC '1.5' AS a, NUMERIC '2' AS b) AS s",
+          "SELECT 3 AS id, NUMERIC '10' AS amount, STRUCT(NUMERIC '1.5' AS `sub-a`, NUMERIC '2' AS `sub-b`) AS s",
         );
         expect(structWidenResult.exitCode).equals(1);
         expect(structWidenResult.stderr).to.include(
@@ -401,7 +412,7 @@ ${query}
         );
 
         const { rows } = await dbadapter.execute(
-          `SELECT id, CAST(amount AS STRING) AS amount, s.a AS sa, CAST(s.b AS STRING) AS sb FROM \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.${tableName}\` ORDER BY id`,
+          `SELECT id, CAST(amount AS STRING) AS amount, s.\`sub-a\` AS sa, CAST(s.\`sub-b\` AS STRING) AS sb FROM \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.${tableName}\` ORDER BY id`,
           { bigquery: { location: INTEGRATION_TEST_LOCATION } },
         );
         expect(rows).deep.equals([

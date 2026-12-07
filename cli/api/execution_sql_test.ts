@@ -1,7 +1,8 @@
 import { expect } from "chai";
 import * as fs from "fs-extra";
+import * as vm from "vm";
 
-import { ExecutionSql } from "df/cli/api/dbadapters/execution_sql";
+import { ExecutionSql, QUOTE_STRUCT_DATA_TYPE_JS } from "df/cli/api/dbadapters/execution_sql";
 import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
 
@@ -393,9 +394,13 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
         )
         .build()[0].statement;
 
+      const quoteUdfIdx = sql.indexOf("CREATE TEMP FUNCTION dataform_quote_data_type");
+      const dropUdfIdx = sql.indexOf("DROP FUNCTION IF EXISTS dataform_quote_data_type;");
       const reverseAlterIdx = sql.indexOf(emptyAlterLiteral);
       const stagingIdx = sql.indexOf("CREATE OR REPLACE TEMP TABLE `staging_table_temp_test_uuid`");
-      expect(reverseAlterIdx).to.be.greaterThan(-1);
+      expect(quoteUdfIdx).to.be.greaterThan(-1);
+      expect(dropUdfIdx).to.be.greaterThan(quoteUdfIdx);
+      expect(reverseAlterIdx).to.be.greaterThan(dropUdfIdx);
       expect(stagingIdx).to.be.greaterThan(reverseAlterIdx);
       expect(sql).to.not.include("ALTER COLUMN IF EXISTS");
 
@@ -548,6 +553,10 @@ suite("ExecutionSql target identifiers", () => {
         "`p\\`r.d\\\\s.INFORMATION_SCHEMA.COLUMNS`",
       ],
       [
+        "`project-id.dataset-id.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS`",
+        "`p\\`r.d\\\\s.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS`",
+      ],
+      [
         "'incremental_on_schema_change_df_temp_test_uuid_empty'",
         "'a`b\"c\\'d\\\\_df_temp_test_uuid_empty'",
       ],
@@ -651,7 +660,7 @@ suite("ExecutionSql default uniqueIdGenerator", () => {
     const emptyTempMatches = sql.match(/tbl_df_temp_[0-9a-f]{16}_empty/g);
     const stagingMatches = sql.match(/`staging_table_temp_[0-9a-f]{16}`/g);
 
-    expect(emptyTempMatches).to.have.lengthOf(7);
+    expect(emptyTempMatches).to.have.lengthOf(9);
     expect(new Set(emptyTempMatches).size).to.equal(1);
     expect(stagingMatches).to.have.lengthOf(4);
     expect(new Set(stagingMatches).size).to.equal(1);
@@ -675,5 +684,77 @@ suite("ExecutionSql default uniqueIdGenerator", () => {
     expect(firstId).to.match(/^[0-9a-f]{16}$/);
     expect(secondId).to.match(/^[0-9a-f]{16}$/);
     expect(firstId).to.not.equal(secondId);
+  });
+});
+
+suite("QUOTE_STRUCT_DATA_TYPE_JS", () => {
+  const quoteDataType = (
+    rootPath: string,
+    rawType: string,
+    fieldEntries: Array<{ field_path: string; data_type: string }> | null,
+  ): string =>
+    vm.runInNewContext(`(() => {\n${QUOTE_STRUCT_DATA_TYPE_JS}\n})()`, {
+      root_path: rootPath,
+      raw_type: rawType,
+      field_entries: fieldEntries,
+    }) as string;
+
+  test("re-quotes flexible and reserved subfield names in exact raw_type order even when field_entries are shuffled", () => {
+    const rawType =
+      "STRUCT<sub-a INT64, my field STRING, a<b INT64, a>b INT64, `order` STRING, foo int64 STRING>";
+    const shuffledEntries = [
+      { field_path: "s.foo int64", data_type: "STRING" },
+      { field_path: "s.order", data_type: "STRING" },
+      { field_path: "s", data_type: rawType },
+      { field_path: "s.a>b", data_type: "INT64" },
+      { field_path: "s.a<b", data_type: "INT64" },
+      { field_path: "s.my field", data_type: "STRING" },
+      { field_path: "s.sub-a", data_type: "INT64" },
+    ];
+    expect(quoteDataType("s", rawType, shuffledEntries)).to.equal(
+      "STRUCT<`sub-a` INT64, `my field` STRING, `a<b` INT64, `a>b` INT64, `order` STRING, `foo int64` STRING>",
+    );
+  });
+
+  test("re-quotes nested STRUCTs, ARRAY<STRUCT<...>>, parameterized types, and arbitrary scalar types", () => {
+    const innerType = "STRUCT<z-1 NUMERIC(10, 2), a 2 RANGE<DATE>, fut FUTURE_TYPE>";
+    const rawType = `ARRAY<STRUCT<outer-f ${innerType}, arr-f ARRAY<STRUCT<k>v STRING(5)>>>>`;
+    const entries = [
+      { field_path: "col.outer-f.fut", data_type: "FUTURE_TYPE" },
+      { field_path: "col.outer-f.a 2", data_type: "RANGE<DATE>" },
+      { field_path: "col.outer-f.z-1", data_type: "NUMERIC(10, 2)" },
+      { field_path: "col.outer-f", data_type: innerType },
+      { field_path: "col.arr-f.k>v", data_type: "STRING(5)" },
+      { field_path: "col.arr-f", data_type: "ARRAY<STRUCT<k>v STRING(5)>>" },
+      { field_path: "col", data_type: rawType },
+    ];
+    expect(quoteDataType("col", rawType, entries)).to.equal(
+      "ARRAY<STRUCT<`outer-f` STRUCT<`z-1` NUMERIC(10, 2), `a 2` RANGE<DATE>, `fut` FUTURE_TYPE>, `arr-f` ARRAY<STRUCT<`k>v` STRING(5)>>>>",
+    );
+  });
+
+  test("handles backticked path segments, prototype property names, and backtracking on ambiguous angle-bracket names", () => {
+    expect(
+      quoteDataType("`order`", "STRUCT<constructor INT64, toString STRING>", [
+        { field_path: "`order`.toString", data_type: "STRING" },
+        { field_path: "`order`.constructor", data_type: "INT64" },
+      ]),
+    ).to.equal("STRUCT<`constructor` INT64, `toString` STRING>");
+
+    const ambiguousType = "STRUCT<a STRUCT<x INT64> INT64, a STRUCT<x INT64>>";
+    expect(
+      quoteDataType("s", ambiguousType, [
+        { field_path: "s.a", data_type: "STRUCT<x INT64>" },
+        { field_path: "s.a.x", data_type: "INT64" },
+        { field_path: "s.a STRUCT<x INT64>", data_type: "INT64" },
+      ]),
+    ).to.equal("STRUCT<`a STRUCT<x INT64>` INT64, `a` STRUCT<`x` INT64>>");
+  });
+
+  test("returns scalar types unchanged and throws on mismatched field_entries", () => {
+    expect(quoteDataType("id", "INT64", null)).to.equal("INT64");
+    expect(() =>
+      quoteDataType("s", "STRUCT<a INT64, b STRING>", [{ field_path: "s.a", data_type: "INT64" }]),
+    ).to.throw("Failed to parse STRUCT data_type");
   });
 });

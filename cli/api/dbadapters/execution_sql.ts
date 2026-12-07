@@ -19,6 +19,77 @@ const QUOTED_TOP_LEVEL_COLUMN_REGEX = /^`([^`]+)`(?:\s*\.\s*(?:`[^`]+`|[A-Za-z_]
 const UNQUOTED_TOP_LEVEL_COLUMN_REGEX =
   /^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_]*))*$/;
 
+/**
+ * JavaScript body for the temporary BigQuery UDF `dataform_quote_data_type(root_path, raw_type,
+ * field_entries)`. Re-quotes every STRUCT subfield name in backticks using exact field paths from
+ * `INFORMATION_SCHEMA.COLUMN_FIELD_PATHS` (dots and backticks are disallowed in BigQuery column
+ * names) while preserving field order from `INFORMATION_SCHEMA.COLUMNS.data_type`.
+ *
+ * @internal
+ */
+export const QUOTE_STRUCT_DATA_TYPE_JS = `const stripTicks = (s) =>
+  s.length >= 2 && s[0] === "\`" && s[s.length - 1] === "\`" ? s.slice(1, -1) : s;
+const normalizePath = (p) => p.split(".").map(stripTicks).join(".");
+const root = normalizePath(root_path);
+const childrenByParent = Object.create(null);
+for (const entry of field_entries || []) {
+  const normPath = normalizePath(entry.field_path);
+  if (normPath === root) continue;
+  const lastDot = normPath.lastIndexOf(".");
+  if (lastDot === -1) continue;
+  const parent = normPath.slice(0, lastDot);
+  const name = normPath.slice(lastDot + 1);
+  if (!childrenByParent[parent]) childrenByParent[parent] = [];
+  childrenByParent[parent].push({ name, path: normPath, rawType: entry.data_type });
+}
+function matchFields(inner, pos, remaining) {
+  if (remaining.length === 0) {
+    return pos === inner.length ? [] : null;
+  }
+  for (let i = 0; i < remaining.length; i++) {
+    const child = remaining[i];
+    const variants = [child.name + " " + child.rawType, "\`" + child.name + "\` " + child.rawType];
+    for (const variant of variants) {
+      if (!inner.startsWith(variant, pos)) continue;
+      let nextPos = pos + variant.length;
+      if (remaining.length > 1) {
+        if (!inner.startsWith(", ", nextPos)) continue;
+        nextPos += 2;
+      } else if (nextPos !== inner.length) {
+        continue;
+      }
+      const rest = remaining.slice(0, i).concat(remaining.slice(i + 1));
+      const tail = matchFields(inner, nextPos, rest);
+      if (tail !== null) {
+        return [child].concat(tail);
+      }
+    }
+  }
+  return null;
+}
+function formatType(path, typeStr) {
+  if (typeStr.startsWith("ARRAY<") && typeStr.endsWith(">")) {
+    return "ARRAY<" + formatType(path, typeStr.slice(6, -1)) + ">";
+  }
+  if (typeStr.startsWith("STRUCT<") && typeStr.endsWith(">")) {
+    const children = childrenByParent[path];
+    if (!children || children.length === 0) {
+      return typeStr;
+    }
+    const ordered = matchFields(typeStr.slice(7, -1), 0, children);
+    if (ordered === null) {
+      throw new Error("Failed to parse STRUCT data_type for " + path + ": " + typeStr);
+    }
+    return (
+      "STRUCT<" +
+      ordered.map((c) => "\`" + c.name + "\` " + formatType(c.path, c.rawType)).join(", ") +
+      ">"
+    );
+  }
+  return typeStr;
+}
+return formatType(root, raw_type);`;
+
 function generateDefaultUniqueId(): string {
   return crypto.randomBytes(8).toString("hex");
 }
@@ -410,9 +481,16 @@ SET dataform_columns_type_candidates = (
     return quoteIdentifierPath(`${target.database}.${target.schema}.INFORMATION_SCHEMA.COLUMNS`);
   }
 
+  private informationSchemaColumnFieldPaths(target: dataform.ITarget): string {
+    return quoteIdentifierPath(
+      `${target.database}.${target.schema}.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS`,
+    );
+  }
+
   private validateSchemaChangeStrategySql(
     table: dataform.ITable,
     qualifiedTargetTableName: string,
+    emptyTempTableTarget: dataform.ITarget,
     emptyTempTableName: string,
   ): string {
     const onSchemaChange = table.onSchemaChange || dataform.OnSchemaChange.IGNORE;
@@ -422,6 +500,8 @@ SET dataform_columns_type_candidates = (
     switch (onSchemaChange) {
       case dataform.OnSchemaChange.FAIL:
         sql += `
+${this.quoteStructDataTypesSql(table.target, emptyTempTableTarget, false)}
+
 ${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
 IF ARRAY_LENGTH(dataform_columns_added) > 0 OR ARRAY_LENGTH(dataform_columns_removed) > 0 OR ARRAY_LENGTH(dataform_columns_type_changed) > 0 THEN
@@ -442,6 +522,8 @@ IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
   );
 END IF;
 
+${this.quoteStructDataTypesSql(table.target, emptyTempTableTarget, true)}
+
 ${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
 ${this.validateColumnTypeChangesSql(emptyTempTableName)}`;
@@ -459,6 +541,8 @@ IF ARRAY_LENGTH(dataform_invalid_removed_columns) > 0 THEN
     dataform_invalid_removed_columns
   );
 END IF;
+
+${this.quoteStructDataTypesSql(table.target, emptyTempTableTarget, true)}
 
 ${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
@@ -519,6 +603,116 @@ ${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
       return trimmed.toLowerCase();
     });
     return Array.from(new Set(normalized));
+  }
+
+  private quoteStructDataTypesSql(
+    target: dataform.ITarget,
+    emptyTempTableTarget: dataform.ITarget,
+    includeAdded: boolean,
+  ): string {
+    const hasStructCandidates =
+      "EXISTS (SELECT 1 FROM UNNEST(dataform_columns_type_candidates) WHERE STRPOS(old_data_type, 'STRUCT<') > 0 OR STRPOS(new_data_type, 'STRUCT<') > 0)";
+    const hasStructAdded =
+      "EXISTS (SELECT 1 FROM UNNEST(dataform_columns_added) WHERE STRPOS(data_type, 'STRUCT<') > 0)";
+    const outerCondition = includeAdded
+      ? `${hasStructCandidates} OR ${hasStructAdded}`
+      : hasStructCandidates;
+    const targetFieldPaths = this.informationSchemaColumnFieldPaths(target);
+    const emptyFieldPaths = this.informationSchemaColumnFieldPaths(emptyTempTableTarget);
+    const targetTableName = this.CompilationSql.sqlString(target.name);
+    const emptyTableName = this.CompilationSql.sqlString(emptyTempTableTarget.name);
+
+    const quoteCandidatesSql = `SET dataform_columns_type_candidates = (
+  WITH old_fp AS (
+    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+    FROM ${targetFieldPaths}
+    WHERE table_name = ${targetTableName}
+    GROUP BY column_name
+  ),
+  new_fp AS (
+    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+    FROM ${emptyFieldPaths}
+    WHERE table_name = ${emptyTableName}
+    GROUP BY column_name
+  )
+  SELECT IFNULL(
+    ARRAY_AGG(
+      STRUCT(
+        col.column_name,
+        IF(
+          STRPOS(col.old_data_type, 'STRUCT<') > 0,
+          dataform_quote_data_type(col.column_name, col.old_data_type, old_fp.entries),
+          col.old_data_type
+        ) AS old_data_type,
+        IF(
+          STRPOS(col.new_data_type, 'STRUCT<') > 0,
+          dataform_quote_data_type(col.column_name, col.new_data_type, new_fp.entries),
+          col.new_data_type
+        ) AS new_data_type
+      )
+    ),
+    []
+  )
+  FROM UNNEST(dataform_columns_type_candidates) AS col
+  LEFT JOIN old_fp
+    ON old_fp.column_name = col.column_name
+  LEFT JOIN new_fp
+    ON new_fp.column_name = col.column_name
+);`;
+
+    const quoteAddedSql = `SET dataform_columns_added = (
+  WITH new_fp AS (
+    SELECT column_name, ARRAY_AGG(STRUCT(field_path, data_type)) AS entries
+    FROM ${emptyFieldPaths}
+    WHERE table_name = ${emptyTableName}
+    GROUP BY column_name
+  )
+  SELECT IFNULL(
+    ARRAY_AGG(
+      STRUCT(
+        col.column_name,
+        IF(
+          STRPOS(col.data_type, 'STRUCT<') > 0,
+          dataform_quote_data_type(col.column_name, col.data_type, new_fp.entries),
+          col.data_type
+        ) AS data_type
+      )
+    ),
+    []
+  )
+  FROM UNNEST(dataform_columns_added) AS col
+  LEFT JOIN new_fp
+    ON new_fp.column_name = col.column_name
+);`;
+
+    const indent = (block: string, spaces: number) =>
+      block
+        .split("\n")
+        .map((line) => `${" ".repeat(spaces)}${line}`)
+        .join("\n");
+
+    const body = includeAdded
+      ? `  IF ${hasStructAdded} THEN
+${indent(quoteAddedSql, 4)}
+  END IF;
+  IF ${hasStructCandidates} THEN
+${indent(quoteCandidatesSql, 4)}
+  END IF;`
+      : indent(quoteCandidatesSql, 2);
+
+    return `IF ${outerCondition} THEN
+  CREATE TEMP FUNCTION dataform_quote_data_type(
+    root_path STRING,
+    raw_type STRING,
+    field_entries ARRAY<STRUCT<field_path STRING, data_type STRING>>
+  )
+  RETURNS STRING
+  LANGUAGE js AS r"""
+${QUOTE_STRUCT_DATA_TYPE_JS}
+""";
+${body}
+  DROP FUNCTION IF EXISTS dataform_quote_data_type;
+END IF;`;
   }
 
   private filterNarrowingTypeChangesSql(emptyTempTableName: string): string {
@@ -624,7 +818,12 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
       this.compareSchemasSql(table.target, emptyTempTableTarget),
       // Check that the new schema is permitted under the onSchemaChange policy, reusing the empty
       // table to pre-validate column type changes before building the staging table
-      this.validateSchemaChangeStrategySql(table, qualifiedTargetTableName, emptyTempTableName),
+      this.validateSchemaChangeStrategySql(
+        table,
+        qualifiedTargetTableName,
+        emptyTempTableTarget,
+        emptyTempTableName,
+      ),
       this.cleanupSql(emptyTempTableName),
       // Before altering the real table, build a staging table containing the new rows
       // Any runtime failures in the SELECT statement will prevent the script from
