@@ -1,38 +1,34 @@
-[Dataform Javascript API Reference](../README.md) › [Globals](../globals.md) › ["core/session"](../modules/_core_session_.md) › [Session](_core_session_.session.md)
-
 # Class: Session
+
+<!-- Generated from core/session.ts by `bazel run //docs:update_reference`. Do not edit. -->
 
 Contains methods that are published globally, so can be invoked anywhere in the `/definitions`
 folder of a Dataform project.
-
-## Hierarchy
-
-* **Session**
 
 ## Index
 
 ### Properties
 
-* [projectConfig](_core_session_.session.md#projectconfig)
+* [projectConfig](#projectconfig)
 
 ### Methods
 
-* [assert](_core_session_.session.md#assert)
-* [declare](_core_session_.session.md#declare)
-* [getContents](_core_session_.session.md#getcontents)
-* [notebook](_core_session_.session.md#notebook)
-* [operate](_core_session_.session.md#operate)
-* [publish](_core_session_.session.md#publish)
-* [test](_core_session_.session.md#test)
+* [assert](#assert)
+* [declare](#declare)
+* [getContents](#getcontents)
+* [jitData](#jitdata)
+* [notebook](#notebook)
+* [operate](#operate)
+* [publish](#publish)
+* [test](#test)
 
 ## Properties
 
-###  projectConfig
+### projectConfig
 
-• **projectConfig**: *ProjectConfig*
+• **projectConfig**: `dataform.ProjectConfig`
 
-Stores the Dataform project configuration of the current Dataform project. Can be accessed via
-the `dataform` global variable.
+Read-only access to the resolved project configuration, including custom variables (`dataform.projectConfig.vars`).
 
 Example:
 
@@ -42,159 +38,164 @@ dataform.projectConfig.vars.myVariableName === "myVariableValue"
 
 ## Methods
 
-###  assert
+### assert
 
-▸ **assert**(`name`: string, `queryOrConfig?`: AContextable‹string› | AssertionConfig): *[Assertion](_core_actions_assertion_.assertion.md)*
+▸ **assert**(`name`: `string`, `queryOrConfig?`: `AContextable<string> | dataform.ActionConfig.AssertionConfig`): [Assertion](assertion.md)
 
-Adds a Dataform assertion the compiled graph.
+Creates an `assertion` action. Returns an `Assertion` builder (`.query(ctx => ...)`).
 
 Available only in the `/definitions` directory.
 
-**`see`** [assertion](Assertion) for examples on how to use.
+**`see`** [assertion](assertion.md) for examples on how to use.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`name` | string |
-`queryOrConfig?` | AContextable‹string› &#124; AssertionConfig |
+| Name             | Type                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------ |
+| `name`           | `string`                                                                             |
+| `queryOrConfig?` | <code>AContextable&lt;string&gt; &#124; dataform.ActionConfig.AssertionConfig</code> |
 
-**Returns:** *[Assertion](_core_actions_assertion_.assertion.md)*
+**Returns:** [Assertion](assertion.md)
 
 ___
 
-###  declare
+### declare
 
-▸ **declare**(`config`: DeclarationConfig | any): *[Declaration](_core_actions_declaration_.declaration.md)*
+▸ **declare**(`config`: `dataform.ActionConfig.DeclarationConfig | any`): [Declaration](declaration.md)
 
-Declares the dataset as a Dataform data source.
+Declares an external data source (`{ database?, schema?, name, description?, columns?, tags? }`, or `project?` / `dataset?` aliases).
 
 Available only in the `/definitions` directory.
 
-**`see`** [Declaration](Declaration) for examples on how to use.
+**`see`** [Declaration](declaration.md) for examples on how to use.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`config` | DeclarationConfig &#124; any |
+| Name     | Type                                                            |
+| -------- | --------------------------------------------------------------- |
+| `config` | <code>dataform.ActionConfig.DeclarationConfig &#124; any</code> |
 
-**Returns:** *[Declaration](_core_actions_declaration_.declaration.md)*
+**Returns:** [Declaration](declaration.md)
 
 ___
 
-###  getContents
+### getContents
 
-▸ **getContents**(`filePath`: string): *string*
+▸ **getContents**(`relativeMdPath`: `string`): `string`
 
-Reads the contents of an external markdown file and returns it as a string. The path is resolved relative to the file that calls `getContents`.
-
-Available only in the `/definitions` directory.
-
-**Example:**
-
-```sqlx
-config {
-  type: "table",
-  description: getContents('./my_table_description.md')
-}
-SELECT ...
-```
+Reads a `.md` file inside the project directory (resolved relative to the caller file) and returns its contents as a string for `description` fields.
 
 **Parameters:**
 
-Name | Type | Description |
------- | ------ | ------ |
-`filePath` | string | Path to the file, relative to the calling file. |
+| Name             | Type     |
+| ---------------- | -------- |
+| `relativeMdPath` | `string` |
 
-**Returns:** *string*
+**Returns:** `string`
 
 ___
 
-###  notebook
+### jitData
 
-▸ **notebook**(`config`: NotebookConfig): *[Notebook](_core_actions_notebook_.notebook.md)*
+▸ **jitData**(`key`: `string`, `value`: `unknown`): `void`
 
-Creates a Notebook action.
-
-Available only in the `/definitions` directory.
-
-**`see`** [Notebook](Notebook) for examples on how to use.
+Registers structured data in `CompiledGraph.jitData` for Just-in-Time (JiT) compilation workflows.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`config` | NotebookConfig |
+| Name    | Type      |
+| ------- | --------- |
+| `key`   | `string`  |
+| `value` | `unknown` |
 
-**Returns:** *[Notebook](_core_actions_notebook_.notebook.md)*
+**Returns:** `void`
 
 ___
 
-###  operate
+### notebook
 
-▸ **operate**(`name`: string, `queryOrConfig?`: [Contextable](../modules/_core_contextables_.md#contextable)‹[IActionContext](../interfaces/_core_contextables_.iactioncontext.md), string | string[]› | OperationConfig): *[Operation](_core_actions_operation_.operation.md)*
+▸ **notebook**(`config`: `dataform.ActionConfig.NotebookConfig`): [Notebook](notebook.md)
 
-Defines a SQL operation.
+Creates a `Notebook` action (`{ name?, filename, location?, project?, dependencyTargets?, tags?, disabled?, description? }`).
 
 Available only in the `/definitions` directory.
 
-**`see`** [operation](Operation) for examples on how to use.
+**`see`** [Notebook](notebook.md) for examples on how to use.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`name` | string |
-`queryOrConfig?` | [Contextable](../modules/_core_contextables_.md#contextable)‹[IActionContext](../interfaces/_core_contextables_.iactioncontext.md), string &#124; string[]› &#124; OperationConfig |
+| Name     | Type                                   |
+| -------- | -------------------------------------- |
+| `config` | `dataform.ActionConfig.NotebookConfig` |
 
-**Returns:** *[Operation](_core_actions_operation_.operation.md)*
+**Returns:** [Notebook](notebook.md)
 
 ___
 
-###  publish
+### operate
 
-▸ **publish**(`name`: string, `queryOrConfig?`: [Contextable](../modules/_core_contextables_.md#contextable)‹[ITableContext](../interfaces/_core_contextables_.itablecontext.md), string› | TableConfig | ViewConfig | IncrementalTableConfig | ILegacyTableConfig | any): *[Table](_core_actions_table_.table.md) | [IncrementalTable](_core_actions_incremental_table_.incrementaltable.md) | [View](_core_actions_view_.view.md)*
+▸ **operate**(`name`: `string`, `queriesOrConfig?`: `Contextable<IActionContext, string | string[]> | dataform.ActionConfig.OperationConfig`): [Operation](operation.md)
 
-Creates a table, view, or incremental table.
+Creates an `operations` action. Returns an `Operation` builder (`.queries(ctx => ...)`).
 
 Available only in the `/definitions` directory.
 
-**`see`** [Operation](Operation) for examples on how to make tables.
-
-**`see`** [View](View) for examples on how to make views.
-
-**`see`** [IncrementalTable](IncrementalTable) for examples on how to make incremental tables.
+**`see`** [operation](operation.md) for examples on how to use.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`name` | string |
-`queryOrConfig?` | [Contextable](../modules/_core_contextables_.md#contextable)‹[ITableContext](../interfaces/_core_contextables_.itablecontext.md), string› &#124; TableConfig &#124; ViewConfig &#124; IncrementalTableConfig &#124; ILegacyTableConfig &#124; any |
+| Name               | Type                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `name`             | `string`                                                                                                            |
+| `queriesOrConfig?` | <code>Contextable&lt;IActionContext, string &#124; string[]&gt; &#124; dataform.ActionConfig.OperationConfig</code> |
 
-**Returns:** *[Table](_core_actions_table_.table.md) | [IncrementalTable](_core_actions_incremental_table_.incrementaltable.md) | [View](_core_actions_view_.view.md)*
+**Returns:** [Operation](operation.md)
 
 ___
 
-###  test
+### publish
 
-▸ **test**(`name`: string): *[Test](_core_actions_test_.test.md)*
+▸ **publish**(`name`: `string`, `queryOrConfig?`: `Contextable<ITableContext, string> | dataform.ActionConfig.TableConfig | dataform.ActionConfig.ViewConfig | dataform.ActionConfig.IncrementalTableConfig | ILegacyTableConfig | any`): [Table](table.md) | [IncrementalTable](incrementaltable.md) | [View](view.md)
 
-Creates a Test action.
+Creates a `table`, `view` (default if `type` is omitted), or `incremental` action. Returns a `Table`, `View`, or `IncrementalTable` builder (`.query(ctx => ...)`).
 
 Available only in the `/definitions` directory.
 
-**`see`** [Test](Test) for examples on how to use.
+**`see`** [Table](table.md) for examples on how to make tables.
 
-<!-- TODO(ekrekr): safely allow passing of config blocks as the second argument, similar to
-publish. -->
-<!-- TODO(ekrekr): add tests for this method -->
+**`see`** [View](view.md) for examples on how to make views.
+
+**`see`** [IncrementalTable](incrementaltable.md) for examples on how to make incremental tables.
 
 **Parameters:**
 
-Name | Type |
------- | ------ |
-`name` | string |
+| Name             | Type                                                                                                                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | `string`                                                                                                                                                                                                                        |
+| `queryOrConfig?` | <code>Contextable&lt;ITableContext, string&gt; &#124; dataform.ActionConfig.TableConfig &#124; dataform.ActionConfig.ViewConfig &#124; dataform.ActionConfig.IncrementalTableConfig &#124; ILegacyTableConfig &#124; any</code> |
 
-**Returns:** *[Test](_core_actions_test_.test.md)*
+**Returns:** [Table](table.md) | [IncrementalTable](incrementaltable.md) | [View](view.md)
+
+___
+
+### test
+
+▸ **test**(`name`: `string`): [Test](test.md)
+
+Creates a unit test action (`.dataset(target).input(refName, sql).expect(sql)`).
+
+Available only in the `/definitions` directory.
+
+**`see`** [Test](test.md) for examples on how to use.
+
+<!-- This doesn't currently support passing of config blocks as the second argument, but it
+could in the future. -->
+<!-- Note: this action type isn't very thoroughly tested, so careful with changes -->
+
+**Parameters:**
+
+| Name   | Type     |
+| ------ | -------- |
+| `name` | `string` |
+
+**Returns:** [Test](test.md)

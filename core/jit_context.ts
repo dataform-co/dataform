@@ -1,4 +1,5 @@
 import { Structs } from "df/common/protos/structs";
+import { quoteIdentifierPath } from "df/core/compilation_sql";
 import { IActionContext, ITableContext, JitContext, Resolvable } from "df/core/contextables";
 import {
   ambiguousActionNameMsg,
@@ -79,7 +80,7 @@ export class SqlActionJitContext implements JitContext<IActionContext> {
 
   private resolveReference(name: string, resolvedName?: string): string {
     if (!!resolvedName) {
-      return `\`${resolvedName}\``;
+      return quoteIdentifierPath(resolvedName);
     }
     throw new Error(
       `Undeclared dependency referenced: ${name}.\n` +

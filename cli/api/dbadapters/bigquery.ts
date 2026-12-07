@@ -5,10 +5,18 @@ import {
   TableField,
   TableMetadata,
 } from "@google-cloud/bigquery";
-import { AuthClient, gaxios, GoogleAuth, Impersonated } from "google-auth-library";
+import { AuthClient } from "google-auth-library";
 import Long from "long";
 import { PromisePoolExecutor } from "promise-pool-executor";
 
+import {
+  createAuthClient,
+  createImpersonatedClient,
+  DeferredAuthClient,
+  getGoogleAuthOptions,
+} from "df/cli/api/auth";
+import { KnowledgeCatalogMetadataWriter } from "df/cli/api/catalog/metadata_writer";
+import { buildCatalogAspects } from "df/cli/api/catalog/request_builder";
 import { collectEvaluationQueries, QueryOrAction } from "df/cli/api/dbadapters/execution_sql";
 import {
   IBigQueryError,
@@ -23,8 +31,10 @@ import { coerceAsError } from "df/common/errors/errors";
 import { retry } from "df/common/promises";
 import { dataform } from "df/protos/ts";
 
-const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
-const EXTRA_GOOGLE_SCOPES = ["https://www.googleapis.com/auth/drive"];
+// Needed to query BigQuery external tables backed by Google Drive.
+export const BIGQUERY_EXTRA_SCOPES: readonly string[] = [
+  "https://www.googleapis.com/auth/drive.readonly",
+];
 
 const BIGQUERY_DATE_RELATED_FIELDS = [
   "BigQueryDate",
@@ -46,60 +56,16 @@ export interface IBigQueryExecutionOptions {
 
 export type BigQueryClientProvider = (projectId?: string) => BigQuery;
 
-/**
- * An AuthClient that delegates to a client resolved only when it's needed, e.g. Application Default
- * Credentials from `GoogleAuth.getClient()` (which caches the resolved client). This allows an
- * impersonated client to be created synchronously.
- */
-export class DeferredAuthClient extends AuthClient {
-  constructor(private readonly resolveClient: () => Promise<AuthClient>) {
-    super();
-  }
+export { createAuthClient, createImpersonatedClient, DeferredAuthClient, getGoogleAuthOptions };
 
-  public async getAccessToken(): Promise<{
-    token?: string | null;
-    res?: gaxios.GaxiosResponse | null;
-  }> {
-    return (await this.resolveClient()).getAccessToken();
-  }
-
-  public async getRequestHeaders(url?: string | URL): Promise<Headers> {
-    return (await this.resolveClient()).getRequestHeaders(url);
-  }
-
-  public async request<T>(options: gaxios.GaxiosOptions): gaxios.GaxiosPromise<T> {
-    return (await this.resolveClient()).request<T>(options);
-  }
-}
-
-/** Creates a client that impersonates `targetPrincipal`, authenticating with `sourceClient`. */
-export function createImpersonatedClient(
-  targetPrincipal: string,
-  sourceClient: AuthClient,
-): Impersonated {
-  return new Impersonated({
-    sourceClient,
-    targetPrincipal,
-    targetScopes: [CLOUD_PLATFORM_SCOPE, ...EXTRA_GOOGLE_SCOPES],
-  });
-}
-
-/**
- * Returns a client that impersonates `credentials.impersonateServiceAccount`, or undefined if it
- * isn't set. The service account key in `credentials.credentials`, or Application Default
- * Credentials if it's empty, is used as the source credentials.
- */
-export function createAuthClient(credentials: dataform.IBigQuery): AuthClient | undefined {
-  if (!credentials.impersonateServiceAccount) {
-    return undefined;
-  }
-  const sourceAuth = new GoogleAuth({
-    credentials: credentials.credentials && JSON.parse(credentials.credentials),
-    scopes: [CLOUD_PLATFORM_SCOPE],
-  });
-  return createImpersonatedClient(
-    credentials.impersonateServiceAccount,
-    new DeferredAuthClient(() => sourceAuth.getClient()),
+/** Returns whether `actionDescriptor` carries BigQuery table metadata (`description`, `columns`, or `labels`). */
+export function hasBigQueryTableMetadata(
+  actionDescriptor: dataform.IActionDescriptor | null | undefined,
+): boolean {
+  return (
+    !!actionDescriptor?.description ||
+    !!actionDescriptor?.columns?.length ||
+    Object.keys(actionDescriptor?.bigqueryLabels || {}).length > 0
   );
 }
 
@@ -115,22 +81,21 @@ export function getBigQueryClientOptions(
 ): BigQueryOptions {
   return {
     projectId: projectId || credentials.projectId,
-    scopes: EXTRA_GOOGLE_SCOPES,
+    scopes: [...BIGQUERY_EXTRA_SCOPES],
     // Unset proto string fields read as "", which BigQuery rejects as a job location. Pass
     // undefined instead so that BigQuery auto-selects the location.
     location: credentials.location || undefined,
-    ...(authClient
-      ? { authClient }
-      : { credentials: credentials.credentials && JSON.parse(credentials.credentials) }),
+    ...getGoogleAuthOptions(credentials, authClient),
   };
 }
 
 export function createBigQueryClientProvider(
   credentials: dataform.IBigQuery,
+  sourceClient?: AuthClient,
 ): BigQueryClientProvider {
   const clients = new Map<string, BigQuery>();
   // Shared by the clients of all projects, so that they reuse the same impersonated token.
-  const authClient = createAuthClient(credentials);
+  const authClient = createAuthClient(credentials, BIGQUERY_EXTRA_SCOPES, sourceClient);
   return (projectId?: string) => {
     projectId = projectId || credentials.projectId;
     if (!clients.has(projectId)) {
@@ -144,19 +109,23 @@ export function createBigQueryClientProvider(
 }
 
 export class BigQueryDbAdapter implements IDbAdapter {
-  private bigQueryCredentials: dataform.IBigQuery;
   private pool: PromisePoolExecutor;
+  private bigQueryCredentials: dataform.IBigQuery;
   private clientProvider: BigQueryClientProvider;
+  private knowledgeCatalogMetadataWriter: KnowledgeCatalogMetadataWriter;
 
   constructor(
     credentials: dataform.IBigQuery,
     options?: {
       concurrencyLimit?: number;
       clientProvider?: BigQueryClientProvider;
+      knowledgeCatalogMetadataWriter?: KnowledgeCatalogMetadataWriter;
     },
   ) {
     this.bigQueryCredentials = credentials;
     this.clientProvider = options?.clientProvider || createBigQueryClientProvider(credentials);
+    this.knowledgeCatalogMetadataWriter =
+      options?.knowledgeCatalogMetadataWriter || new KnowledgeCatalogMetadataWriter(credentials);
 
     // Bigquery allows 50 concurrent queries, and a rate limit of 100/user/second by default.
     // These limits should be safely low enough for most projects.
@@ -217,8 +186,9 @@ export class BigQueryDbAdapter implements IDbAdapter {
     options: {
       params?: { [name: string]: any };
       rowLimit?: number;
+      maximumBytesBilled?: number;
       bigquery?: IBigQueryExecutionOptions;
-    } = { rowLimit: 1000 },
+    } = {},
   ): Promise<IExecutionResultRaw> {
     if (!statement) {
       throw new Error("Query string cannot be empty");
@@ -226,20 +196,60 @@ export class BigQueryDbAdapter implements IDbAdapter {
     return this.pool
       .addSingleTask({
         generator: async () => {
-          const [rows, , apiResponse] = await this.getClient().query({
+          const query = {
             ...this.prepareQueryOptions(
               statement,
               options.rowLimit,
               options.bigquery,
               options.params,
             ),
+            maximumBytesBilled:
+              options.maximumBytesBilled !== undefined
+                ? String(options.maximumBytesBilled)
+                : undefined,
             skipParsing: true,
-          } as any);
-          const schema = apiResponse?.schema?.fields?.map((field: any) => convertField(field));
+          };
+          // A dry run returns no rows and its result has no next page to follow, so the row limit
+          // only applies to a real run.
+          const { rows, schemaFields } =
+            options.rowLimit && !options.bigquery?.dryRun
+              ? await this.queryRawRowsUpToLimit(query, options.rowLimit)
+              : await this.queryAllRawRows(query);
+          const schema = schemaFields?.map((field: any) => convertField(field));
           return { rows, schema, metadata: {} };
         },
       })
       .promise();
+  }
+
+  private async queryAllRawRows(query: object) {
+    const [rows, , apiResponse] = await this.getClient().query(query as any);
+    return { rows, schemaFields: apiResponse?.schema?.fields };
+  }
+
+  /**
+   * Returns at most rowLimit rows of a query.
+   *
+   * The client uses maxResults in the query only as a page size and then fetches every page.
+   * Passing maxResults as an option makes it return a single page instead. That page is empty
+   * while the query is still running and can hold fewer than rowLimit rows when the rows are
+   * large, so the next pages are requested until the limit is reached or no page is left.
+   */
+  private async queryRawRowsUpToLimit(query: object, rowLimit: number) {
+    let [pageRows, nextPage, apiResponse]: any[] = await this.getClient().query(query as any, {
+      maxResults: rowLimit,
+    });
+    let rows: any[] = pageRows;
+    let schemaFields = apiResponse?.schema?.fields;
+    while (nextPage && rows.length < rowLimit) {
+      [pageRows, nextPage, apiResponse] = await nextPage.job.getQueryResults({
+        ...nextPage,
+        maxResults: rowLimit - rows.length,
+      });
+      rows = rows.concat(pageRows);
+      schemaFields = schemaFields ?? apiResponse?.schema?.fields;
+    }
+    return { rows: rows.slice(0, rowLimit), schemaFields };
   }
 
   public async evaluate(queryOrAction: QueryOrAction) {
@@ -311,37 +321,6 @@ export class BigQueryDbAdapter implements IDbAdapter {
     return tablesMetadata;
   }
 
-  public async search(
-    searchText: string,
-    options: { limit: number; location?: string } = { limit: 1000 },
-  ): Promise<dataform.ITableMetadata[]> {
-    const location = options.location || this.bigQueryCredentials.location || "US";
-    const results = await this.execute(
-      `select table_catalog, table_schema, table_name
-       from region-${location}.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS
-       where regexp_contains(table_schema, @searchText) or regexp_contains(table_name, @searchText) or regexp_contains(field_path, @searchText)
-       group by 1, 2, 3`,
-      {
-        params: {
-          searchText: `(?i)${searchText}`,
-        },
-        interactive: true,
-        rowLimit: options.limit,
-        bigquery: { location },
-      },
-    );
-    const tables = await Promise.all(
-      results.rows.map((row) =>
-        this.table({
-          database: row.table_catalog,
-          schema: row.table_schema,
-          name: row.table_name,
-        }),
-      ),
-    );
-    return tables.filter((table) => Boolean(table));
-  }
-
   public async table(target: dataform.ITarget): Promise<dataform.ITableMetadata> {
     const metadata = await this.getMetadata(target);
 
@@ -402,18 +381,37 @@ export class BigQueryDbAdapter implements IDbAdapter {
 
   public async setMetadata(action: dataform.IExecutionAction): Promise<void> {
     const { target, actionDescriptor } = action;
+    const hasBqMetadata = hasBigQueryTableMetadata(actionDescriptor);
+    const hasCatalogMetadata = !!buildCatalogAspects(actionDescriptor?.metadata);
+    if (!hasBqMetadata && !hasCatalogMetadata) {
+      return;
+    }
 
     const metadata = await this.getMetadata(target);
-    const schemaWithDescription = addDescriptionToMetadata(
-      actionDescriptor.columns,
-      metadata.schema.fields,
-    );
+    if (hasBqMetadata) {
+      const schemaWithDescription = addDescriptionToMetadata(
+        actionDescriptor.columns,
+        metadata.schema.fields,
+      );
 
-    await this.getClient(target.database).dataset(target.schema).table(target.name).setMetadata({
-      description: actionDescriptor.description,
-      schema: schemaWithDescription,
-      labels: actionDescriptor.bigqueryLabels,
-    });
+      await this.getClient(target.database).dataset(target.schema).table(target.name).setMetadata({
+        description: actionDescriptor.description,
+        schema: schemaWithDescription,
+        labels: actionDescriptor.bigqueryLabels,
+      });
+    }
+
+    if (hasCatalogMetadata) {
+      void this.knowledgeCatalogMetadataWriter.writeMetadata(
+        target,
+        metadata?.location || this.bigQueryCredentials.location,
+        actionDescriptor.metadata,
+      );
+    }
+  }
+
+  public async drainMetadataWrites(maxWaitMs?: number): Promise<void> {
+    await this.knowledgeCatalogMetadataWriter.drain(maxWaitMs);
   }
 
   private async getMetadata(target: dataform.ITarget): Promise<TableMetadata> {
@@ -519,6 +517,14 @@ export class BigQueryDbAdapter implements IDbAdapter {
               params,
             ) as any,
           );
+          if (dryRun) {
+            // Dry-run jobs aren't persisted, so their results can't be read. The job resource
+            // returned on creation already has the statistics.
+            if (isCancelled) {
+              throw new Error("Query cancelled.");
+            }
+            return { rows: [], metadata: jobStatisticsMetadata(job[0].metadata) };
+          }
           const resultStream = job[0].getQueryResultsStream();
           return new Promise<IExecutionResult>((resolve, reject) => {
             if (isCancelled) {
@@ -537,14 +543,6 @@ export class BigQueryDbAdapter implements IDbAdapter {
             });
             resultStream
               .on("error", async (e: IBigQueryError) => {
-                // Dry run queries against BigQuery done by this package eagerly fail with
-                // "Not found: job". This is a workaround to avoid that.
-                // Example: https://github.com/googleapis/python-bigquery/issues/118.
-                if (dryRun && e.message?.includes("Not found: Job")) {
-                  resolve({ rows: [], metadata: {} });
-                  return;
-                }
-
                 try {
                   const [jobMetadata] = await job[0].getMetadata();
                   if (!!jobMetadata.status?.errorResult) {
@@ -577,9 +575,7 @@ export class BigQueryDbAdapter implements IDbAdapter {
                         totalBytesBilled: jobMetadata.statistics.query.totalBytesBilled
                           ? Long.fromString(jobMetadata.statistics.query.totalBytesBilled)
                           : Long.ZERO,
-                        totalBytesProcessed: jobMetadata.statistics.query.totalBytesProcessed
-                          ? Long.fromString(jobMetadata.statistics.query.totalBytesProcessed)
-                          : Long.ZERO,
+                        ...jobStatisticsMetadata(jobMetadata).bigquery,
                       },
                     },
                   });
@@ -632,6 +628,33 @@ function convertField(field: TableField): dataform.IField {
     result.primitive = convertFieldType(field.type);
   }
   return dataform.Field.create(result);
+}
+
+// Statistics shared by dry and real runs, filled in whenever BigQuery reports them. Which ones
+// BigQuery reports depends on the statement and on whether it's a dry run.
+// See: https://cloud.google.com/bigquery/docs/reference/rest/v2/Job#JobStatistics2
+function jobStatisticsMetadata(jobMetadata: any): dataform.IExecutionMetadata {
+  const statistics = jobMetadata?.statistics?.query || {};
+  return {
+    bigquery: {
+      totalBytesProcessed: statistics.totalBytesProcessed
+        ? Long.fromString(statistics.totalBytesProcessed)
+        : Long.ZERO,
+      // BigQuery leaves out empty lists, so a missing list can't be told apart from an empty one.
+      // Either way, [] means none were reported.
+      referencedTables: (statistics.referencedTables || []).map(
+        (table: { projectId: string; datasetId: string; tableId: string }) =>
+          dataform.Target.create({
+            database: table.projectId,
+            schema: table.datasetId,
+            name: table.tableId,
+          }),
+      ),
+      schemaFields: (statistics.schema?.fields || []).map((field: TableField) =>
+        convertField(field),
+      ),
+    },
+  };
 }
 
 // See: https://cloud.google.com/bigquery/docs/reference/rest/v2/tables#TableFieldSchema

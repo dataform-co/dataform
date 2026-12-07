@@ -781,6 +781,7 @@ SELECT * FROM \${ref({ project: "p", catalog: "c", namespace: "n", name: "t" })}
           database: "p",
           schema: "c.n",
           name: "t",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       ]);
     });

@@ -14,35 +14,100 @@ import { Session } from "df/core/session";
 import { isResolvableArray } from "df/core/targets";
 import { dataform } from "df/protos/ts";
 
-declare var __webpack_require__: any;
-declare var __non_webpack_require__: any;
-
 type actionsWithDependencies =
   Table | View | IncrementalTable | Operation | Notebook | DataPreparation | PropertyGraph;
 
-// This side-steps webpack's require in favour of the real require.
-export const nativeRequire =
-  typeof __webpack_require__ === "function" ? __non_webpack_require__ : require;
+export {
+  nativeRequire,
+  requireActionsConfigFile,
+  resolveActionsConfigFilename,
+} from "df/core/project_files";
 
-export function matchPatterns(patterns: string[], values: string[]) {
-  const fullyQualifiedActions: string[] = [];
+// Turns a selector pattern into an anchored RegExp in which "*" is a wildcard and
+// everything else is literal text, e.g. "mrd*" -> /^mrd.*$/ and
+// "*features*" -> /^.*features.*$/.
+//
+// Splitting on "*" first (after collapsing adjacent "*"s so we never emit ".*.*" and risk
+// catastrophic backtracking on non-matching inputs) is what keeps the rest simple: every
+// "*" in a pattern is a wildcard by definition, so the pieces between them are pure
+// literal text and can be escaped wholesale, then rejoined with ".*".
+//
+// The escape is needed because an action name is not regex-safe. Names are
+// dot-separated ("project.dataset.name"), and "." in a regex matches any character, so
+// without escaping "schema.*" would also select "schemaXtable" - see the "literal dot"
+// case in utils_test.ts. The set below is the usual list of JavaScript regex
+// metacharacters with one deliberate omission: "*", which is left out because the split
+// above has already consumed every "*", so none can reach here. ("]" and "\" carry
+// backslashes for the character class's own syntax; "-" and "/" are not metacharacters
+// outside a class and so need no escaping.)
+function globToRegExp(pattern: string): RegExp {
+  const escapeLiteral = (literal: string) => literal.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${pattern.replace(/\*+/g, "*").split("*").map(escapeLiteral).join(".*")}$`);
+}
+
+/** @internal */
+export interface IMatchCandidate {
+  fullName: string;
+  shortName?: string;
+  key: string;
+  disambiguatedName?: string;
+}
+
+/** @internal */
+export function matchCandidatePatterns(
+  patterns: string[],
+  candidates: IMatchCandidate[],
+): string[] {
+  const matchedKeys: string[] = [];
   patterns.forEach((pattern) => {
-    if (pattern.includes(".")) {
-      if (values.includes(pattern)) {
-        fullyQualifiedActions.push(pattern);
-      }
+    if (pattern.includes("*")) {
+      // Wildcard selector: patterns containing "." match the full readable target string;
+      // otherwise they match the unqualified action name, with no ambiguity error.
+      const regExp = globToRegExp(pattern);
+      const matchFullTarget = pattern.includes(".");
+      candidates.forEach((candidate) => {
+        const value = matchFullTarget ? candidate.fullName : candidate.shortName;
+        if (value !== undefined && regExp.test(value)) {
+          matchedKeys.push(candidate.key);
+        }
+      });
+    } else if (pattern.includes(".")) {
+      // Dotted selectors are already fully qualified in CLI syntax, so when distinct targets
+      // render to the same dotted string, all matching targets are selected.
+      candidates.forEach((candidate) => {
+        if (candidate.fullName === pattern) {
+          matchedKeys.push(candidate.key);
+        }
+      });
     } else {
-      const matchingActions = values.filter((value) => pattern === value.split(".").slice(-1)[0]);
-      if (matchingActions.length === 0) {
+      const matching = candidates.filter((candidate) => candidate.shortName === pattern);
+      if (matching.length === 0) {
         return;
       }
-      if (matchingActions.length > 1) {
-        throw new Error(ambiguousActionNameMsg(pattern, matchingActions));
+      if (matching.length > 1) {
+        const fullNames = matching.map((candidate) => candidate.fullName);
+        const displayNames =
+          new Set(fullNames).size < fullNames.length
+            ? matching.map((candidate) => candidate.disambiguatedName || candidate.fullName)
+            : fullNames;
+        throw new Error(ambiguousActionNameMsg(pattern, displayNames));
       }
-      fullyQualifiedActions.push(matchingActions[0]);
+      matchedKeys.push(matching[0].key);
     }
   });
-  return fullyQualifiedActions;
+  return matchedKeys;
+}
+
+/** @internal */
+export function matchPatterns(patterns: string[], values: string[]) {
+  return matchCandidatePatterns(
+    patterns,
+    values.map((value) => ({
+      fullName: value,
+      shortName: value.split(".").slice(-1)[0],
+      key: value,
+    })),
+  );
 }
 
 export function getCallerFile(rootDir: string) {
@@ -157,7 +222,21 @@ export function resolvableAsTarget(
       includeDependentAssertions: actionConfigTarget.includeDependentAssertions,
     });
   }
-  return dataform.Target.create(resolvable);
+  return dataform.Target.create({
+    ...(Object.prototype.hasOwnProperty.call(obj, "name") && obj.name !== undefined
+      ? { name: obj.name }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(obj, "schema") && obj.schema !== undefined
+      ? { schema: obj.schema }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(obj, "database") && obj.database !== undefined
+      ? { database: obj.database }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(obj, "includeDependentAssertions") &&
+    obj.includeDependentAssertions !== undefined
+      ? { includeDependentAssertions: obj.includeDependentAssertions }
+      : {}),
+  });
 }
 
 export function stringifyResolvable(res: Resolvable) {
@@ -548,13 +627,10 @@ export function actionConfigToCompiledGraphTarget(
     const schema = resolveLakehouseSchema(actionConfig.lakehouse, defaultLakehouseConfig);
     if (schema) {
       compiledGraphTarget.schema = schema;
+      compiledGraphTarget.targetType = dataform.TargetType.TARGET_TYPE_LAKEHOUSE;
     }
   }
   return compiledGraphTarget;
-}
-
-export function resolveActionsConfigFilename(configFilename: string, configPath: string) {
-  return Path.normalize(Path.join(Path.dirName(configPath), configFilename));
 }
 
 export function checkAssertionsForDependency(

@@ -7,9 +7,8 @@
   const path = require("path");
 
   const DF_PREFIX = "df/";
-  const mainRunfilesDir = process.env.RUNFILES
-    ? path.resolve(process.env.RUNFILES, "_main")
-    : undefined;
+  const runfilesDir = process.env.JS_BINARY__RUNFILES || process.env.RUNFILES_DIR;
+  const mainRunfilesDir = runfilesDir ? path.resolve(runfilesDir, "_main") : undefined;
 
   const originalResolveFilename = Module._resolveFilename;
 

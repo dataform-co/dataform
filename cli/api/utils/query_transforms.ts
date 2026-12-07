@@ -1,3 +1,5 @@
+import { quoteIdentifierPath } from "df/core/compilation_sql";
+
 /**
  * Returns `statement` with comments (`--`, `#` and `/* *\/`) and the contents of string/bytes
  * literals (single, double and triple quoted, including raw literals) and quoted identifiers
@@ -146,7 +148,7 @@ export function wrapWithCreateSchemaIfNotExists(
 ): string {
   const schemaRef = database ? `${database}.${schema}` : schema;
   const terminatedStatement = formatStatement(statement.trim(), false);
-  return `create schema if not exists \`${schemaRef}\`;\nbegin\n${terminatedStatement}\nend;`;
+  return `create schema if not exists ${quoteIdentifierPath(schemaRef)};\nbegin\n${terminatedStatement}\nend;`;
 }
 
 /**
