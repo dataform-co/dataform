@@ -53,7 +53,6 @@ actions:
             query: "SELECT 1",
             type: "table",
             enumType: "TABLE",
-            disabled: false,
           },
         ]),
       );
@@ -215,7 +214,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           query: "\n      SELECT 1",
           type: "table",
           enumType: "TABLE",
-          disabled: false,
         },
       ]),
     );
@@ -248,7 +246,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           },
           type: "table",
           enumType: "TABLE",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/table.js",
           jitCode: '(ctx) => Promise.resolve({query: "select 1"})',
@@ -308,7 +305,6 @@ SELECT 1`,
           },
           type: "table",
           enumType: "TABLE",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/table.sqlx",
           jitCode: `async (jctx) => {
@@ -383,7 +379,6 @@ post_operations {
           },
           type: "table",
           enumType: "TABLE",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/table.sqlx",
           jitCode: `async (jctx) => {
