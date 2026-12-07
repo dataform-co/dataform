@@ -5,7 +5,7 @@ name: Security updates
 # (see scripts/update_vulnerable_deps) and opens or updates a PR from the
 # deps/security-updates branch. The branch is rewritten when the updates change,
 # so don't push changes to it. The run summary lists the updated packages and
-# the vulnerable ones that are waiting, changed in other PRs or need a manual
+# the vulnerable ones that are waiting, fixed in other PRs or need a manual
 # update.
 #
 # The branch is pushed and the PR opened with an installation token of the

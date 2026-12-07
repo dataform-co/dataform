@@ -23,8 +23,11 @@ locked version on an affected major line is below the fixed version, if no
 locked version is at least the fixed version, or if package.json was modified,
 the change is reverted and the package is reported for a manual update. Packages
 with a dependency-specific override (e.g. "a@1.0.0>b"), an unsupported override
-format, or without a fixed version are reported too, and packages whose locked
-versions another open PR changes are skipped.
+format, or without a fixed version are reported too. A package is skipped if
+an open PR from a branch of this repo (a bot or a person; PRs from forks are
+ignored) already fixes it, i.e. its lockfile has no affected version of the
+package left and locks a fixed one. A PR that just touches the lockfile, or is
+behind the base branch, never holds back a security update.
 
 Usage:
   ./scripts/update_vulnerable_deps [--summary FILE]
@@ -306,34 +309,59 @@ def lockfile_at(repo, sha):
         return parse_lockfile(response.read().decode().splitlines())
 
 
-def packages_changed_by_open_prs():
-    """Returns {package name: PR number} for the packages whose locked versions
-    other open PRs change, to avoid proposing the same update twice."""
-    changed = {}
+def is_same_repo_pr(pr):
+    """Whether a PR comes from a branch of this repo other than this tool's
+    own branch. PRs from forks are ignored: anyone could open one that holds
+    back a security update."""
+    head_repo = (pr["head"].get("repo") or {}).get("full_name")
+    return head_repo == GITHUB_REPO and pr["head"]["ref"] != SKIP_BRANCH
+
+
+def lockfile_fixes(locked_versions, row):
+    """Whether a lockfile with locked_versions ({versions} of the package)
+    fixes the vulnerable versions of a planned update: none of them is left,
+    no version on an affected major line is below the fixed version, and some
+    version on an affected major line is at least the fixed version. The last
+    check keeps PRs from before the vulnerable line was locked (e.g. old PRs
+    that lock only an older major, or not the package at all) from counting."""
+    fix = parse_version(row["fix"])
+    affected_majors = {parse_version(v)[0] for v in row["vulnerable"]} | {fix[0]}
+    if locked_versions & row["vulnerable"]:
+        return False
+    on_affected = [parse_version(v) for v in locked_versions
+                   if parse_version(v) and parse_version(v)[0] in affected_majors]
+    return bool(on_affected) and all(v >= fix for v in on_affected)
+
+
+def packages_fixed_by_open_prs(planned):
+    """Returns {package name: PR number} for the planned updates that an open
+    PR from this repo (a bot or a person) already fixes, to avoid proposing
+    the same update twice. A PR only counts if its lockfile fixes the package:
+    one that just touches the lockfile, or is behind the base branch, must not
+    hold back a security update."""
+    fixed = {}
     try:
         prs, _ = get_json("https://api.github.com/repos/%s/pulls?state=open&per_page=100"
                           % GITHUB_REPO, github=True)
     except Exception as e:  # Not fatal: worst case, an update is proposed twice.
         log("WARNING: could not list open PRs: %s" % e)
-        return changed
+        return fixed
     for pr in prs:
-        if pr["head"]["ref"] == SKIP_BRANCH:
+        if not is_same_repo_pr(pr):
             continue
-        head_repo = (pr["head"].get("repo") or {}).get("full_name") or GITHUB_REPO
         try:
-            head = lockfile_at(head_repo, pr["head"]["sha"])
-            base = lockfile_at(GITHUB_REPO, pr["base"]["sha"])
+            head = lockfile_at(GITHUB_REPO, pr["head"]["sha"])
         except urllib.error.HTTPError as e:
             if e.code != 404:  # 404: no pnpm-lock.yaml, e.g. a PR from before pnpm.
-                log("WARNING: could not compare the lockfiles of PR #%d: %s" % (pr["number"], e))
+                log("WARNING: could not read the lockfile of PR #%d: %s" % (pr["number"], e))
             continue
         except Exception as e:  # Not fatal: worst case, an update is proposed twice.
-            log("WARNING: could not compare the lockfiles of PR #%d: %s" % (pr["number"], e))
+            log("WARNING: could not read the lockfile of PR #%d: %s" % (pr["number"], e))
             continue
-        for name in set(head) | set(base):
-            if head.get(name) != base.get(name):
-                changed.setdefault(name, pr["number"])
-    return changed
+        for r in planned:
+            if r["name"] not in fixed and lockfile_fixes(head.get(r["name"], set()), r):
+                fixed[r["name"]] = pr["number"]
+    return fixed
 
 
 # --- Main ---------------------------------------------------------------------
@@ -474,7 +502,7 @@ def main():
     before = locked_packages()
     fixes, unfixed = advisory_fixes(before)
     planned, waiting = plan_updates(fixes, now)
-    in_prs = packages_changed_by_open_prs()
+    in_prs = packages_fixed_by_open_prs(planned)
     updated, in_other_prs = [], []
     manual = [dict(r, fix="-", reason="no fixed version released yet") for r in unfixed]
 
@@ -482,7 +510,7 @@ def main():
     for r in planned:
         name, fix = r["name"], r["fix"]
         if name in in_prs:
-            in_other_prs.append(dict(r, reason="changed in PR #%d" % in_prs[name]))
+            in_other_prs.append(dict(r, reason="fixed in PR #%d" % in_prs[name]))
             continue
         _, entries = read_overrides()
         scoped = [key for key in entries if ">" in key and
@@ -558,7 +586,7 @@ def render_summary(updated, waiting, in_other_prs, manual, new_versions, fresh):
                 "The fix was released less than %d days ago; it will be updated automatically "
                 "later." % COOLDOWN_DAYS, ""] + table(waiting)
     if in_other_prs:
-        out += ["### Changed in other PRs", ""] + table(in_other_prs)
+        out += ["### Fixed in other PRs", ""] + table(in_other_prs)
     if manual:
         out += ["### Needs a manual update", "",
                 "These can't be updated automatically. If the fix is outside the version "
