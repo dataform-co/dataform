@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Updates the Node.js and pnpm toolchain versions within their major version.
+"""Updates the Bazel, Node.js and pnpm toolchain versions within their major version.
 
 Dependabot updates npm packages and Bazel modules, but not the toolchain
 versions that the Bazel build downloads itself. This script updates:
@@ -19,9 +19,13 @@ versions that the Bazel build downloads itself. This script updates:
       - with pnpm.pnpm(pnpm_version = ...), pnpm_version and
         pnpm_version_integrity in MODULE.bazel and "packageManager" change.
 
-Major versions are never updated. Bazel itself isn't updated yet: .bazelversion
-and the gcr.io/bazel-public/bazel image tags in the cloudbuild*.yaml files have
-to change together, which is left for a follow-up.
+  - Bazel: .bazelversion and the gcr.io/bazel-public/bazel:<version> image tags
+    in the cloudbuild*.yaml files (and in the test of
+    scripts/check_cloudbuild_installs_lockfile), together, to the newest
+    release of the current major published at least BAZEL_COOLDOWN_DAYS ago
+    for which the image exists.
+
+Major versions are never updated.
 
 If a lookup fails (network error, unexpected data, invalid integrity), the
 script prints the errors and exits with 1 without changing any files, so that
@@ -44,6 +48,9 @@ Usage:
 Environment:
   NODE_COOLDOWN_DAYS  Minimum age of a Node.js release, in days (default 7).
   PNPM_COOLDOWN_DAYS  Minimum age of a pnpm release, in days (default 21).
+  BAZEL_COOLDOWN_DAYS Minimum age of a Bazel release, in days (default 7).
+  GITHUB_TOKEN        Optional token for the GitHub API (Bazel releases; raises
+                      the rate limit).
 
 Writes a markdown summary (for the PR description) to --summary and exits with
 0 whether or not anything changed; compare the files to find out.
@@ -57,13 +64,22 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 
 NODE_COOLDOWN_DAYS = int(os.environ.get("NODE_COOLDOWN_DAYS", "7"))
 PNPM_COOLDOWN_DAYS = int(os.environ.get("PNPM_COOLDOWN_DAYS", "21"))
+BAZEL_COOLDOWN_DAYS = int(os.environ.get("BAZEL_COOLDOWN_DAYS", "7"))
 
 MODULE_BAZEL = "MODULE.bazel"
 PACKAGE_JSON = "package.json"
+BAZEL_VERSION_FILE = ".bazelversion"
+# Files with the Cloud Build image tag, which must match .bazelversion.
+BAZEL_IMAGE_FILES = ("cloudbuild-canary-test.yaml", "cloudbuild-publish.yaml",
+                     "cloudbuild-test.yaml", "scripts/check_cloudbuild_installs_lockfile_test.py")
+BAZEL_RELEASES = "https://api.github.com/repos/bazelbuild/bazel/releases?per_page=100"
+BAZEL_IMAGE_MANIFEST = "https://gcr.io/v2/bazel-public/bazel/manifests/%s"
+BAZEL_IMAGE_TAG = re.compile(r"(gcr\.io/bazel-public/bazel:)(\d+\.\d+\.\d+)\b")
 
 NODE_INDEX = "https://nodejs.org/dist/index.json"
 NPM_REGISTRY = "https://registry.npmjs.org/"
@@ -208,6 +224,36 @@ def node_releases():
             for entry in fetch_json(NODE_INDEX)]
 
 
+def bazel_releases():
+    """Returns [(version, release time)] of the Bazel releases (not release
+    candidates)."""
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "update_toolchain_versions"}
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    request = urllib.request.Request(BAZEL_RELEASES, headers=headers)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        releases = json.load(response)
+    return [(r["tag_name"], parse_time(r["published_at"])) for r in releases
+            if not r.get("prerelease") and not r.get("draft")]
+
+
+def bazel_image_exists(version):
+    """Whether gcr.io/bazel-public/bazel:<version> exists (the image usually
+    follows a release by a few hours or days)."""
+    request = urllib.request.Request(BAZEL_IMAGE_MANIFEST % version, method="HEAD", headers={
+        "Accept": "application/vnd.oci.image.index.v1+json, "
+                  "application/vnd.docker.distribution.manifest.list.v2+json, "
+                  "application/vnd.docker.distribution.manifest.v2+json",
+        "User-Agent": "update_toolchain_versions"})
+    try:
+        with urllib.request.urlopen(request, timeout=60):
+            return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+
+
 def pnpm_package():
     """Returns the npm registry document of pnpm."""
     return fetch_json(NPM_REGISTRY + "pnpm")
@@ -225,12 +271,45 @@ def npm_releases(package):
 
 # --- Updates -------------------------------------------------------------------
 
+def plan_bazel_update(bazel_version, now, fetch_releases, image_exists, errors):
+    """Returns the Bazel update (dict) or None: the newest release of the current
+    major, at least BAZEL_COOLDOWN_DAYS old, newer than bazel_version and with
+    a Cloud Build image. Lookup failures are added to errors."""
+    current = parse_version(bazel_version or "")
+    if not current:
+        errors.append("can't read the Bazel version in %s (got %r)"
+                      % (BAZEL_VERSION_FILE, bazel_version))
+        return None
+    try:
+        cutoff = now - datetime.timedelta(days=BAZEL_COOLDOWN_DAYS)
+        candidates = sorted(((parse_version(v), released) for v, released in fetch_releases()
+                             if parse_version(v) and released <= cutoff),
+                            reverse=True)
+        for version, released in candidates:
+            if major_line(version) != major_line(current) or version <= current:
+                continue
+            if image_exists(fmt(version)):
+                return {"name": "Bazel", "current": fmt(current), "new": fmt(version),
+                        "released": released}
+            print("Bazel %s: no gcr.io/bazel-public/bazel image yet, skipped" % fmt(version))
+    except FETCH_ERRORS as e:
+        errors.append("can't get the Bazel releases or images: %r" % e)
+    return None
+
+
 def plan_updates(module, now, fetch_node_releases=node_releases, fetch_pnpm=pnpm_package,
-                 package_json=""):
+                 package_json="", bazel_version=None, fetch_bazel_releases=bazel_releases,
+                 bazel_image_exists=bazel_image_exists):
     """Returns (updates, errors). updates is a list of dicts with name, current,
     new, released and, for pnpm, integrity; errors lists the lookups that
-    failed. Callers must not apply any update if there are errors."""
+    failed. Callers must not apply any update if there are errors. Bazel is
+    only checked if bazel_version (the content of .bazelversion) is given."""
     updates, errors = [], []
+    if bazel_version is not None:
+        update = plan_bazel_update(bazel_version, now, fetch_bazel_releases,
+                                   bazel_image_exists, errors)
+        if update:
+            updates.append(update)
     current = parse_version(node_version(module) or "")
     if not current:
         errors.append("no node.toolchain(node_version) in %s" % MODULE_BAZEL)
@@ -278,9 +357,26 @@ def apply_updates(module, package_json, updates):
     return module, package_json
 
 
+def set_bazel_image_tags(text, version):
+    return BAZEL_IMAGE_TAG.sub(lambda m: m.group(1) + version, text)
+
+
+def apply_bazel_update(bazel_files, updates):
+    """Returns the new content of .bazelversion and the image files ({path:
+    text}) for a Bazel update in updates, or {}."""
+    update = next((u for u in updates if u["name"] == "Bazel"), None)
+    if not update:
+        return {}
+    changed = {BAZEL_VERSION_FILE: update["new"] + "\n"}
+    for path, text in bazel_files.items():
+        if path != BAZEL_VERSION_FILE:
+            changed[path] = set_bazel_image_tags(text, update["new"])
+    return changed
+
+
 def update_summary(updates):
     if not updates:
-        return "The Node.js and pnpm toolchain versions are up to date.\n"
+        return "The Bazel, Node.js and pnpm toolchain versions are up to date.\n"
     lines = [
         "Updates the toolchain versions that the Bazel build downloads, within the current "
         "major version. Generated by `scripts/update_toolchain_versions` (Toolchain updates "
@@ -294,8 +390,12 @@ def update_summary(updates):
                      % (u["name"], u["current"], u["new"], u["released"].date().isoformat()))
     lines += [
         "",
-        "Release notes: [Node.js](https://github.com/nodejs/node/releases), "
+        "Release notes: [Bazel](https://github.com/bazelbuild/bazel/releases), "
+        "[Node.js](https://github.com/nodejs/node/releases), "
         "[pnpm](https://github.com/pnpm/pnpm/releases).",
+        "",
+        "A Bazel update changes `.bazelversion` and the `gcr.io/bazel-public/bazel` image of "
+        "every Cloud Build step together, so the tests run with the new version.",
         "",
         "`MODULE.bazel.lock` is refreshed with the new versions (and `pnpm-lock.yaml` when "
         "pnpm changes, since pnpm records its own version there). Please check the "
@@ -321,6 +421,13 @@ def write(path, text):
         f.write(text)
 
 
+def read_bazel_files():
+    """Returns {path: text} of .bazelversion and the files with the Cloud
+    Build image tag that exist."""
+    return {path: read(path) for path in (BAZEL_VERSION_FILE,) + BAZEL_IMAGE_FILES
+            if os.path.exists(path)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--dry-run", action="store_true", help="Don't change any files.")
@@ -334,7 +441,16 @@ def main():
         print("WARNING: packageManager in %s (%s) differs from pnpm_version in %s (%s)"
               % (PACKAGE_JSON, package_manager_version(package_json), MODULE_BAZEL,
                  pnpm_version(module)), file=sys.stderr)
-    updates, errors = plan_updates(module, now, package_json=package_json)
+    bazel_files = read_bazel_files()
+    bazel_version = bazel_files.get(BAZEL_VERSION_FILE, "").strip()
+    for path, text in bazel_files.items():
+        tags = {m.group(2) for m in BAZEL_IMAGE_TAG.finditer(text)}
+        if path != BAZEL_VERSION_FILE and tags - {bazel_version}:
+            print("WARNING: %s uses gcr.io/bazel-public/bazel:%s, but %s is %s"
+                  % (path, ", ".join(sorted(tags)), BAZEL_VERSION_FILE, bazel_version),
+                  file=sys.stderr)
+    updates, errors = plan_updates(module, now, package_json=package_json,
+                                   bazel_version=bazel_version)
     if errors:
         for error in errors:
             print("ERROR: %s" % error, file=sys.stderr)
@@ -343,11 +459,13 @@ def main():
         print("%s: %s -> %s (released %s)" % (u["name"], u["current"], u["new"],
                                                u["released"].date()))
     if not updates:
-        print("The Node.js and pnpm toolchain versions are up to date.")
+        print("The Bazel, Node.js and pnpm toolchain versions are up to date.")
     if updates and not args.dry_run:
         new_module, new_package_json = apply_updates(module, package_json, updates)
         write(MODULE_BAZEL, new_module)
         write(PACKAGE_JSON, new_package_json)
+        for path, text in apply_bazel_update(bazel_files, updates).items():
+            write(path, text)
     if args.summary:
         write(args.summary, update_summary(updates))
 

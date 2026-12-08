@@ -25,12 +25,6 @@ updates:
       # Keep @types/node at the major of the Node.js toolchain in MODULE.bazel.
       - dependency-name: "@types/node"
         versions: [">=25"]
-      # google-gax 5.x (used by @google-cloud/dataplex and @google-cloud/lineage)
-      # pins google-auth-library to exactly 10.5.0. Another version adds a second
-      # copy whose AuthClient type doesn't match, and the TypeScript build fails.
-      # Remove this once those packages are on google-gax 6 (their next majors).
-      - dependency-name: "google-auth-library"
-        versions: [">10.5.0"]
     groups:
       npm-security-updates:
         applies-to: security-updates

@@ -108,7 +108,7 @@ modules.exports = {
       // Ensure the js file didn't change
       const bufFromFile = fs.readFileSync(unformattedJsFilePath);
       const bufFromContents = Buffer.from(jsContents, "utf-8");
-      expect(bufFromContents.equals(bufFromFile)).equals(true);
+      expect(bufFromContents.equals(new Uint8Array(bufFromFile))).equals(true);
     });
 
     test("format --check accepts correctly formatted files with CRLF line endings", async () => {
