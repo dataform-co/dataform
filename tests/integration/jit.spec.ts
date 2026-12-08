@@ -135,7 +135,7 @@ defaultDataset: ${datasetName}
       // Verify that the table was NOT created
       const tables = await dbadapter.schemas(INTEGRATION_TEST_PROJECT).then((schemas) => {
         if (!schemas.includes(datasetName)) {
-          return [];
+          return [] as dataform.ITableMetadata[];
         }
         return dbadapter.tables(INTEGRATION_TEST_PROJECT, datasetName);
       });

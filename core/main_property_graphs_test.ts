@@ -1077,6 +1077,78 @@ semantic_model:
       ],
     },
     {
+      testName:
+        "ref-level include_dependent_assertions: false overrides graph-level depend_on_dependency_assertions: true",
+      workflowSettings: VALID_WORKFLOW_SETTINGS_YAML,
+      definitionFiles: [
+        {
+          name: "books.sqlx",
+          contents: `config {
+  type: "table",
+  assertions: { rowConditions: ["id > 0"] }
+}
+select 1 as id`,
+        },
+        {
+          name: "graph.yaml",
+          contents: `
+version: 0.2.0.dev0/google
+depend_on_dependency_assertions: true
+semantic_model:
+- name: GraphAssertOverrideGraph
+  entities:
+  - name: Book
+    source:
+      ref:
+        name: books
+        include_dependent_assertions: false
+    primary_key:
+    - id
+`,
+        },
+      ],
+      expectedPropertyGraphs: [
+        {
+          target: {
+            schema: "defaultDataset",
+            name: "GraphAssertOverrideGraph",
+            database: "defaultProject",
+          },
+          canonicalTarget: {
+            schema: "defaultDataset",
+            name: "GraphAssertOverrideGraph",
+            database: "defaultProject",
+          },
+          // Only the table itself: its assertion is not a dependency.
+          dependencyTargets: [
+            {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "books",
+            },
+          ],
+          fileName: "definitions/graph.yaml",
+          description: "",
+          disabled: false,
+          nodes: [
+            {
+              name: "Book",
+              dataSource: {
+                schema: "defaultDataset",
+                name: "books",
+                database: "defaultProject",
+              },
+              keys: ["id"],
+            },
+          ],
+          graphBody:
+            "NODE TABLES (\n" +
+            "  `defaultProject.defaultDataset.books` AS Book KEY (id) PROPERTIES ALL COLUMNS\n" +
+            ")",
+        },
+      ],
+    },
+    {
       testName: "ref to a table respects datasetSuffix, projectSuffix, and namePrefix",
       workflowSettings: `
 defaultProject: defaultProject

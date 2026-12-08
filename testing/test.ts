@@ -56,7 +56,7 @@ export class Test {
     const retries = this.options.retries || 0;
     let lastResult: IRunResult;
     for (let i = 0; i <= retries; i++) {
-      let timer: NodeJS.Timer;
+      let timer: NodeJS.Timeout;
       const timeout = this.options.timeout || Test.DEFAULT_TIMEOUT_MILLIS;
       const result: IRunResult = {
         path,

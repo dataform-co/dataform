@@ -166,7 +166,7 @@ message ActionConfig {
 
     // flag for when we want to add assertions of this dependency in
     // dependency_targets as well.
-    bool include_dependent_assertions = 5;
+    optional bool include_dependent_assertions = 5;
 
     // Configuration options for a Lakehouse (4-part) target.
     LakehouseConfig lakehouse = 6;

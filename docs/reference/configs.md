@@ -483,13 +483,13 @@ Combinations of column(s), each of which should constitute a unique key index fo
 
 Target represents a unique action identifier.
 
-| Field                      | Type                                                                   | Label | Description                                                                               |
-| -------------------------- | ---------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------- |
-| project                    | [string](#string)                                                      |       | The Google Cloud project (database) of the action.                                        |
-| dataset                    | [string](#string)                                                      |       | The dataset (schema) of the action. For notebooks, this is the location.                  |
-| name                       | [string](#string)                                                      |       | The name of the action.                                                                   |
-| includeDependentAssertions | [bool](#bool)                                                          |       | flag for when we want to add assertions of this dependency in dependency_targets as well. |
-| lakehouse                  | [ActionConfig.LakehouseConfig](#dataform-ActionConfig-LakehouseConfig) |       | Configuration options for a Lakehouse (4-part) target.                                    |
+| Field                      | Type                                                                   | Label    | Description                                                                               |
+| -------------------------- | ---------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------- |
+| project                    | [string](#string)                                                      |          | The Google Cloud project (database) of the action.                                        |
+| dataset                    | [string](#string)                                                      |          | The dataset (schema) of the action. For notebooks, this is the location.                  |
+| name                       | [string](#string)                                                      |          | The name of the action.                                                                   |
+| includeDependentAssertions | [bool](#bool)                                                          | optional | flag for when we want to add assertions of this dependency in dependency_targets as well. |
+| lakehouse                  | [ActionConfig.LakehouseConfig](#dataform-ActionConfig-LakehouseConfig) |          | Configuration options for a Lakehouse (4-part) target.                                    |
 
 <a name="dataform-ActionConfig-ViewConfig"></a>
 
@@ -707,12 +707,12 @@ Defines the configuration schema for BigQuery Property Graph YAML files (`defini
 
 Reference to another Dataform action as a backing table source (`source: { ref: ... }`). In `graph.yaml`, a string shorthand `source: { ref: "<action_name>" }` is also accepted and normalized to `{ name: "<action_name>" }`.
 
-| Field                      | Type              | Label | Description                                                                                             |
-| -------------------------- | ----------------- | ----- | ------------------------------------------------------------------------------------------------------- |
-| name                       | [string](#string) |       | Required. Target Dataform action name.                                                                  |
-| schema                     | [string](#string) |       | Optional. Target dataset (schema) name.                                                                 |
-| database                   | [string](#string) |       | Optional. Target Google Cloud project (database) ID.                                                    |
-| includeDependentAssertions | [bool](#bool)     |       | Optional (`include_dependent_assertions` in YAML). If true, depends on assertions of the target action. |
+| Field                      | Type              | Label    | Description                                                                                             |
+| -------------------------- | ----------------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| name                       | [string](#string) |          | Required. Target Dataform action name.                                                                  |
+| schema                     | [string](#string) |          | Optional. Target dataset (schema) name.                                                                 |
+| database                   | [string](#string) |          | Optional. Target Google Cloud project (database) ID.                                                    |
+| includeDependentAssertions | [bool](#bool)     | optional | Optional (`include_dependent_assertions` in YAML). If true, depends on assertions of the target action. |
 
 <a name="dataform-GraphAiContextConfig"></a>
 
