@@ -1,7 +1,7 @@
 BEGIN
 
 -- Declare variables for schema comparison and strategy execution.
-DECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
+DECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING, is_partitioning_column STRING, clustering_ordinal_position INT64>>;
 DECLARE dataform_columns_list STRING;
 DECLARE dataform_columns_merge STRING;
 DECLARE dataform_temp_table_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
@@ -21,7 +21,7 @@ CREATE OR REPLACE TABLE `project-id.dataset-id.incremental_on_schema_change_df_t
 
 -- Compare schemas
 SET dataform_columns = (
-  SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type)), [])
+  SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type, is_partitioning_column, clustering_ordinal_position)), [])
   FROM `project-id.dataset-id.INFORMATION_SCHEMA.COLUMNS`
   WHERE table_name = 'incremental_on_schema_change'
 );
@@ -248,13 +248,56 @@ IF ARRAY_LENGTH(dataform_columns_type_candidates) > 0 THEN
 END IF;
 
 IF ARRAY_LENGTH(dataform_columns_type_changed) > 0 THEN
+  IF EXISTS (
+    SELECT 1
+    FROM UNNEST(dataform_columns_type_changed) AS changed
+    INNER JOIN UNNEST(dataform_columns) AS orig
+      ON orig.column_name = changed.column_name
+    WHERE orig.is_partitioning_column = 'YES'
+  ) THEN
+    RAISE USING MESSAGE = FORMAT(
+      "Cannot change data type of partitioning columns %T for table `project-id.dataset-id.incremental_on_schema_change`",
+      (
+        SELECT ARRAY_AGG(changed.column_name)
+        FROM UNNEST(dataform_columns_type_changed) AS changed
+        INNER JOIN UNNEST(dataform_columns) AS orig
+          ON orig.column_name = changed.column_name
+        WHERE orig.is_partitioning_column = 'YES'
+      )
+    );
+  END IF;
+  DROP TABLE IF EXISTS `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty`;
   EXECUTE IMMEDIATE (
     "CREATE OR REPLACE TABLE `project-id.dataset-id.incremental_on_schema_change_df_temp_test_uuid_empty` (" ||
     (
       SELECT STRING_AGG(FORMAT("`%s` %s", col.column_name, col.old_data_type), ", ")
       FROM UNNEST(dataform_columns_type_changed) AS col
     ) ||
-    ")"
+    IFNULL(
+      (
+        SELECT ", PRIMARY KEY (" || STRING_AGG(FORMAT("`%s`", column_name), ", ") || ") NOT ENFORCED"
+        FROM (
+          SELECT DISTINCT changed.column_name
+          FROM `project-id.dataset-id.INFORMATION_SCHEMA.KEY_COLUMN_USAGE` AS kcu
+          INNER JOIN UNNEST(dataform_columns_type_changed) AS changed
+            ON LOWER(kcu.column_name) = LOWER(changed.column_name)
+          WHERE kcu.table_name = 'incremental_on_schema_change'
+          LIMIT 16
+        )
+      ),
+      ""
+    ) ||
+    ")" ||
+    IFNULL(
+      (
+        SELECT " CLUSTER BY " || STRING_AGG(FORMAT("`%s`", changed.column_name), ", " ORDER BY orig.clustering_ordinal_position)
+        FROM UNNEST(dataform_columns_type_changed) AS changed
+        INNER JOIN UNNEST(dataform_columns) AS orig
+          ON orig.column_name = changed.column_name
+        WHERE orig.clustering_ordinal_position IS NOT NULL
+      ),
+      ""
+    )
   );
   FOR dataform_col IN (
     SELECT column_name, new_data_type

@@ -116,6 +116,7 @@ ts_test_suite(
     srcs = [
         "index_compile_isolated_environment_test.ts",
         "index_incremental_collate_test.ts",
+        "index_incremental_constraints_test.ts",
         "index_incremental_test.ts",
         "index_incremental_type_changes_test.ts",
         "index_location_test.ts",

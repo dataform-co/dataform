@@ -427,7 +427,7 @@ END;`),
 
     let sql = `
 -- Declare variables for schema comparison and strategy execution.
-DECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
+DECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING, is_partitioning_column STRING, clustering_ordinal_position INT64>>;
 DECLARE dataform_columns_list STRING;`;
 
     if (this.isMergeStrategy(table)) {
@@ -463,7 +463,7 @@ CREATE OR REPLACE TABLE ${emptyTempTableName} AS (
     return `
 -- Compare schemas
 SET dataform_columns = (
-  SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type)), [])
+  SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type, is_partitioning_column, clustering_ordinal_position)), [])
   FROM ${this.informationSchemaColumns(target)}
   WHERE table_name = ${this.CompilationSql.sqlString(target.name)}
 );
@@ -506,6 +506,12 @@ SET dataform_columns_type_candidates = (
     );
   }
 
+  private informationSchemaKeyColumnUsage(target: dataform.ITarget): string {
+    return quoteIdentifierPath(
+      `${target.database}.${target.schema}.INFORMATION_SCHEMA.KEY_COLUMN_USAGE`,
+    );
+  }
+
   private validateSchemaChangeStrategySql(
     table: dataform.ITable,
     qualifiedTargetTableName: string,
@@ -545,7 +551,7 @@ ${this.formatColumnDataTypesSql(table.target, emptyTempTableTarget, true)}
 
 ${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
-${this.validateColumnTypeChangesSql(emptyTempTableName)}`;
+${this.validateColumnTypeChangesSql(table.target, qualifiedTargetTableName, emptyTempTableName)}`;
         break;
       case dataform.OnSchemaChange.SYNCHRONIZE:
         const uniqueKeyColumnNames = this.normalizeUniqueKeyColumnNames(table.uniqueKey);
@@ -565,7 +571,7 @@ ${this.formatColumnDataTypesSql(table.target, emptyTempTableTarget, true)}
 
 ${this.filterNarrowingTypeChangesSql(emptyTempTableName)}
 
-${this.validateColumnTypeChangesSql(emptyTempTableName)}`;
+${this.validateColumnTypeChangesSql(table.target, qualifiedTargetTableName, emptyTempTableName)}`;
         break;
     }
     return sql;
@@ -761,15 +767,62 @@ END IF;`;
 END IF;`;
   }
 
-  private validateColumnTypeChangesSql(emptyTempTableName: string): string {
+  private validateColumnTypeChangesSql(
+    target: dataform.ITarget,
+    qualifiedTargetTableName: string,
+    emptyTempTableName: string,
+  ): string {
     return `IF ARRAY_LENGTH(dataform_columns_type_changed) > 0 THEN
+  IF EXISTS (
+    SELECT 1
+    FROM UNNEST(dataform_columns_type_changed) AS changed
+    INNER JOIN UNNEST(dataform_columns) AS orig
+      ON orig.column_name = changed.column_name
+    WHERE orig.is_partitioning_column = 'YES'
+  ) THEN
+    RAISE USING MESSAGE = FORMAT(
+      "Cannot change data type of partitioning columns %T for table ${this.escapeSqlString(qualifiedTargetTableName)}",
+      (
+        SELECT ARRAY_AGG(changed.column_name)
+        FROM UNNEST(dataform_columns_type_changed) AS changed
+        INNER JOIN UNNEST(dataform_columns) AS orig
+          ON orig.column_name = changed.column_name
+        WHERE orig.is_partitioning_column = 'YES'
+      )
+    );
+  END IF;
+  DROP TABLE IF EXISTS ${emptyTempTableName};
   EXECUTE IMMEDIATE (
     "CREATE OR REPLACE TABLE ${this.escapeSqlString(emptyTempTableName)} (" ||
     (
       SELECT STRING_AGG(FORMAT("\`%s\` %s", col.column_name, col.old_data_type), ", ")
       FROM UNNEST(dataform_columns_type_changed) AS col
     ) ||
-    ")"
+    IFNULL(
+      (
+        SELECT ", PRIMARY KEY (" || STRING_AGG(FORMAT("\`%s\`", column_name), ", ") || ") NOT ENFORCED"
+        FROM (
+          SELECT DISTINCT changed.column_name
+          FROM ${this.informationSchemaKeyColumnUsage(target)} AS kcu
+          INNER JOIN UNNEST(dataform_columns_type_changed) AS changed
+            ON LOWER(kcu.column_name) = LOWER(changed.column_name)
+          WHERE kcu.table_name = ${this.CompilationSql.sqlString(target.name)}
+          LIMIT 16
+        )
+      ),
+      ""
+    ) ||
+    ")" ||
+    IFNULL(
+      (
+        SELECT " CLUSTER BY " || STRING_AGG(FORMAT("\`%s\`", changed.column_name), ", " ORDER BY orig.clustering_ordinal_position)
+        FROM UNNEST(dataform_columns_type_changed) AS changed
+        INNER JOIN UNNEST(dataform_columns) AS orig
+          ON orig.column_name = changed.column_name
+        WHERE orig.clustering_ordinal_position IS NOT NULL
+      ),
+      ""
+    )
   );
 ${this.alterTableColumnTypesLoopSql(emptyTempTableName)}
 END IF;`;

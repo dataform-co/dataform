@@ -1,7 +1,7 @@
 BEGIN
 
 -- Declare variables for schema comparison and strategy execution.
-DECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
+DECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING, is_partitioning_column STRING, clustering_ordinal_position INT64>>;
 DECLARE dataform_columns_list STRING;
 DECLARE dataform_temp_table_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;
 DECLARE dataform_columns_added ARRAY<STRUCT<column_name STRING, data_type STRING>>;
@@ -19,7 +19,7 @@ CREATE OR REPLACE TABLE `project-id.dataset-id.incremental_on_schema_change_df_t
 
 -- Compare schemas
 SET dataform_columns = (
-  SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type)), [])
+  SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type, is_partitioning_column, clustering_ordinal_position)), [])
   FROM `project-id.dataset-id.INFORMATION_SCHEMA.COLUMNS`
   WHERE table_name = 'incremental_on_schema_change'
 );

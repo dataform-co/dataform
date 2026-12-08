@@ -322,7 +322,7 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
     const fullSql = builtTasks[0].statement;
     // The internal variables are declared at the start of the inner block...
     expect(fullSql).to.match(
-      /^BEGIN\nBEGIN\n\n-- Declare variables for schema comparison and strategy execution.\nDECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING>>;/,
+      /^BEGIN\nBEGIN\n\n-- Declare variables for schema comparison and strategy execution.\nDECLARE dataform_columns ARRAY<STRUCT<column_name STRING, data_type STRING, is_partitioning_column STRING, clustering_ordinal_position INT64>>;/,
     );
     // ...which is closed before the post-operations, so they are out of scope there.
     const [beforePostOps] = fullSql.split("SELECT 1;");
@@ -408,17 +408,25 @@ suite("ExecutionSql with 'onSchemaChange'", () => {
         const raiseIdx = sql.indexOf("Schema mismatch defined by on_schema_change = 'FAIL'.");
         expect(raiseIdx).to.be.greaterThan(reverseAlterIdx);
         expect(sql).to.not.include(emptyCreateLiteral);
+        expect(sql).to.not.include("INFORMATION_SCHEMA.KEY_COLUMN_USAGE");
+        expect(sql).to.not.include("Cannot change data type of partitioning columns");
         continue;
       }
 
+      const partGuardIdx = sql.indexOf("Cannot change data type of partitioning columns");
       const preValidateCreateIdx = sql.indexOf(emptyCreateLiteral);
+      const kcuIdx = sql.indexOf("INFORMATION_SCHEMA.KEY_COLUMN_USAGE");
+      const clusterByIdx = sql.indexOf(" CLUSTER BY ");
       const forwardAlterIdx = sql.indexOf(emptyAlterLiteral, preValidateCreateIdx);
       const applySection = sql.slice(stagingIdx);
       const alterTypeIdx = applySection.indexOf("ALTER COLUMN `%s` SET DATA TYPE %s");
       const addColIdx = applySection.indexOf("ADD COLUMN IF NOT EXISTS");
 
-      expect(preValidateCreateIdx).to.be.greaterThan(reverseAlterIdx);
-      expect(forwardAlterIdx).to.be.greaterThan(preValidateCreateIdx);
+      expect(partGuardIdx).to.be.greaterThan(reverseAlterIdx);
+      expect(preValidateCreateIdx).to.be.greaterThan(partGuardIdx);
+      expect(kcuIdx).to.be.greaterThan(preValidateCreateIdx);
+      expect(clusterByIdx).to.be.greaterThan(kcuIdx);
+      expect(forwardAlterIdx).to.be.greaterThan(clusterByIdx);
       expect(stagingIdx).to.be.greaterThan(forwardAlterIdx);
       expect(alterTypeIdx).to.be.greaterThan(-1);
       expect(addColIdx).to.be.greaterThan(alterTypeIdx);
@@ -557,6 +565,10 @@ suite("ExecutionSql target identifiers", () => {
         "`p\\`r.d\\\\s.INFORMATION_SCHEMA.COLUMN_FIELD_PATHS`",
       ],
       [
+        "`project-id.dataset-id.INFORMATION_SCHEMA.KEY_COLUMN_USAGE`",
+        "`p\\`r.d\\\\s.INFORMATION_SCHEMA.KEY_COLUMN_USAGE`",
+      ],
+      [
         "'incremental_on_schema_change_df_temp_test_uuid_empty'",
         "'a`b\"c\\'d\\\\_df_temp_test_uuid_empty'",
       ],
@@ -660,7 +672,7 @@ suite("ExecutionSql default uniqueIdGenerator", () => {
     const emptyTempMatches = sql.match(/tbl_df_temp_[0-9a-f]{16}_empty/g);
     const stagingMatches = sql.match(/`staging_table_temp_[0-9a-f]{16}`/g);
 
-    expect(emptyTempMatches).to.have.lengthOf(9);
+    expect(emptyTempMatches).to.have.lengthOf(10);
     expect(new Set(emptyTempMatches).size).to.equal(1);
     expect(stagingMatches).to.have.lengthOf(4);
     expect(new Set(stagingMatches).size).to.equal(1);
