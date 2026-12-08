@@ -22,7 +22,7 @@ import { isLakehouseTarget, targetIdentityKey } from "df/cli/api/utils/targets";
 import { Timer } from "df/cli/api/utils/timer";
 import { Flags } from "df/common/flags";
 import { retry } from "df/common/promises";
-import { deepClone, equals } from "df/common/protos";
+import { deepClone } from "df/common/protos";
 import { targetAsReadableString } from "df/core/targets";
 import { version } from "df/core/version";
 import { dataform } from "df/protos/ts";
@@ -579,8 +579,9 @@ export class Runner {
       return actionResult;
     }
 
-    const resumedActionResult = this.runResult.actions.find((existingActionResult) =>
-      equals(dataform.Target, existingActionResult.target, action.target),
+    const actionKey = targetIdentityKey(action.target);
+    const resumedActionResult = this.runResult.actions.find(
+      (existingActionResult) => targetIdentityKey(existingActionResult.target) === actionKey,
     );
     if (resumedActionResult) {
       actionResult = resumedActionResult;
