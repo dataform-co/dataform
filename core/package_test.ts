@@ -161,7 +161,7 @@ suite("@dataform/core bare V8 runtime", () => {
 
     const utf8Query = "SELECT 'zażółć gęślą jaźń — 日本語 — 🚀' AS label";
     const hostEncodedRequest = dataform.JitCompilationRequest.encode({
-      jitCode: `async (ctx) => ${JSON.stringify(utf8Query)}`,
+      jitCode: `async (ctx) => "${utf8Query}"`,
       target: { database: "db", schema: "schema", name: "name" },
       compilationTargetType:
         dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_OPERATION,
