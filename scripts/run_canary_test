@@ -87,14 +87,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# When running on cloudbuild, the token will have been generated in the previous steps
-if [[ -f ~/gcp_token.txt ]]; then
-  GCP_TOKEN=$(cat ~/gcp_token.txt)
-elif command -v gcloud >/dev/null 2>&1; then
-  GCP_TOKEN=$(gcloud auth application-default print-access-token)
-else
+# The token is only kept in memory, never written to disk.
+if ! command -v gcloud >/dev/null 2>&1; then
   echo "Error: Unable to obtain GCP access token." 1>&2
   exit 1
+fi
+if [[ -n "${BUILD_ID:-}" ]]; then
+  # On Cloud Build, use the build's service account.
+  GCP_TOKEN=$(gcloud auth print-access-token)
+else
+  GCP_TOKEN=$(gcloud auth application-default print-access-token)
 fi
 
 echo "Verifying GCS bucket exists: ${_CANARY_BUCKET}"
@@ -182,7 +184,8 @@ SIGNED_TARBALL_URL=$(gcloud storage sign-url "gs://${_CANARY_BUCKET}/${TARBALL_N
   --region="${_CANARY_LOCATION}" \
   --format="value(signed_url)")
 
-echo "Uploading package.json referencing ${SIGNED_TARBALL_URL}..."
+# The signed URL grants access to the tarball, so it isn't logged.
+echo "Uploading package.json referencing a signed URL for gs://${_CANARY_BUCKET}/${TARBALL_NAME}..."
 PACKAGE_JSON_CONTENTS=$(cat <<EOF | base64 -w 0
 {
   "name": "canary-project",

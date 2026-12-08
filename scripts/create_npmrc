@@ -1,4 +1,9 @@
 set -e
+# The file contains a token, so only its owner may read it. chmod covers a file
+# that already exists with wider permissions.
+umask 077
+touch ~/.npmrc
+chmod 600 ~/.npmrc
 cat > ~/.npmrc <<EOL
 registry=https://us-npm.pkg.dev/artifact-foundry-prod/npm-3p-trusted/
 //us-npm.pkg.dev/artifact-foundry-prod/npm-3p-trusted/:always-auth=true
