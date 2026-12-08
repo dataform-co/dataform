@@ -52,7 +52,7 @@
     "rollup-plugin-dts": "^6.4.1",
     "source-map-support": "^0.5.21",
     "ts-mockito": "^2.6.1",
-    "typescript": "5.5.4",
+    "typescript": "6.0.3",
     "typescript-eslint": "^8.70.0",
     "webpack": "5.104.1",
     "webpack-cli": "4.10.0"
