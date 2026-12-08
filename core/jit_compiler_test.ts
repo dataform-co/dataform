@@ -2,7 +2,7 @@ import { expect } from "chai";
 import Long from "long";
 
 import { Structs } from "df/common/protos/structs";
-import { jitCompile } from "df/core/jit_compiler";
+import { jitCompile, jitCompiler } from "df/core/jit_compiler";
 import { dataform } from "df/protos/ts";
 import { suite, test, writeDefinitionFile, writeWorkflowSettingsFile } from "df/testing";
 import { TmpDirFixture } from "df/testing/fixtures";
@@ -26,6 +26,50 @@ suite("jit_compiler", ({ afterEach }) => {
     database: "db",
     schema: "schema",
     name: "name",
+  });
+
+  suite("jitCompiler", () => {
+    function isStandalone(bytes: Uint8Array): boolean {
+      return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+    }
+
+    test("returns the encoded response as a standalone Uint8Array", async () => {
+      const request = dataform.JitCompilationRequest.encode({
+        jitCode: `async (ctx) => "SELECT 1"`,
+        target,
+        compilationTargetType:
+          dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_OPERATION,
+      }).finish();
+
+      const response = await jitCompiler(rpcCallback).compile(request);
+
+      expect(isStandalone(response)).to.equal(true);
+      expect(dataform.JitCompilationResponse.decode(response).operation.queries).to.deep.equal([
+        "SELECT 1",
+      ]);
+    });
+
+    test("passes RPC requests to the callback as standalone Uint8Arrays", async () => {
+      const rpcRequests: Uint8Array[] = [];
+      const request = dataform.JitCompilationRequest.encode({
+        jitCode: `async (ctx) => {
+          await ctx.adapter.execute({ statement: "SELECT 1" });
+          return "SELECT 2";
+        }`,
+        target,
+        compilationTargetType:
+          dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_OPERATION,
+      }).finish();
+
+      await jitCompiler((method, rpcRequest, callback) => {
+        rpcRequests.push(rpcRequest);
+        callback(null, new Uint8Array());
+      }).compile(request);
+
+      expect(rpcRequests).to.have.lengthOf(1);
+      expect(isStandalone(rpcRequests[0])).to.equal(true);
+      expect(dataform.ExecuteRequest.decode(rpcRequests[0]).statement).to.equal("SELECT 1");
+    });
   });
 
   suite("jitCompileOperation", () => {

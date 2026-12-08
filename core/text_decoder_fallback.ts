@@ -176,10 +176,10 @@ export class Utf8TextDecoder {
 
 // Look up any host-provided TextDecoder dynamically on globalThis/global so
 // webpack's ProvidePlugin does not rewrite this lookup into a self-reference.
-const hostGlobal = (typeof globalThis !== "undefined" ? globalThis : global) as unknown as {
-  [key: string]: unknown;
-};
-const nativeTextDecoder = hostGlobal["TextDecoder"];
+const nativeTextDecoder: unknown = Reflect.get(
+  typeof globalThis !== "undefined" ? globalThis : global,
+  "TextDecoder",
+);
 
 export const TextDecoderFallback: new (
   label?: string,

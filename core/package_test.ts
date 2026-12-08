@@ -154,4 +154,32 @@ suite("@dataform/core bare V8 runtime", () => {
       longUtf8Comment,
     );
   });
+
+  test("jitCompiler returns a standalone Uint8Array without TextDecoder or Node globals", async () => {
+    const { context, core } = loadCoreInBareVm({});
+    expect(vm.runInContext("typeof TextDecoder", context)).to.equal("undefined");
+
+    const utf8Query = "SELECT 'zażółć gęślą jaźń — 日本語 — 🚀' AS label";
+    const hostEncodedRequest = dataform.JitCompilationRequest.encode({
+      jitCode: `async (ctx) => ${JSON.stringify(utf8Query)}`,
+      target: { database: "db", schema: "schema", name: "name" },
+      compilationTargetType:
+        dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_OPERATION,
+    }).finish();
+    // Construct the request inside the VM realm, like the Uint8Array request of main().
+    const vmUint8ArrayCtor = vm.runInContext("Uint8Array", context);
+
+    const response = await core
+      .jitCompiler(() => {
+        throw new Error("Unexpected RPC");
+      })
+      .compile(new vmUint8ArrayCtor(hostEncodedRequest));
+
+    expect(response.byteOffset).to.equal(0);
+    expect(response.byteLength).to.equal(response.buffer.byteLength);
+    const decoded = dataform.JitCompilationResponse.decode(
+      new Uint8Array(response.buffer, 0, response.byteLength),
+    );
+    expect(decoded.operation?.queries).to.deep.equal([utf8Query]);
+  });
 });

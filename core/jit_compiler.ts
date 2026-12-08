@@ -108,7 +108,7 @@ export function jitCompile(
   rpcCallback: RpcCallback,
 ): Promise<dataform.IJitCompilationResponse> {
   const rpcImpl: $protobuf.RPCImpl = (method, internalRequest, callback) => {
-    rpcCallback(method.name, internalRequest, callback);
+    rpcCallback(method.name, toStandaloneUint8Array(internalRequest), callback);
   };
   const dbAdapter = dataform.DbAdapter.create(rpcImpl);
 

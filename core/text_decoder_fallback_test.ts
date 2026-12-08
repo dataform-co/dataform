@@ -1,4 +1,6 @@
 import { expect } from "chai";
+import * as fs from "fs";
+import * as vm from "vm";
 
 import { TextDecoderFallback, Utf8TextDecoder } from "df/core/text_decoder_fallback";
 import { suite, test } from "df/testing";
@@ -6,6 +8,38 @@ import { suite, test } from "df/testing";
 suite("text_decoder_fallback", () => {
   test("TextDecoderFallback delegates to host TextDecoder when available", () => {
     expect(TextDecoderFallback).to.equal(globalThis.TextDecoder);
+  });
+
+  test("TextDecoderFallback is Utf8TextDecoder when the host has no TextDecoder", () => {
+    // Evaluate the compiled module in a bare V8 context, which has no TextDecoder global.
+    const context = vm.createContext({});
+    expect(vm.runInContext("typeof TextDecoder", context)).to.equal("undefined");
+    const moduleExports: any = {};
+    vm.compileFunction(
+      fs.readFileSync(require.resolve("df/core/text_decoder_fallback"), "utf8"),
+      ["exports"],
+      { parsingContext: context },
+    )(moduleExports);
+
+    expect(moduleExports.TextDecoderFallback).to.equal(moduleExports.Utf8TextDecoder);
+    expect(
+      new moduleExports.TextDecoderFallback().decode(new TextEncoder().encode("zażółć 🚀")),
+    ).to.equal("zażółć 🚀");
+  });
+
+  test("rejects streaming and inputs that are not buffers", () => {
+    const decoder = new Utf8TextDecoder();
+
+    expect(() => decoder.decode(new Uint8Array([0x61]), { stream: true })).to.throw(
+      Error,
+      "Streaming UTF-8 decoding is not supported.",
+    );
+    for (const input of [null, "text", 42, {}, [0x61]]) {
+      expect(() => decoder.decode(input as any)).to.throw(
+        TypeError,
+        "The input argument must be an ArrayBuffer or ArrayBufferView.",
+      );
+    }
   });
 
   test("validates encoding labels and options", () => {
