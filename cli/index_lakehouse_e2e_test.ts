@@ -581,6 +581,10 @@ SELECT 2 AS id, STRUCT('ok2' AS nested_note) AS details`,
           const keptDetailsField = clearedMetadata?.fields?.find((f) => f.name === "details");
           expect(clearedIdField?.description || "").to.equal("");
           expect(keptDetailsField?.description).to.equal("Top-level struct column");
+          expect(await selectAllLakehouseRows(tableName)).to.eql([
+            { id: 1, details: { nested_note: "ok" } },
+            { id: 2, details: { nested_note: "ok2" } },
+          ]);
         },
       );
     },
