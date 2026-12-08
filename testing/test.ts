@@ -1,8 +1,14 @@
 import { AsyncLocalStorage } from "async_hooks";
+import { performance } from "perf_hooks";
 
 import { IRunContext, IRunResult, Runner, Suite } from "df/testing";
 
-const testExecutionScopeStorage = new AsyncLocalStorage<symbol>();
+interface ITestExecutionContext {
+  scope: symbol;
+  abortSignal?: AbortSignal;
+}
+
+const testExecutionContextStorage = new AsyncLocalStorage<ITestExecutionContext>();
 
 /**
  * Returns a unique token identifying the currently executing test attempt (covering its
@@ -10,7 +16,25 @@ const testExecutionScopeStorage = new AsyncLocalStorage<symbol>();
  * (e.g. in suite-level `before` / `after` hooks).
  */
 export function getCurrentTestExecutionScope(): symbol | undefined {
-  return testExecutionScopeStorage.getStore();
+  return testExecutionContextStorage.getStore()?.scope;
+}
+
+/**
+ * Returns an AbortSignal that aborts when the currently running test attempt times out,
+ * or `undefined` outside a test body / `beforeEach` hook (e.g. in `afterEach` or suite hooks).
+ */
+export function getCurrentTestAbortSignal(): AbortSignal | undefined {
+  return testExecutionContextStorage.getStore()?.abortSignal;
+}
+
+/**
+ * Executes `fn` outside any active test execution context (clearing both execution scope and
+ * timeout abort signal). Use for lazily initialized, process-wide shared fixtures (such as
+ * `getBaseProjectTemplate()`) whose setup must not be tied to or aborted by the first test that
+ * triggers it.
+ */
+export function runOutsideTestContext<T>(fn: () => T): T {
+  return testExecutionContextStorage.exit(fn);
 }
 
 interface ITestOptions {
@@ -71,35 +95,49 @@ export class Test {
     for (let i = 0; i <= retries; i++) {
       let timer: NodeJS.Timeout;
       const timeout = this.options.timeout || Test.DEFAULT_TIMEOUT_MILLIS;
+      const startTimeMs = performance.now();
+      const executionScope = Symbol(path.join(" > "));
+      const abortController = new AbortController();
       const result: IRunResult = {
         path,
         outcome: "failed",
       };
+      ctx.onTestStart?.(executionScope, path, startTimeMs);
       try {
-        const executionScope = Symbol(path.join(" > "));
         await Promise.race([
-          testExecutionScopeStorage.run(executionScope, async () => {
-            const hookCtx = {
-              ...ctx,
-              path,
-            };
-            for (const beforeEach of ctx.beforeEaches) {
-              await beforeEach.run(hookCtx);
-            }
-            try {
-              // Run the test.
-              await this.fn();
-            } finally {
-              // Always run the after eaches.
-              for (const afterEach of ctx.afterEaches) {
-                await afterEach.run(hookCtx);
+          testExecutionContextStorage.run(
+            { scope: executionScope, abortSignal: abortController.signal },
+            async () => {
+              const hookCtx = {
+                ...ctx,
+                path,
+              };
+              for (const beforeEach of ctx.beforeEaches) {
+                await beforeEach.run(hookCtx);
               }
-            }
-          }),
+              try {
+                // Run the test.
+                await this.fn();
+              } finally {
+                // Keep `scope` so TmpDirFixture(afterEach) cleans up only this attempt's dirs,
+                // while clearing `abortSignal` so cleanup hooks are not immediately aborted.
+                await testExecutionContextStorage.run(
+                  { scope: executionScope, abortSignal: undefined },
+                  async () => {
+                    for (const afterEach of ctx.afterEaches) {
+                      await afterEach.run(hookCtx);
+                    }
+                  },
+                );
+              }
+            },
+          ),
           new Promise((_, reject) => {
             timer = setTimeout(() => {
               result.outcome = "timeout";
-              reject(new Error(`Timed out (${timeout}ms).`));
+              const timeoutError = new Error(`Timed out (${timeout}ms).`);
+              abortController.abort(timeoutError);
+              reject(timeoutError);
             }, timeout);
           }),
         ]);
@@ -108,6 +146,8 @@ export class Test {
         result.err = e;
       } finally {
         clearTimeout(timer);
+        ctx.onTestEnd?.(executionScope);
+        result.durationMs = Math.round(performance.now() - startTimeMs);
       }
 
       lastResult = result;
@@ -117,5 +157,6 @@ export class Test {
     }
 
     ctx.results.push(lastResult);
+    ctx.onResult?.(lastResult);
   }
 }

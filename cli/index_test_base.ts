@@ -13,6 +13,7 @@ import {
   getProcessResult,
   nodePath,
   npmPath,
+  runOutsideTestContext,
   writeDefinitionFile,
   writeWorkflowSettingsFile,
 } from "df/testing";
@@ -63,7 +64,10 @@ let baseProjectTemplatePromise: Promise<string> | undefined;
 
 async function getBaseProjectTemplate(): Promise<string> {
   if (baseProjectTemplatePromise === undefined) {
-    baseProjectTemplatePromise = (async () => {
+    // Run the entire shared template builder (`dataform init` + `npm install`) outside any
+    // active test context so a timeout in the first test that triggers initialization does not
+    // abort the shared build or propagate its timeout error to subsequent tests.
+    baseProjectTemplatePromise = runOutsideTestContext(async () => {
       const tmpRoot = process.env.TEST_TMPDIR || os.tmpdir();
       const templateDir = fs.mkdtempSync(path.join(tmpRoot, "df_project_template_"));
       const npmCacheDir = fs.mkdtempSync(path.join(tmpRoot, "df_npm_cache_"));
@@ -126,7 +130,7 @@ async function getBaseProjectTemplate(): Promise<string> {
       } finally {
         fs.removeSync(npmCacheDir);
       }
-    })();
+    });
   }
   return baseProjectTemplatePromise;
 }
