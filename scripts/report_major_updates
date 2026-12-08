@@ -167,7 +167,7 @@ def toolchain_majors(versions, sources, errors, today):
     rows = []
     auto = "updated automatically within the major"
     components = [
-        ("Bazel", "bazel", False, ""),
+        ("Bazel", "bazel", False, auto),
         ("Node.js", "nodejs", True, auto),
         ("pnpm", "pnpm", False, auto),
     ]

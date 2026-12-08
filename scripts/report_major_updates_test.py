@@ -88,7 +88,8 @@ class ToolchainTest(unittest.TestCase):
         rows, errors = self.rows()
         self.assertEqual(errors, [])
         self.assertEqual(rows, [
-            ("Bazel", "7.3.2", "7.7.3", "9.3.3", "end of life 2026-12-31"),
+            ("Bazel", "7.3.2", "7.7.3", "9.3.3",
+             "end of life 2026-12-31; updated automatically within the major"),
             # The newest LTS line, not 25 (no LTS).
             ("Node.js (LTS)", "24.13.0", "24.22.3", "26.13.1",
              "end of life 2028-04-30; updated automatically within the major"),
@@ -108,9 +109,10 @@ class ToolchainTest(unittest.TestCase):
         rows, _ = self.rows(versions=versions)
         self.assertNotIn("pnpm", [r[0] for r in rows])
 
-    def test_bazel_patch_only_is_reported(self):
+    def test_bazel_patch_only_is_not_reported(self):
+        # Bazel is updated within its major by the Toolchain updates workflow.
         rows, _ = self.rows(versions=dict(VERSIONS, Bazel=(9, 1, 0)))
-        self.assertIn(("Bazel", "9.1.0", "9.3.3", "", "end of life 2028-12-31"), rows)
+        self.assertNotIn("Bazel", [r[0] for r in rows])
 
     def test_lookup_error_is_reported(self):
         rows, errors = self.rows(fail=("nodejs",))
@@ -206,7 +208,8 @@ class ReportTest(unittest.TestCase):
 
     def test_report(self):
         text = tool.report(MODULE, PACKAGE_JSON, "7.3.2", sources(), NOW)
-        self.assertIn("| Bazel | `7.3.2` | `7.7.3` | `9.3.3` | end of life 2026-12-31 |", text)
+        self.assertIn("| Bazel | `7.3.2` | `7.7.3` | `9.3.3` | end of life 2026-12-31; "
+                      "updated automatically within the major |", text)
         self.assertIn("| `protobuf` | `27.3` | `36.1` |", text)
         self.assertIn("| `yargs` | `^16.2.0` | `18.2.0` |", text)
         self.assertNotIn("Couldn't check", text)

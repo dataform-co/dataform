@@ -1173,7 +1173,7 @@ suite("BigQueryDbAdapter", () => {
         createQueryJob: async () => [
           {
             getQueryResultsStream: () => {
-              const stream = Object.assign(new EventEmitter(), { end: () => undefined });
+              const stream = Object.assign(new EventEmitter(), { end: (): void => undefined });
               process.nextTick(() => {
                 stream.emit("data", { id: 1 });
                 stream.emit("end");
