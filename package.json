@@ -34,7 +34,7 @@
     "@types/js-yaml": "^4.0.5",
     "@types/json-stable-stringify": "^1.2.0",
     "@types/moo": "^0.5.10",
-    "@types/node": "^16.18.126",
+    "@types/node": "^24.19.2",
     "@types/readline-sync": "^1.4.8",
     "@types/semver": "^7.8.0",
     "@types/tmp": "^0.2.0",
