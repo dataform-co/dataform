@@ -12,28 +12,23 @@ import { dataform } from "df/protos/ts";
 import { test } from "df/testing";
 import { dropDatasets, dropStaleDatasets, makeUniqueSuffix } from "df/testing/bigquery";
 import { integrationSuite } from "df/testing/credentials";
-import { compile, datasetsOf, keyBy } from "df/tests/integration/utils";
+import { compile, keyBy } from "df/tests/integration/utils";
 
 const EVALUATE_SCHEMA_SUFFIX = "evaluate";
 const EVALUATE_DATASET = `df_integration_test_${EVALUATE_SCHEMA_SUFFIX}`;
 const EVALUATE_ASSERTIONS_DATASET = `df_integration_test_assertions_${EVALUATE_SCHEMA_SUFFIX}`;
+const DATASETS = [EVALUATE_DATASET];
 
 integrationSuite("@dataform/integration/evaluate", ({ before, after }) => {
   const credentials = dfapi.credentials.read(CREDENTIALS_PATH);
   const dbadapter = new BigQueryDbAdapter(credentials);
   const uniqueSuffix = makeUniqueSuffix();
 
-  // The datasets created by the tests, without the unique suffix.
-  let datasets: string[];
-
   before("drop stale datasets", async () => {
-    datasets = datasetsOf(
-      await compile("tests/integration/bigquery_project", EVALUATE_SCHEMA_SUFFIX),
-    );
     await dropStaleDatasets(dbadapter, {
       project: INTEGRATION_TEST_PROJECT,
       location: INTEGRATION_TEST_LOCATION,
-      prefixes: datasets,
+      prefixes: DATASETS,
     });
   });
 
@@ -41,12 +36,12 @@ integrationSuite("@dataform/integration/evaluate", ({ before, after }) => {
     await dropDatasets(
       dbadapter,
       INTEGRATION_TEST_PROJECT,
-      datasets.map((dataset) => `${dataset}_${uniqueSuffix}`),
+      DATASETS.map((dataset) => `${dataset}_${uniqueSuffix}`),
     );
   });
 
   test("evaluate from valid compiled graph as valid", async () => {
-    // Create and run only the actions evaluated below (and their dependencies).
+    // Create and run only the upstream tables/views needed by the evaluated queries below.
     const compiledGraph = await compile(
       "tests/integration/bigquery_project",
       `${EVALUATE_SCHEMA_SUFFIX}_${uniqueSuffix}`,
@@ -56,15 +51,7 @@ integrationSuite("@dataform/integration/evaluate", ({ before, after }) => {
     const executionGraph = await dfapi.build(
       compiledGraph,
       {
-        actions: [
-          "example_view",
-          "example_materialized_view",
-          "example_table",
-          "example_operation",
-          "example_assertion_pass",
-          "example_incremental",
-        ],
-        includeDependencies: true,
+        actions: ["sample_data", "example_table", "sample_data_2"],
       },
       dbadapter,
     );

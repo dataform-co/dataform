@@ -210,37 +210,36 @@ integrationSuite("@dataform/integration/run_incremental_and_metadata", ({ before
             view: "ALL",
           }),
         ]);
-        return { metadata, entry };
+        return { expected, metadata, entry };
       }),
     );
 
-    expectedMetadatas.forEach((expectedMetadata, index) => {
-      const { metadata, entry } = actualResults[index];
-      expect(metadata.description).to.equal(expectedMetadata.expectedDescription);
-      expect(metadata.fields).to.deep.equal(expectedMetadata.expectedFields);
-      expect(metadata.labels).to.deep.equal(expectedMetadata.expectedLabels);
+    for (const { expected, metadata, entry } of actualResults) {
+      expect(metadata.description).to.equal(expected.expectedDescription);
+      expect(metadata.fields).to.deep.equal(expected.expectedFields);
+      expect(metadata.labels).to.deep.equal(expected.expectedLabels);
 
       const aspects = entry.aspects || {};
       const overviewAspect = Object.entries(aspects).find(([key]) =>
         key.endsWith(".global.overview"),
       )?.[1];
       expect(overviewAspect?.data?.fields?.content?.stringValue).to.equal(
-        expectedMetadata.expectedCatalogOverview,
+        expected.expectedCatalogOverview,
       );
 
       const genericAspect = Object.entries(aspects).find(([key]) =>
         key.endsWith(".global.generic"),
       )?.[1];
-      if (expectedMetadata.expectedCatalogGeneric) {
+      if (expected.expectedCatalogGeneric) {
         expect(genericAspect?.data?.fields?.system?.stringValue).to.equal(
-          expectedMetadata.expectedCatalogGeneric.system,
+          expected.expectedCatalogGeneric.system,
         );
         expect(genericAspect?.data?.fields?.type?.stringValue).to.equal(
-          expectedMetadata.expectedCatalogGeneric.type,
+          expected.expectedCatalogGeneric.type,
         );
       } else {
         expect(genericAspect).to.equal(undefined);
       }
-    });
+    }
   });
 });
