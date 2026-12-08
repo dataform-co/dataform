@@ -8,6 +8,7 @@ import importlib.machinery
 import importlib.util
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -426,23 +427,56 @@ class FixedByOpenPrsTests(unittest.TestCase):
         self.assertFalse(tool.lockfile_fixes({"10.5.0", "13.0.6"}, planned_row()))
         self.assertFalse(tool.lockfile_fixes(set(), planned_row()))
 
-    def test_is_same_repo_pr(self):
-        self.assertTrue(tool.is_same_repo_pr(open_pr(1, "dependabot/npm_and_yarn/x")))
-        self.assertTrue(tool.is_same_repo_pr(open_pr(2, "deps/toolchain-updates")))
-        self.assertTrue(tool.is_same_repo_pr(open_pr(3, "feat/column-types")))
-        self.assertFalse(tool.is_same_repo_pr(open_pr(4, "fix-glob", repo="fork/df")))
+    def test_may_hold_back(self):
+        self.assertTrue(tool.may_hold_back(open_pr(1, "dependabot/npm_and_yarn/x")))
+        self.assertTrue(tool.may_hold_back(open_pr(2, "deps/toolchain-updates")))
+        self.assertTrue(tool.may_hold_back(open_pr(3, "feat/column-types")))
+        self.assertFalse(tool.may_hold_back(open_pr(4, "fix-glob", repo="fork/df")))
         no_repo = open_pr(5, "deleted-fork")
         no_repo["head"]["repo"] = None  # The fork was deleted.
-        self.assertFalse(tool.is_same_repo_pr(no_repo))
+        self.assertFalse(tool.may_hold_back(no_repo))
         with mock.patch.object(tool, "SKIP_BRANCH", "deps/security-updates"):
-            self.assertFalse(tool.is_same_repo_pr(open_pr(6, "deps/security-updates")))
+            self.assertFalse(tool.may_hold_back(open_pr(6, "deps/security-updates")))
+        self.assertFalse(tool.may_hold_back(dict(open_pr(7, "wip"), draft=True)))
 
-    def run_fixed(self, prs, lockfiles, planned):
-        with mock.patch.object(tool, "get_json", return_value=(prs, None)), \
+    def run_fixed(self, prs, lockfiles, planned, unchanged=(), urls=None):
+        """Runs packages_fixed_by_open_prs; PRs in unchanged don't change the
+        lockfile. Records the GitHub API URLs in urls."""
+        def get_json(url, github=False):
+            if urls is not None:
+                urls.append(url)
+            match = re.search(r"/pulls/(\d+)/files", url)
+            if match:
+                name = "README.md" if int(match.group(1)) in unchanged else tool.LOCKFILE
+                return [{"filename": "core/x.ts"}, {"filename": name}], None
+            return prs, None
+        with mock.patch.object(tool, "get_json", side_effect=get_json), \
                 mock.patch.object(tool, "lockfile_at",
-                                  side_effect=lambda repo, sha: lockfiles[sha]), \
+                                  side_effect=lambda repo, sha: lockfiles[sha]) as lockfile_at, \
                 mock.patch("sys.stderr", new_callable=io.StringIO):
-            return tool.packages_fixed_by_open_prs(planned)
+            result = tool.packages_fixed_by_open_prs(planned)
+        self.lockfile_calls = lockfile_at.call_count
+        return result
+
+    def test_pr_that_does_not_change_the_lockfile_does_not_hold_back(self):
+        # Branched before main added the vulnerable 14.0.3 next to a safe 14.0.6.
+        prs = [open_pr(20, "feat/old-branch")]
+        self.assertEqual(self.run_fixed(prs, {"sha20": {"glob": {"14.0.6"}}}, [planned_row()],
+                                        unchanged={20}), {})
+        self.assertEqual(self.lockfile_calls, 0)  # Not even downloaded.
+
+    def test_only_open_prs_into_the_base_branch_are_listed(self):
+        urls = []
+        with mock.patch.object(tool, "BASE_BRANCH", "main"):
+            self.run_fixed([], {}, [planned_row()], urls=urls)
+        self.assertIn("base=main", urls[0])
+        self.assertIn("state=open", urls[0])
+
+    def test_stops_once_every_planned_update_is_matched(self):
+        prs = [open_pr(30, "dependabot/npm_and_yarn/glob"), open_pr(31, "feat/other")]
+        lockfiles = {"sha30": {"glob": {"14.0.6"}}, "sha31": {"glob": {"14.0.6"}}}
+        self.assertEqual(self.run_fixed(prs, lockfiles, [planned_row()]), {("glob", "14.0.6"): 30})
+        self.assertEqual(self.lockfile_calls, 1)
 
     def test_only_prs_that_fix_the_package_count(self):
         prs = [open_pr(10, "fix-deps", repo="fork/df"),    # A fork: ignored.
