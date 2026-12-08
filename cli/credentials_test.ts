@@ -126,6 +126,24 @@ suite("credentialsFromServiceAccountJson", () => {
     expect(JSON.parse(credentials.credentials).universe_domain).to.equal("googleapis.com");
   });
 
+  test("omits universeDomain when universe_domain is uppercase GOOGLEAPIS.COM", () => {
+    const credentials = credentialsFromServiceAccountJson(
+      keyJson({ universe_domain: " GOOGLEAPIS.COM " }),
+      "US",
+    );
+
+    expect(credentials).to.not.have.property("universeDomain");
+  });
+
+  test("lowercases and trims a non-default universe_domain from the key", () => {
+    const credentials = credentialsFromServiceAccountJson(
+      keyJson({ universe_domain: " S3NSAPIS.FR " }),
+      "EU",
+    );
+
+    expect(credentials.universeDomain).to.equal("s3nsapis.fr");
+  });
+
   test("omits universeDomain when the key has no universe_domain", () => {
     const credentials = credentialsFromServiceAccountJson(keyJson(), "US");
 

@@ -57,7 +57,7 @@ export function read(credentialsPath: string): dataform.IBigQuery {
  * and lineage target that same universe. `googleapis.com` is left unset, matching init-creds.
  */
 function assertUniverseDomainMatchesKey(credentials: dataform.IBigQuery): void {
-  const configured = (credentials.universeDomain || "").trim();
+  const configured = (credentials.universeDomain || "").trim().toLowerCase();
   credentials.universeDomain = configured;
   const fromKey = serviceAccountKeyUniverse(credentials.credentials || "");
   if (!fromKey) {
@@ -93,7 +93,7 @@ function serviceAccountKeyUniverse(credentialsJson: string): string | undefined 
   if (!key || typeof key !== "object" || typeof key.universe_domain !== "string") {
     return undefined;
   }
-  const universe = key.universe_domain.trim();
+  const universe = key.universe_domain.trim().toLowerCase();
   return universe || undefined;
 }
 

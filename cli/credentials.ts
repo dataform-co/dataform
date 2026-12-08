@@ -68,7 +68,7 @@ export function credentialsFromServiceAccountJson(
   const cloudCredentials = JSON.parse(keyJson);
   const universeDomain =
     typeof cloudCredentials.universe_domain === "string"
-      ? cloudCredentials.universe_domain.trim()
+      ? cloudCredentials.universe_domain.trim().toLowerCase()
       : "";
   return {
     projectId: cloudCredentials.project_id,

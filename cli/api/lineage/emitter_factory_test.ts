@@ -172,6 +172,23 @@ suite("createLineageEmitter", () => {
     expect(stderr.writes).to.deep.equal([]);
   });
 
+  test("constructs a LineageEmitter when universeDomain is GOOGLEAPIS.COM (case-insensitive GDU)", () => {
+    const stderr = new StderrCapture();
+    const emitter = createLineageEmitter(
+      baseInput({
+        cliEmitLineage: true,
+        readCredentials: dataform.BigQuery.create({
+          projectId: "test-project",
+          location: "US",
+          universeDomain: " GOOGLEAPIS.COM ",
+        }),
+      }),
+      stderr,
+    );
+    expect(emitter).to.be.instanceOf(LineageEmitter);
+    expect(stderr.writes).to.deep.equal([]);
+  });
+
   test("constructs a LineageEmitter when universeDomain is empty (GDU)", () => {
     const stderr = new StderrCapture();
     const emitter = createLineageEmitter(

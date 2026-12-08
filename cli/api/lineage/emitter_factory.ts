@@ -75,9 +75,10 @@ export function createLineageEmitter(
   }
 
   // googleapis.com is the GDU default, including on service-account keys created today.
-  // Only a different universe means the Lineage API is unavailable. Trim so surrounding
-  // spaces do not turn the default domain into a skip.
-  const universeDomain = input.readCredentials.universeDomain?.trim();
+  // Only a different universe means the Lineage API is unavailable. Normalize whitespace
+  // and case so surrounding spaces or uppercase letters do not turn the default domain
+  // into a skip.
+  const universeDomain = input.readCredentials.universeDomain?.trim().toLowerCase();
   if (universeDomain && universeDomain !== DEFAULT_UNIVERSE_DOMAIN) {
     stderr.write(
       "[lineage] Skipped lineage emission: skip_reason=unsupported_universe " +

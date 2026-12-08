@@ -161,6 +161,43 @@ suite("@dataform/api/credentials", ({ afterEach }) => {
     expect(parsed.credentials).to.equal(keyJson);
   });
 
+  test("bigquery credentials normalize universeDomain case and accept case-only differences with the key", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    const credentialsPath = path.join(projectDir, "credentials.json");
+    const keyJson = JSON.stringify({
+      type: "service_account",
+      universe_domain: "S3NSAPIS.FR",
+    });
+    fs.writeFileSync(
+      credentialsPath,
+      JSON.stringify({
+        projectId: "my-gcp-project",
+        universeDomain: " s3nsapis.fr ",
+        credentials: keyJson,
+      }),
+    );
+    const parsed = credentials.read(credentialsPath);
+    expect(parsed.universeDomain).to.equal("s3nsapis.fr");
+    expect(parsed.credentials).to.equal(keyJson);
+  });
+
+  test("bigquery credentials leave universeDomain empty when the key uses uppercase GOOGLEAPIS.COM", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    const credentialsPath = path.join(projectDir, "credentials.json");
+    fs.writeFileSync(
+      credentialsPath,
+      JSON.stringify({
+        projectId: "my-gcp-project",
+        credentials: JSON.stringify({
+          type: "service_account",
+          universe_domain: " GOOGLEAPIS.COM ",
+        }),
+      }),
+    );
+    const parsed = credentials.read(credentialsPath);
+    expect(parsed.universeDomain).to.equal("");
+  });
+
   test("bigquery credentials reject a universeDomain that disagrees with the key", () => {
     const projectDir = tmpDirFixture.createNewTmpDir();
     const credentialsPath = path.join(projectDir, "credentials.json");
