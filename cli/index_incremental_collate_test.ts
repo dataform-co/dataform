@@ -1,4 +1,6 @@
 import { expect } from "chai";
+import * as fs from "fs-extra";
+import * as path from "path";
 
 import * as dfapi from "df/cli/api";
 import { BigQueryDbAdapter } from "df/cli/api/dbadapters/bigquery";
@@ -65,44 +67,46 @@ integrationSuite("incremental", ({ afterEach }) => {
       );
     };
 
+    const runWave = async (definitions: { [tableName: string]: string }) => {
+      fs.emptyDirSync(path.join(projectDir, "definitions"));
+      for (const [tableName, content] of Object.entries(definitions)) {
+        writeDefinitionFile(projectDir, `${tableName}.sqlx`, content);
+      }
+      return await runCli("run", [projectDir, "--credentials", CREDENTIALS_PATH]);
+    };
+
     test(
-      "preserves COLLATE on widened columns, narrowing checks, and added columns in a plain dataset",
+      "preserves COLLATE on widened, added, and narrowed columns across plain and DEFAULT COLLATE datasets",
       { timeout: 300000 },
       async () => {
-        const tableName = "collate_plain";
-        const qualifiedTable = `\`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.${tableName}\``;
+        const plainTable = `\`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}.collate_plain\``;
+        const defaultDsTable = `\`${INTEGRATION_TEST_PROJECT}.${uniqueDefaultCollateDataset}.collate_default_ds\``;
         await dbadapter.execute(
           `CREATE SCHEMA IF NOT EXISTS \`${INTEGRATION_TEST_PROJECT}.${uniqueDataset}\` OPTIONS (location = '${INTEGRATION_TEST_LOCATION}');
-CREATE OR REPLACE TABLE ${qualifiedTable} (
+CREATE OR REPLACE TABLE ${plainTable} (
   id INT64,
   code STRING(5) COLLATE 'und:ci',
   s STRUCT<a STRING COLLATE 'und:ci', arr ARRAY<STRING COLLATE 'und:ci'>, b INT64>,
   plain_s STRUCT<a STRING, b NUMERIC>
 );
-INSERT INTO ${qualifiedTable} VALUES (1, 'abc', STRUCT('x', ['p'], 10), STRUCT('u', NUMERIC '1.5'));`,
+INSERT INTO ${plainTable} VALUES (1, 'abc', STRUCT('x', ['p'], 10), STRUCT('u', NUMERIC '1.5'));
+
+CREATE SCHEMA IF NOT EXISTS \`${INTEGRATION_TEST_PROJECT}.${uniqueDefaultCollateDataset}\` DEFAULT COLLATE 'und:ci' OPTIONS (location = '${INTEGRATION_TEST_LOCATION}');
+CREATE OR REPLACE TABLE ${defaultDsTable} (
+  id INT64,
+  c_inherited STRING(5),
+  c_empty STRING(5) COLLATE ''
+);
+INSERT INTO ${defaultDsTable} VALUES (1, 'abc', 'def');`,
           { bigquery: { location: INTEGRATION_TEST_LOCATION } },
         );
 
-        const writeAndRun = async (onSchemaChange: string, query: string) => {
-          writeDefinitionFile(
-            projectDir,
-            `${tableName}.sqlx`,
-            `
-config {
-  type: "incremental",
-  onSchemaChange: "${onSchemaChange}"
-}
-${query}
-`,
-          );
-          return await runCli("run", [projectDir, "--credentials", CREDENTIALS_PATH]);
-        };
-
-        // Widen top-level STRING(5) and nested STRUCT field with uncollated query outputs, and add
-        // collated scalar, STRUCT (with flexible subfield name), and ARRAY<STRING> columns.
-        const widenAndAddRun = await writeAndRun(
-          "EXTEND",
-          `SELECT
+        // Wave 1: widen & add collated columns in plain dataset + widen inherited and explicit
+        // empty COLLATE '' columns in DEFAULT COLLATE dataset concurrently.
+        const wave1 = await runWave({
+          collate_plain: `
+config { type: "incremental", onSchemaChange: "EXTEND" }
+SELECT
   2 AS id,
   'abcdef' AS code,
   STRUCT('y' AS a, ['q'] AS arr, NUMERIC '2.5' AS b) AS s,
@@ -110,13 +114,17 @@ ${query}
   COLLATE('m', 'und:ci') AS added_ci,
   STRUCT(COLLATE('n', 'und:ci') AS \`sub-ci\`) AS added_struct,
   [COLLATE('o', 'und:ci')] AS added_arr`,
-        );
-        expect(
-          widenAndAddRun.exitCode,
-          `stdout:\n${widenAndAddRun.stdout}\nstderr:\n${widenAndAddRun.stderr}`,
-        ).equals(0);
+          collate_default_ds: `
+config {
+  type: "incremental",
+  schema: "${uniqueDefaultCollateDataset}",
+  onSchemaChange: "EXTEND"
+}
+SELECT 2 AS id, 'abcdef' AS c_inherited, 'ghijkl' AS c_empty`,
+        });
+        expect(wave1.exitCode, `stdout:\n${wave1.stdout}\nstderr:\n${wave1.stderr}`).equals(0);
 
-        const expectedPaths = {
+        const expectedPlainPaths = {
           id: { data_type: "INT64", collation_name: "NULL" },
           code: { data_type: "STRING", collation_name: "und:ci" },
           s: {
@@ -134,13 +142,23 @@ ${query}
           "added_struct.sub-ci": { data_type: "STRING", collation_name: "und:ci" },
           added_arr: { data_type: "ARRAY<STRING>", collation_name: "und:ci" },
         };
-        expect(await getFieldPaths(uniqueDataset, tableName)).deep.equals(expectedPaths);
+        const [plainPathsAfterWiden, defaultDsPaths] = await Promise.all([
+          getFieldPaths(uniqueDataset, "collate_plain"),
+          getFieldPaths(uniqueDefaultCollateDataset, "collate_default_ds"),
+        ]);
+        expect(plainPathsAfterWiden).deep.equals(expectedPlainPaths);
+        expect(defaultDsPaths).deep.equals({
+          id: { data_type: "INT64", collation_name: "NULL" },
+          c_inherited: { data_type: "STRING", collation_name: "und:ci" },
+          c_empty: { data_type: "STRING", collation_name: "" },
+        });
 
-        // Narrowing under EXTEND with uncollated query fields into collated target STRUCT succeeds
-        // without altering the target schema or losing collation.
-        const narrowExtendRun = await writeAndRun(
-          "EXTEND",
-          `SELECT
+        // Wave 2: bidirectional collation mismatch during narrowing succeeds under FAIL without
+        // altering the target schema or losing collation.
+        const wave2 = await runWave({
+          collate_plain: `
+config { type: "incremental", onSchemaChange: "FAIL" }
+SELECT
   3 AS id,
   'ghi' AS code,
   STRUCT('z' AS a, ['r'] AS arr, 3 AS b) AS s,
@@ -148,73 +166,9 @@ ${query}
   'm2' AS added_ci,
   STRUCT('n2' AS \`sub-ci\`) AS added_struct,
   ['o2'] AS added_arr`,
-        );
-        expect(
-          narrowExtendRun.exitCode,
-          `stdout:\n${narrowExtendRun.stdout}\nstderr:\n${narrowExtendRun.stderr}`,
-        ).equals(0);
-        expect(await getFieldPaths(uniqueDataset, tableName)).deep.equals(expectedPaths);
-
-        // Same bidirectional collation mismatch during narrowing succeeds under FAIL as well.
-        const narrowFailRun = await writeAndRun(
-          "FAIL",
-          `SELECT
-  4 AS id,
-  'jkl' AS code,
-  STRUCT('z2' AS a, ['r2'] AS arr, 5 AS b) AS s,
-  STRUCT(COLLATE('w2', 'und:ci') AS a, 6 AS b) AS plain_s,
-  'm3' AS added_ci,
-  STRUCT('n3' AS \`sub-ci\`) AS added_struct,
-  ['o3'] AS added_arr`,
-        );
-        expect(
-          narrowFailRun.exitCode,
-          `stdout:\n${narrowFailRun.stdout}\nstderr:\n${narrowFailRun.stderr}`,
-        ).equals(0);
-        expect(await getFieldPaths(uniqueDataset, tableName)).deep.equals(expectedPaths);
-      },
-    );
-
-    test(
-      "preserves inherited and explicit empty COLLATE '' overrides in a DEFAULT COLLATE dataset",
-      { timeout: 300000 },
-      async () => {
-        const tableName = "collate_default_ds";
-        const qualifiedTable = `\`${INTEGRATION_TEST_PROJECT}.${uniqueDefaultCollateDataset}.${tableName}\``;
-        await dbadapter.execute(
-          `CREATE SCHEMA IF NOT EXISTS \`${INTEGRATION_TEST_PROJECT}.${uniqueDefaultCollateDataset}\` DEFAULT COLLATE 'und:ci' OPTIONS (location = '${INTEGRATION_TEST_LOCATION}');
-CREATE OR REPLACE TABLE ${qualifiedTable} (
-  id INT64,
-  c_inherited STRING(5),
-  c_empty STRING(5) COLLATE ''
-);
-INSERT INTO ${qualifiedTable} VALUES (1, 'abc', 'def');`,
-          { bigquery: { location: INTEGRATION_TEST_LOCATION } },
-        );
-
-        writeDefinitionFile(
-          projectDir,
-          `${tableName}.sqlx`,
-          `
-config {
-  type: "incremental",
-  schema: "${uniqueDefaultCollateDataset}",
-  onSchemaChange: "EXTEND"
-}
-SELECT 2 AS id, 'abcdef' AS c_inherited, 'ghijkl' AS c_empty
-`,
-        );
-        const widenRun = await runCli("run", [projectDir, "--credentials", CREDENTIALS_PATH]);
-        expect(
-          widenRun.exitCode,
-          `stdout:\n${widenRun.stdout}\nstderr:\n${widenRun.stderr}`,
-        ).equals(0);
-
-        expect(await getFieldPaths(uniqueDefaultCollateDataset, tableName)).deep.equals({
-          id: { data_type: "INT64", collation_name: "NULL" },
-          c_inherited: { data_type: "STRING", collation_name: "und:ci" },
-          c_empty: { data_type: "STRING", collation_name: "" },
         });
+        expect(wave2.exitCode, `stdout:\n${wave2.stdout}\nstderr:\n${wave2.stderr}`).equals(0);
+        expect(await getFieldPaths(uniqueDataset, "collate_plain")).deep.equals(expectedPlainPaths);
       },
     );
   });
