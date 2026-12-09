@@ -111,10 +111,9 @@ export class Table extends ActionBuilder<dataform.Table> {
   /**
    * @hidden Stores the generated proto for the compiled graph.
    */
-  private proto = dataform.Table.create({
+  private proto: dataform.Table = dataform.Table.create({
     type: "table",
     enumType: dataform.TableType.TABLE,
-    disabled: false,
     tags: [],
   });
 

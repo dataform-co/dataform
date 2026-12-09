@@ -180,7 +180,6 @@ SELECT 1`;
           fileName: "definitions/file.sqlx",
           type: "table",
           query: '\nSELECT "hello" AS greeting, "a"b" AS quoted\n-- comment with ${1 + 1}',
-          disabled: false,
           enumType: "TABLE",
           hermeticity: "NON_HERMETIC",
         },
@@ -226,7 +225,6 @@ SELECT 1`;
           },
           query:
             "\n\nSELECT 'price is ${amount' AS price, 'tick ` and brace } end' AS tick, 'a\n}b' AS multiline",
-          disabled: false,
           enumType: "TABLE",
           hermeticity: "NON_HERMETIC",
         },
@@ -265,7 +263,6 @@ SELECT 1`;
           fileName: "definitions/file.sqlx",
           type: "table",
           query: `\n${sqlContents}`,
-          disabled: false,
           enumType: "TABLE",
           hermeticity: "NON_HERMETIC",
         },

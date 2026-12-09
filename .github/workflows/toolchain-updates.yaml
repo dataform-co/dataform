@@ -119,6 +119,7 @@ jobs:
     permissions:
       contents: read # Check out the repo; writes use the GitHub App token.
       issues: write # Create the "toolchain" label (the App can't: no issues permission).
+      pull-requests: write # Add the labels to the PR with GITHUB_TOKEN.
     env:
       BAZEL_IMAGE_FILES: >-
         cloudbuild-canary-test.yaml cloudbuild-publish.yaml cloudbuild-test.yaml
@@ -180,7 +181,8 @@ jobs:
 
       # Labels to find the PR easily: "dependencies" as on the Dependabot PRs,
       # and "toolchain" for this one. The App has no issues permission, so
-      # labels are created and added with GITHUB_TOKEN (issues: write).
+      # labels are created (issues: write) and added to the PR
+      # (pull-requests: write) with GITHUB_TOKEN.
       - name: Create the toolchain label
         env:
           GH_TOKEN: ${{ github.token }}

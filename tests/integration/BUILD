@@ -11,6 +11,7 @@ ts_test_suite(
         "jit.spec.ts",
         "property_graph.spec.ts",
         "run.spec.ts",
+        "run_incremental_and_metadata.spec.ts",
         "utils.ts",
     ],
     data = [

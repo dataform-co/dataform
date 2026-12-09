@@ -63,8 +63,6 @@ suite("property_graph", () => {
         target: graphTarget("Simple"),
         canonicalTarget: graphTarget("Simple"),
         fileName: "definitions/graph.yaml",
-        description: "",
-        disabled: false,
         nodes: [
           {
             name: "Account",
@@ -352,8 +350,6 @@ suite("property_graph", () => {
         target: graphTarget("UniGraph"),
         canonicalTarget: graphTarget("UniGraph"),
         fileName: "definitions/graph.yaml",
-        description: "",
-        disabled: false,
         nodes: [
           {
             name: "Process",

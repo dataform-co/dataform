@@ -93,7 +93,6 @@ SELECT 1`,
           },
           type: "incremental",
           disabled: true,
-          protected: false,
           hermeticity: "HERMETIC",
           onSchemaChange: "SYNCHRONIZE",
           bigquery: {
@@ -123,7 +122,6 @@ SELECT 1`,
           fileName: `definitions/${testParameters.filename}`,
           query: "\n\n\nSELECT 1",
           incrementalQuery: "\n\n\nSELECT 1",
-          incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
           actionDescriptor: {
             ...exampleActionDescriptor.outputActionDescriptor,
             reservation: "reservation",
@@ -185,15 +183,11 @@ SELECT 1`;
           name: tableName,
         },
         type: "incremental",
-        disabled: false,
-        protected: false,
         hermeticity: "NON_HERMETIC",
-        onSchemaChange: "IGNORE",
         enumType: "INCREMENTAL",
         fileName: `definitions/${tableName}.sqlx`,
         query: "\n\n\nSELECT 1",
         incrementalQuery: "\n\n\nSELECT 1",
-        incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
         actionDescriptor: {
           metadata: {
             extraProperties: {
@@ -238,15 +232,11 @@ SELECT 1`;
           name: minimalIncrementalTableName,
         },
         type: "incremental",
-        disabled: false,
-        protected: false,
         hermeticity: "NON_HERMETIC",
-        onSchemaChange: "IGNORE",
         enumType: "INCREMENTAL",
         fileName: `definitions/${minimalIncrementalTableName}.sqlx`,
         query: "\n\n\nSELECT 1",
         incrementalQuery: "\n\n\nSELECT 1",
-        incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
       },
     ]);
   });
