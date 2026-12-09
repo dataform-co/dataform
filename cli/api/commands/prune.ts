@@ -153,5 +153,21 @@ function computeIncludedActionKeys(
     }
   }
 
+  // Include auto assertions belonging to selected actions.
+  if (runConfig.includeAssertions) {
+    (compiledGraph.assertions || []).forEach((assertion) => {
+      const parentKey = targetKey(assertion.parentAction);
+      const assertionKey = targetKey(assertion.target);
+
+      if (
+        parentKey !== undefined &&
+        assertionKey !== undefined &&
+        includedActionKeys.has(parentKey)
+      ) {
+        includedActionKeys.add(assertionKey);
+      }
+    });
+  }
+
   return { includedActionKeys, keyByAction };
 }

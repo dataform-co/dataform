@@ -73,6 +73,116 @@ suite("prune", () => {
     );
   });
 
+  test("includeAssertions includes auto assertions for selected tables", () => {
+    const assertionTarget: dataform.ITarget = {
+      database: "p",
+      schema: "d",
+      name: "books_assertions_uniqueKey",
+    };
+
+    const assertion: dataform.IAssertion = {
+      target: assertionTarget,
+      canonicalTarget: assertionTarget,
+      parentAction: TABLE_TARGET,
+      dependencyTargets: [TABLE_TARGET],
+      query: "SELECT 1 WHERE FALSE",
+    };
+
+    const graph = makeCompiledGraph();
+    graph.assertions = [assertion];
+    graph.targets = [...graph.targets, assertionTarget];
+
+    const resultWithoutFlag = prune(graph, {
+      actions: ["books"],
+    });
+
+    expect(resultWithoutFlag.tables).deep.equals([TABLE_ACTION]);
+    expect(resultWithoutFlag.assertions).deep.equals([]);
+
+    const result = prune(graph, {
+      actions: ["books"],
+      includeAssertions: true,
+    });
+
+    expect(result.tables).deep.equals([TABLE_ACTION]);
+    expect(result.assertions).deep.equals([assertion]);
+  });
+
+  test("includeAssertions includes assertions of upstream dependencies", () => {
+    const stagingTarget: dataform.ITarget = {
+      database: "p",
+      schema: "d",
+      name: "stagingTable1",
+    };
+
+    const outputTarget: dataform.ITarget = {
+      database: "p",
+      schema: "d",
+      name: "outputTable2",
+    };
+
+    const assertionTarget: dataform.ITarget = {
+      database: "p",
+      schema: "d",
+      name: "stagingTable1_assertions_uniqueKey",
+    };
+
+    const stagingTable: dataform.ITable = {
+      ...TABLE_ACTION,
+      target: stagingTarget,
+      canonicalTarget: stagingTarget,
+      tags: [],
+      dependencyTargets: [],
+    };
+
+    const outputTable: dataform.ITable = {
+      ...TABLE_ACTION,
+      target: outputTarget,
+      canonicalTarget: outputTarget,
+      tags: ["my_tag"],
+      dependencyTargets: [stagingTarget],
+    };
+
+    const assertion: dataform.IAssertion = {
+      target: assertionTarget,
+      canonicalTarget: assertionTarget,
+      parentAction: stagingTarget,
+      dependencyTargets: [stagingTarget],
+      query: "SELECT 1 WHERE FALSE",
+    };
+
+    const outputAssertionTarget: dataform.ITarget = {
+      database: "p",
+      schema: "d",
+      name: "outputTable2_assertions_uniqueKey",
+    };
+
+    const outputAssertion: dataform.IAssertion = {
+      target: outputAssertionTarget,
+      canonicalTarget: outputAssertionTarget,
+      parentAction: outputTarget,
+      dependencyTargets: [outputTarget],
+      query: "SELECT 1 WHERE FALSE",
+    };
+
+    const graph: dataform.ICompiledGraph = {
+      tables: [stagingTable, outputTable],
+      operations: [],
+      assertions: [assertion, outputAssertion],
+      propertyGraphs: [],
+      targets: [stagingTarget, outputTarget, assertionTarget, outputAssertionTarget],
+    };
+
+    const result = prune(graph, {
+      tags: ["my_tag"],
+      includeDependencies: true,
+      includeAssertions: true,
+    });
+
+    expect(result.tables).deep.equals([stagingTable, outputTable]);
+    expect(result.assertions).deep.equals([assertion, outputAssertion]);
+  });
+
   test("--actions=<graph_name> selects only the graph", () => {
     expect(asPlainObject(prune(makeCompiledGraph(), { actions: ["LibraryGraph"] }))).deep.equals(
       asPlainObject({
