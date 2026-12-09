@@ -57,7 +57,9 @@ export function createYargsCli(cli: ICli) {
     });
 
   const parsed = yargsInstance.argv;
-  if (!parsed._[0]) {
+  // Running a command returns a promise (command handlers are async), so only a synchronous
+  // result can mean that no command was given.
+  if (!(parsed instanceof Promise) && !parsed._[0]) {
     yargs.showHelp();
   }
   return yargsInstance;

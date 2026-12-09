@@ -4,7 +4,7 @@
     "@google-cloud/dataplex": "^6.3.0",
     "@google-cloud/lineage": "^3.2.0",
     "chokidar": "^4.0.3",
-    "fs-extra": "^9.1.0",
+    "fs-extra": "^11.4.1",
     "glob": "14.0.6",
     "google-auth-library": "^11.3.4",
     "google-sql-syntax-ts": "^1.0.3",
@@ -23,13 +23,13 @@
     "tmp": "^0.2.7",
     "typeid-js": "0.7.0",
     "untildify": "^4.0.0",
-    "yargs": "^16.2.2"
+    "yargs": "^17.7.3"
   },
   "devDependencies": {
     "@rollup/plugin-commonjs": "^28.0.9",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@types/chai": "^4.1.7",
-    "@types/fs-extra": "^8.1.0",
+    "@types/fs-extra": "^11.0.4",
     "@types/js-beautify": "^1.8.1",
     "@types/js-yaml": "^4.0.5",
     "@types/json-stable-stringify": "^1.2.0",
@@ -38,7 +38,7 @@
     "@types/readline-sync": "^1.4.8",
     "@types/semver": "^7.8.0",
     "@types/tmp": "^0.2.0",
-    "@types/yargs": "^15.0.5",
+    "@types/yargs": "^17.0.35",
     "chai": "^4.5.0",
     "chalk": "^4.0.0",
     "diff": "^8.0.4",
