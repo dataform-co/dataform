@@ -82,7 +82,7 @@ export const compileCommand: ICommand<ICompileArgs> = {
 
     let watching = true;
 
-    let timeoutID: NodeJS.Timer = null;
+    let timeoutID: NodeJS.Timeout = null;
     let isCompiling = false;
 
     // Initialize watcher.

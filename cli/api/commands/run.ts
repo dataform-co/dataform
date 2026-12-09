@@ -217,7 +217,7 @@ export class Runner {
   private lastNotificationTimestampMillis = 0;
   private stopped = false;
   private cancelled = false;
-  private timeout: NodeJS.Timer;
+  private timeout: NodeJS.Timeout;
   private timedOut = false;
   private skipReason: string = "";
   private executionTask: Promise<dataform.IRunResult>;
