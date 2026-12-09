@@ -282,6 +282,38 @@ suite("warnAboutOverrideProtectedFullRefresh", ({ beforeEach, afterEach }) => {
 
     expect(stderrOutput).deep.equals([]);
   });
+
+  test("matches protected Lakehouse action against warehouseState target without targetType", () => {
+    const lakehouseTarget: dataform.ITarget = {
+      database: "db",
+      schema: "cat.ns",
+      name: "lh_protected",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    };
+    warnAboutOverrideProtectedFullRefresh(
+      {
+        actions: [
+          {
+            type: "table",
+            tableType: "incremental",
+            target: lakehouseTarget,
+            tasks: [{ type: "statement", statement: "SELECT 1" }],
+          },
+        ],
+        warehouseState: {
+          tables: [
+            {
+              target: { database: "db", schema: "cat.ns", name: "lh_protected" },
+              type: dataform.TableMetadata.Type.TABLE,
+            },
+          ],
+        },
+      },
+      [{ target: lakehouseTarget, protected: true }],
+    );
+
+    expect(stderrOutput.join("")).to.include("db.cat.ns.lh_protected");
+  });
 });
 
 function stripAnsi(text: string): string {
