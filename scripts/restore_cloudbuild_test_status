@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+status_file="${PWD}/test-exit-code"
+
+if [ ! -f "$status_file" ]; then
+  echo "ERROR: Missing test-exit-code" >&2
+  exit 1
+fi
+
+status=$(cat "$status_file")
+
+if ! [[ "$status" =~ ^[0-9]+$ ]] || [ "$status" -gt 255 ]; then
+  echo "ERROR: Invalid test exit code: $status" >&2
+  exit 1
+fi
+
+echo "Restoring test exit code: $status"
+exit "$status"
