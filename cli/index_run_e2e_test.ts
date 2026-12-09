@@ -66,7 +66,6 @@ select 1 as \${dataform.projectConfig.vars.testVar2}
             database: INTEGRATION_TEST_PROJECT,
           },
           query: "\n\nselect 1 as testValue2\n",
-          disabled: false,
           fileName: "definitions/example.sqlx",
           hermeticity: "NON_HERMETIC",
           tags: ["someTag"],

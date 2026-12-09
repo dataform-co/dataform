@@ -16,7 +16,6 @@ overrides:
   json-bigint: "^1.0.0"
   y18n: "^5.0.5"
   underscore: "^1.12.1"
-  protobufjs: "^7.6.5"
   ansi-regex: "^3.0.1"
   mdurl: "^2.0.0"
   wrap-ansi: "7.0.0"

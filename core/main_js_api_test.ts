@@ -72,7 +72,6 @@ publish("name", {
                     schema: "otherDataset",
                     name: "name",
                   },
-                  disabled: false,
                   enumType: tableType.toUpperCase(),
                   fileName: "definitions/publish.js",
                   query: "SELECT 1",
@@ -83,9 +82,6 @@ publish("name", {
                         incrementalPostOps: ["post_op"],
                         incrementalPreOps: ["pre_op"],
                         incrementalQuery: "SELECT 1",
-                        incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
-                        protected: false,
-                        onSchemaChange: "IGNORE",
                       }
                     : {}),
                 },
@@ -133,7 +129,6 @@ publish("name", {
                 schema: "defaultDataset",
               },
             ],
-            disabled: false,
             enumType: tableType.toUpperCase(),
             fileName: "definitions/publish.js",
             hermeticity: "NON_HERMETIC",
@@ -147,9 +142,6 @@ publish("name", {
             ...(tableType === "incremental"
               ? {
                   incrementalQuery: "SELECT * FROM `defaultProject.defaultDataset.operation`",
-                  incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
-                  protected: false,
-                  onSchemaChange: "IGNORE",
                 }
               : {}),
           },
@@ -180,7 +172,6 @@ publish("name", {
                 name: "name",
                 schema: "defaultDataset",
               },
-              disabled: false,
               enumType: tableType.toUpperCase(),
               fileName: "definitions/publish.js",
               hermeticity: "NON_HERMETIC",
@@ -193,8 +184,6 @@ publish("name", {
               type: tableType,
               incrementalQuery: "SELECT 1",
               protected: true,
-              onSchemaChange: "IGNORE",
-              incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
             },
           ]);
         });

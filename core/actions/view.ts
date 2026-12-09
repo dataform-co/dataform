@@ -107,10 +107,9 @@ export class View extends ActionBuilder<dataform.Table> {
   /**
    * @hidden Stores the generated proto for the compiled graph.
    */
-  private proto = dataform.Table.create({
+  private proto: dataform.Table = dataform.Table.create({
     type: "view",
     enumType: dataform.TableType.VIEW,
-    disabled: false,
     tags: [],
   });
 
