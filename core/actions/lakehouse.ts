@@ -200,13 +200,19 @@ export function validateLakehouseBigQueryOptions(
 
 const BIGQUERY_DATASET_CHARS_REGEX = /^[A-Za-z0-9_]+$/;
 const BIGQUERY_DATASET_MAX_LENGTH = 1024;
+const BIGQUERY_DATASET_SUFFIX_MAX_LENGTH = BIGQUERY_DATASET_MAX_LENGTH - 2;
+const INFORMATION_SCHEMA_PREFIX_REGEX = /^[A-Za-z0-9_-]+$/;
 
 function isInformationSchemaDataset(dataset: string): boolean {
   const dotIndex = dataset.indexOf(".");
   if (dotIndex <= 0 || dotIndex !== dataset.lastIndexOf(".")) {
     return false;
   }
-  return dataset.slice(dotIndex + 1).toUpperCase() === "INFORMATION_SCHEMA";
+  const prefix = dataset.slice(0, dotIndex);
+  return (
+    INFORMATION_SCHEMA_PREFIX_REGEX.test(prefix) &&
+    dataset.slice(dotIndex + 1).toUpperCase() === "INFORMATION_SCHEMA"
+  );
 }
 
 export function projectUsesLakehouse(session: Session): boolean {
@@ -222,40 +228,83 @@ function validateLakehouseDatasetSetting(
   session: Session,
   settingName: "defaultDataset" | "defaultAssertionDataset" | "datasetSuffix",
   value: string | null | undefined,
-  enforceMaxLength: boolean,
-) {
+  maxLength: number,
+): boolean {
   if (!value) {
-    return;
+    return false;
   }
   const invalidChars = !BIGQUERY_DATASET_CHARS_REGEX.test(value);
-  const tooLong = enforceMaxLength && value.length > BIGQUERY_DATASET_MAX_LENGTH;
+  const tooLong = value.length > maxLength;
   if (invalidChars || tooLong) {
-    const message = enforceMaxLength
-      ? `${settingName} ("${value}") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`
-      : `${settingName} ("${value}") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`;
+    const message =
+      settingName === "datasetSuffix"
+        ? `${settingName} ("${value}") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores, and must be at most 1,022 characters.`
+        : `${settingName} ("${value}") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`;
     session.compileError(new Error(message), "workflow_settings.yaml");
+    return false;
+  }
+  return true;
+}
+
+function validateLakehouseSuffixedDatasetLength(
+  session: Session,
+  settingName: "defaultDataset" | "defaultAssertionDataset",
+  dataset: string,
+  suffix: string,
+) {
+  const suffixed = `${dataset}_${suffix}`;
+  if (suffixed.length > BIGQUERY_DATASET_MAX_LENGTH) {
+    session.compileError(
+      new Error(
+        `${settingName} with datasetSuffix ("${suffixed}") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names must be 1 to 1,024 characters.`,
+      ),
+      "workflow_settings.yaml",
+    );
   }
 }
 
 export function validateLakehouseDefaultDatasets(session: Session) {
-  validateLakehouseDatasetSetting(
+  const defaultDataset = session.projectConfig?.defaultSchema;
+  const defaultAssertionDataset = session.projectConfig?.assertionSchema;
+  const datasetSuffix = session.projectConfig?.schemaSuffix;
+
+  const hasValidDefaultDataset = validateLakehouseDatasetSetting(
     session,
     "defaultDataset",
-    session.projectConfig?.defaultSchema,
-    true,
+    defaultDataset,
+    BIGQUERY_DATASET_MAX_LENGTH,
   );
-  validateLakehouseDatasetSetting(
+  const hasValidDefaultAssertionDataset = validateLakehouseDatasetSetting(
     session,
     "defaultAssertionDataset",
-    session.projectConfig?.assertionSchema,
-    true,
+    defaultAssertionDataset,
+    BIGQUERY_DATASET_MAX_LENGTH,
   );
-  validateLakehouseDatasetSetting(
+  const hasValidDatasetSuffix = validateLakehouseDatasetSetting(
     session,
     "datasetSuffix",
-    session.projectConfig?.schemaSuffix,
-    false,
+    datasetSuffix,
+    BIGQUERY_DATASET_SUFFIX_MAX_LENGTH,
   );
+
+  if (hasValidDatasetSuffix) {
+    if (hasValidDefaultDataset) {
+      validateLakehouseSuffixedDatasetLength(
+        session,
+        "defaultDataset",
+        defaultDataset,
+        datasetSuffix,
+      );
+    }
+    if (hasValidDefaultAssertionDataset) {
+      validateLakehouseSuffixedDatasetLength(
+        session,
+        "defaultAssertionDataset",
+        defaultAssertionDataset,
+        datasetSuffix,
+      );
+    }
+  }
 }
 
 export function validateLakehouseDeclarations(

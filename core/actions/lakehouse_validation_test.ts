@@ -299,7 +299,7 @@ suite("Lakehouse strict dataset naming rules", ({ afterEach }) => {
       ),
     ).compile.compiledGraph;
     expect(partialOverrideGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
-      `datasetSuffix ("bad-suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`,
+      `datasetSuffix ("bad-suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores, and must be at most 1,022 characters.`,
     ]);
     expect(partialOverrideGraph.graphErrors.compilationErrors[0].fileName).equals(
       "workflow_settings.yaml",
@@ -342,7 +342,7 @@ suite("Lakehouse strict dataset naming rules", ({ afterEach }) => {
     expect(invalidGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
       `defaultDataset ("my-bad-override") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
       `defaultAssertionDataset ("ovr.assertions") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
-      `datasetSuffix ("ovr-suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`,
+      `datasetSuffix ("ovr-suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores, and must be at most 1,022 characters.`,
     ]);
 
     const soloSuffixOverrideGraph = runMainInVm(
@@ -355,7 +355,7 @@ suite("Lakehouse strict dataset naming rules", ({ afterEach }) => {
     ).compile.compiledGraph;
     expect(soloSuffixOverrideGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals(
       [
-        `datasetSuffix ("ovr.suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`,
+        `datasetSuffix ("ovr.suf") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores, and must be at most 1,022 characters.`,
       ],
     );
     expect(soloSuffixOverrideGraph.graphErrors.compilationErrors[0].fileName).equals(
@@ -380,7 +380,7 @@ suite("Lakehouse strict dataset naming rules", ({ afterEach }) => {
 
         const lhGraph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
         expect(lhGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
-          `datasetSuffix ("${value}") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores.`,
+          `datasetSuffix ("${value}") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores, and must be at most 1,022 characters.`,
         ]);
         expect(lhGraph.graphErrors.compilationErrors[0].fileName).equals("workflow_settings.yaml");
 
@@ -597,5 +597,195 @@ suite("Lakehouse strict dataset naming rules", ({ afterEach }) => {
     expect(markedDecls.map((d) => d.target.name)).deep.equals(["lh_decl"]);
     expect(unmarkedDecls.map((d) => d.target.name)).deep.equals(["plain_decl"]);
     unmarkedDecls.forEach((d) => expectNoTargetType(d.target));
+  });
+
+  test("validates datasetSuffix max length (1,022) and combined suffixed defaultDataset / defaultAssertionDataset max length (1,024) in Lakehouse", () => {
+    const baseSettings = `defaultProject: my-project\ndefaultLocation: US\ndefaultLakehouseConfig:\n  catalog: def_cat\n  namespace: def_ns\n`;
+
+    // defaultDataset of 1,020 chars + datasetSuffix "dev" = 1,024 chars -> allowed.
+    const okDefaultDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      okDefaultDir,
+      `${baseSettings}defaultDataset: "${"a".repeat(1020)}"\ndatasetSuffix: "dev"\n`,
+    );
+    writeDefinitionFile(okDefaultDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+    expect(
+      runMainInVm(coreExecutionRequestFromPath(okDefaultDir)).compile.compiledGraph.graphErrors
+        .compilationErrors,
+    ).deep.equals([]);
+
+    // defaultDataset of 1,021 chars + datasetSuffix "dev" = 1,025 chars -> 1 error for defaultDataset.
+    const badDefaultDir = tmpDirFixture.createNewTmpDir();
+    const dataset1021 = "a".repeat(1021);
+    writeWorkflowSettingsFile(
+      badDefaultDir,
+      `${baseSettings}defaultDataset: "${dataset1021}"\ndatasetSuffix: "dev"\n`,
+    );
+    writeDefinitionFile(badDefaultDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+    const badDefaultGraph = runMainInVm(coreExecutionRequestFromPath(badDefaultDir)).compile
+      .compiledGraph;
+    expect(badDefaultGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `defaultDataset with datasetSuffix ("${dataset1021}_dev") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names must be 1 to 1,024 characters.`,
+    ]);
+    expect(badDefaultGraph.graphErrors.compilationErrors[0].fileName).equals(
+      "workflow_settings.yaml",
+    );
+
+    // defaultAssertionDataset of 1,020 chars + datasetSuffix "dev" = 1,024 chars -> allowed.
+    const okAssertDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      okAssertDir,
+      `${baseSettings}defaultDataset: "plain_ds"\ndefaultAssertionDataset: "${"a".repeat(1020)}"\ndatasetSuffix: "dev"\n`,
+    );
+    writeDefinitionFile(
+      okAssertDir,
+      "a1.sqlx",
+      `config { type: "assertion" }\nSELECT 1 WHERE FALSE`,
+    );
+    expect(
+      runMainInVm(coreExecutionRequestFromPath(okAssertDir)).compile.compiledGraph.graphErrors
+        .compilationErrors,
+    ).deep.equals([]);
+
+    // defaultAssertionDataset of 1,021 chars + datasetSuffix "dev" = 1,025 chars -> 1 error for defaultAssertionDataset.
+    const badAssertDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      badAssertDir,
+      `${baseSettings}defaultDataset: "plain_ds"\ndefaultAssertionDataset: "${dataset1021}"\ndatasetSuffix: "dev"\n`,
+    );
+    writeDefinitionFile(
+      badAssertDir,
+      "a1.sqlx",
+      `config { type: "assertion" }\nSELECT 1 WHERE FALSE`,
+    );
+    const badAssertGraph = runMainInVm(coreExecutionRequestFromPath(badAssertDir)).compile
+      .compiledGraph;
+    expect(badAssertGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `defaultAssertionDataset with datasetSuffix ("${dataset1021}_dev") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names must be 1 to 1,024 characters.`,
+    ]);
+    expect(badAssertGraph.graphErrors.compilationErrors[0].fileName).equals(
+      "workflow_settings.yaml",
+    );
+
+    // datasetSuffix of 1,022 chars with defaultDataset "d" and no defaultAssertionDataset -> allowed.
+    const okSuffixDir = tmpDirFixture.createNewTmpDir();
+    const suffix1022 = "s".repeat(1022);
+    writeWorkflowSettingsFile(
+      okSuffixDir,
+      `defaultProject: my-project\ndefaultDataset: "d"\ndatasetSuffix: "${suffix1022}"\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      okSuffixDir,
+      "lh_tbl.sqlx",
+      `config { type: "table", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+    );
+    expect(
+      runMainInVm(coreExecutionRequestFromPath(okSuffixDir)).compile.compiledGraph.graphErrors
+        .compilationErrors,
+    ).deep.equals([]);
+
+    // datasetSuffix of 1,023 chars -> 1 error for datasetSuffix only, none for suffixed dataset names.
+    const badSuffixDir = tmpDirFixture.createNewTmpDir();
+    const suffix1023 = "s".repeat(1023);
+    writeWorkflowSettingsFile(
+      badSuffixDir,
+      `defaultProject: my-project\ndefaultDataset: "d"\ndatasetSuffix: "${suffix1023}"\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      badSuffixDir,
+      "lh_tbl.sqlx",
+      `config { type: "table", lakehouse: { catalog: "cat", namespace: "ns" } }\nSELECT 1`,
+    );
+    const badSuffixGraph = runMainInVm(coreExecutionRequestFromPath(badSuffixDir)).compile
+      .compiledGraph;
+    expect(badSuffixGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `datasetSuffix ("${suffix1023}") is not valid in a project that uses Lakehouse. BigQuery dataset suffixes may only contain letters, digits, and underscores, and must be at most 1,022 characters.`,
+    ]);
+    expect(badSuffixGraph.graphErrors.compilationErrors[0].fileName).equals(
+      "workflow_settings.yaml",
+    );
+
+    // Suffix via compilation override pushing defaultDataset past 1,024 chars -> fails on suffixed length.
+    const overrideDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(overrideDir, `${baseSettings}defaultDataset: "${dataset1021}"\n`);
+    writeDefinitionFile(overrideDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+    const overrideGraph = runMainInVm(
+      coreExecutionRequestFromPath(
+        overrideDir,
+        dataform.ProjectConfig.create({ schemaSuffix: "dev" }),
+      ),
+    ).compile.compiledGraph;
+    expect(overrideGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `defaultDataset with datasetSuffix ("${dataset1021}_dev") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names must be 1 to 1,024 characters.`,
+    ]);
+    expect(overrideGraph.graphErrors.compilationErrors[0].fileName).equals(
+      "workflow_settings.yaml",
+    );
+
+    // Default dataset invalid on its own + valid suffix that would also exceed 1,024 -> only defaultDataset error.
+    const invalidBaseDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      invalidBaseDir,
+      `${baseSettings}defaultDataset: "my-dataset"\ndatasetSuffix: "${"s".repeat(1020)}"\n`,
+    );
+    writeDefinitionFile(invalidBaseDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+    const invalidBaseGraph = runMainInVm(coreExecutionRequestFromPath(invalidBaseDir)).compile
+      .compiledGraph;
+    expect(invalidBaseGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `defaultDataset ("my-dataset") is not a valid BigQuery dataset name in a project that uses Lakehouse. BigQuery dataset names may only contain letters, digits, and underscores, and must be 1 to 1,024 characters.`,
+    ]);
+
+    // Without Lakehouse -> suffixed name over 1,024 chars compiles without error with <dataset>_<suffix>.
+    const plainDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      plainDir,
+      `defaultProject: my-project\ndefaultDataset: "${dataset1021}"\ndefaultAssertionDataset: "${dataset1021}"\ndatasetSuffix: "dev"\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(plainDir, "t1.sqlx", `config { type: "table" }\nSELECT 1`);
+    writeDefinitionFile(plainDir, "a1.sqlx", `config { type: "assertion" }\nSELECT 1 WHERE FALSE`);
+    const plainGraph = runMainInVm(coreExecutionRequestFromPath(plainDir)).compile.compiledGraph;
+    expect(plainGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(plainGraph.tables[0].target.schema).equals(`${dataset1021}_dev`);
+    expect(plainGraph.assertions[0].target.schema).equals(`${dataset1021}_dev`);
+  });
+
+  test('rejects declaration with dataset "my dataset.INFORMATION_SCHEMA" in Lakehouse and allows it without Lakehouse', () => {
+    const infoDataset = "my dataset.INFORMATION_SCHEMA";
+
+    const lhDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      lhDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\ndefaultLakehouseConfig:\n  catalog: def_cat\n  namespace: def_ns\n`,
+    );
+    writeDefinitionFile(
+      lhDir,
+      "bad_info_decl.sqlx",
+      `config { type: "declaration", schema: "${infoDataset}", name: "TABLES" }`,
+    );
+    const lhGraph = runMainInVm(coreExecutionRequestFromPath(lhDir)).compile.compiledGraph;
+    expect(lhGraph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+      `Declaration dataset ("${infoDataset}") cannot include '.' in a project that uses Lakehouse. Use a 'lakehouse' block to declare a Lakehouse table, or set 'project' and 'dataset' separately to reference another project.`,
+    ]);
+    expect(lhGraph.graphErrors.compilationErrors[0].fileName).equals(
+      "definitions/bad_info_decl.sqlx",
+    );
+
+    const plainDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      plainDir,
+      `defaultProject: my-project\ndefaultDataset: plain_ds\ndefaultLocation: US\n`,
+    );
+    writeDefinitionFile(
+      plainDir,
+      "ok_info_decl.sqlx",
+      `config { type: "declaration", schema: "${infoDataset}", name: "TABLES" }`,
+    );
+    const plainGraph = runMainInVm(coreExecutionRequestFromPath(plainDir)).compile.compiledGraph;
+    expect(plainGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(asPlainObject(plainGraph.declarations[0].target)).deep.equals({
+      database: "my-project",
+      schema: infoDataset,
+      name: "TABLES",
+    });
   });
 });
