@@ -1,35 +1,50 @@
 #!/bin/bash
 set -euo pipefail
 
-# Negative counterpart of scripts/run_canary_test: runs scripts/run_canary_test itself against the
-# deliberately broken Core bundle tools/canary/negative/package.tar.gz, and verifies that it
-# reports a failure, caused by compilationResults.create returning the error in
-# tools/canary/negative/expected_error.json. This guards against the canary test passing
-# vacuously (e.g. because the uploaded bundle is not actually the one used for compilation, or
-# because the canary test's own failure detection is broken).
+# Negative counterpart of scripts/run_canary_test: runs scripts/run_canary_test itself against a
+# deliberately broken Core bundle, and verifies that it reports the kind of failure expected for
+# that bundle. This guards against the canary test passing vacuously (e.g. because the uploaded
+# bundle is not actually the one used for compilation, or because the canary test's own failure
+# detection is broken).
+#
+# The test case is given as a directory (e.g. tools/canary/negative/failed_import) containing:
+#   package.tar.gz       the broken Core bundle
+#   expected_error.json  (optional) the error compilationResults.create is expected to return.
+#                        If present, the bundle is expected to fail to compile with exactly this
+#                        error. If absent, the bundle is expected to compile, but to an output
+#                        that does not match the canary baseline.
+#   version.txt          (optional) the Core version the bundle reports. Needed for bundles that
+#                        compile, since scripts/run_canary_test otherwise expects the version
+#                        generated for the current build.
 #
 # By default, this script uses the dataform-open-source GCP project,
 # taking the configuration from tools/canary/config.env. If you want to
 # run this test manually on your own project, create a file
 # tools/canary/config.local.env and provide overrides for each variable.
 #
-# Usage: scripts/run_negative_canary_test
-if [[ -n "${1:-}" ]]; then
-  echo "Error: unknown argument '${1}'." 1>&2
+# Usage: scripts/run_negative_canary_test <test_case_dir>
+USAGE="Usage: $0 <test_case_dir>"
+if [[ "$#" -ne 1 || -z "$1" ]]; then
+  echo "Error: expected exactly one argument, the test case directory." 1>&2
+  echo "${USAGE}" 1>&2
   exit 1
 fi
 
 CANARY_TEST_SCRIPT="scripts/run_canary_test"
-NEGATIVE_DIR="tools/canary/negative"
+# Exit codes of scripts/run_canary_test. Keep the two in sync.
+EXIT_COMPILATION_FAILED=110
+EXIT_OUTPUT_MISMATCH=111
+# Strip trailing slashes, so that the paths printed below look clean.
+NEGATIVE_DIR="${1%"${1##*[!/]}"}"
 
 if [[ ! -x "${CANARY_TEST_SCRIPT}" ]]; then
   echo "Error: ${CANARY_TEST_SCRIPT} not found. Make sure the script is run from the repository root." 1>&2
   exit 1
 fi
 
-EXPECTED_ERROR_FILE="${NEGATIVE_DIR}/expected_error.json"
-if [[ ! -f "${EXPECTED_ERROR_FILE}" ]]; then
-  echo "Error: ${EXPECTED_ERROR_FILE} not found." 1>&2
+if [[ ! -d "${NEGATIVE_DIR}" ]]; then
+  echo "Error: test case directory ${NEGATIVE_DIR} not found." 1>&2
+  echo "${USAGE}" 1>&2
   exit 1
 fi
 
@@ -39,17 +54,38 @@ if [[ ! -f "${BROKEN_TARBALL}" ]]; then
   exit 1
 fi
 
+EXPECTED_ERROR_FILE="${NEGATIVE_DIR}/expected_error.json"
+if [[ -f "${EXPECTED_ERROR_FILE}" ]]; then
+  EXPECTED_EXIT_CODE="${EXIT_COMPILATION_FAILED}"
+  EXPECTED_FAILURE="a compilation failure"
+else
+  EXPECTED_EXIT_CODE="${EXIT_OUTPUT_MISMATCH}"
+  EXPECTED_FAILURE="a mismatch between the compilation result actions and the baseline"
+fi
+
+VERSION_FILE="${NEGATIVE_DIR}/version.txt"
+if [[ -f "${VERSION_FILE}" ]]; then
+  CANARY_VERSION=$(tr -d '[:space:]' < "${VERSION_FILE}")
+  if [[ -z "${CANARY_VERSION}" ]]; then
+    echo "Error: ${VERSION_FILE} is empty." 1>&2
+    exit 1
+  fi
+  export CANARY_VERSION
+  echo "Expecting the broken Core bundle to report version ${CANARY_VERSION} (from ${VERSION_FILE})."
+fi
+
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "${TMP_DIR}"' EXIT
-CANARY_OUTPUT_FILE="${TMP_DIR}/canary_output.log"
+ACTUAL_ERROR_FILE="${TMP_DIR}/compile_error_response.json"
 
-echo "Running ${CANARY_TEST_SCRIPT} with the broken Core bundle ${BROKEN_TARBALL} (expecting it to fail)..."
+echo "Running ${CANARY_TEST_SCRIPT} with the broken Core bundle ${BROKEN_TARBALL} (expecting ${EXPECTED_FAILURE})..."
 echo "---------------- ${CANARY_TEST_SCRIPT} output ----------------"
 set +e
 CANARY_TARBALL="${BROKEN_TARBALL}" \
-CANARY_ID_SUFFIX="-negative" \
-"${CANARY_TEST_SCRIPT}" 2>&1 | tee "${CANARY_OUTPUT_FILE}"
-CANARY_EXIT_CODE="${PIPESTATUS[0]}"
+CANARY_ID_SUFFIX="-negative-$(basename "${NEGATIVE_DIR}")" \
+CANARY_ERROR_RESPONSE_FILE="${ACTUAL_ERROR_FILE}" \
+"${CANARY_TEST_SCRIPT}"
+CANARY_EXIT_CODE="$?"
 set -e
 echo "---------------- end of ${CANARY_TEST_SCRIPT} output ----------------"
 
@@ -57,36 +93,38 @@ if [[ "${CANARY_EXIT_CODE}" -eq 0 ]]; then
   echo "Negative canary test failed: ${CANARY_TEST_SCRIPT} reported success for the broken Core bundle." 1>&2
   exit 1
 fi
-echo "${CANARY_TEST_SCRIPT} failed as expected (exit code ${CANARY_EXIT_CODE})."
 
 # A failure alone is not enough: the canary test also fails on infra issues (auth, GCS, workspace
-# creation, npm install...). Check that it failed because of the broken bundle.
-echo "Checking that the failure was caused by the error in ${EXPECTED_ERROR_FILE}..."
-python3 - "${CANARY_OUTPUT_FILE}" "${EXPECTED_ERROR_FILE}" <<'EOF'
+# creation, npm install...). Check that it failed because of the broken bundle, in the expected way.
+if [[ "${CANARY_EXIT_CODE}" -ne "${EXPECTED_EXIT_CODE}" ]]; then
+  echo "Negative canary test failed: expected ${CANARY_TEST_SCRIPT} to report ${EXPECTED_FAILURE} (exit code ${EXPECTED_EXIT_CODE}), but it exited with code ${CANARY_EXIT_CODE}. See its output above." 1>&2
+  exit 1
+fi
+echo "${CANARY_TEST_SCRIPT} reported ${EXPECTED_FAILURE} as expected (exit code ${CANARY_EXIT_CODE})."
+
+if [[ ! -f "${EXPECTED_ERROR_FILE}" ]]; then
+  echo "Negative canary test passed: the canary test rejected the broken Core bundle because of ${EXPECTED_FAILURE}."
+  exit 0
+fi
+
+echo "Checking that the compilation failed with the error in ${EXPECTED_ERROR_FILE}..."
+# Written by scripts/run_canary_test only if compilationResults.create returned an error.
+if [[ ! -f "${ACTUAL_ERROR_FILE}" ]]; then
+  echo "Negative canary test failed: the compilation failed, but not because compilationResults.create returned an error. See the canary test output above." 1>&2
+  exit 1
+fi
+python3 - "${ACTUAL_ERROR_FILE}" "${EXPECTED_ERROR_FILE}" <<'EOF'
 import difflib
 import json
-import re
 import sys
 
-output_path, expected_path = sys.argv[1:3]
+actual_path, expected_path = sys.argv[1:3]
 
-with open(output_path, "r", encoding="utf-8", errors="replace") as f:
-    output = f.read()
 with open(expected_path, "r", encoding="utf-8") as f:
     expected = json.load(f)
-
-# Printed by scripts/run_canary_test, followed by the response body.
-marker = re.search(r"^Error calling compilationResults\.create \(HTTP (\d+)\):[ \t\r]*\n", output, re.MULTILINE)
-if not marker:
-    sys.stderr.write(
-        "Negative canary test failed: the canary test failed, but not because "
-        "compilationResults.create returned an error. See its output above.\n"
-    )
-    sys.exit(1)
-
-body = output[marker.end():].lstrip()
 try:
-    actual, _ = json.JSONDecoder().raw_decode(body)
+    with open(actual_path, "r", encoding="utf-8", errors="replace") as f:
+        actual = json.load(f)
 except json.JSONDecodeError:
     sys.stderr.write("Negative canary test failed: compilationResults.create returned a non-JSON error response.\n")
     sys.exit(1)
@@ -100,7 +138,7 @@ if actual != expected:
     sys.exit(1)
 
 print(
-    "Negative canary test passed: the canary test rejected the broken Core bundle with the expected error "
-    f"(HTTP {marker.group(1)}): {expected.get('error', {}).get('message', '')}"
+    "Negative canary test passed: the canary test rejected the broken Core bundle with the expected error: "
+    f"{expected.get('error', {}).get('message', '')}"
 )
 EOF
