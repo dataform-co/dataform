@@ -13,8 +13,10 @@ ts_library(
     ),
     deps = [
         "//:node_modules/@types/node",
+        "//:node_modules/long",
         "//:node_modules/object-sizeof",
         "//core",
+        "//core/compilation_sql",
         "//protos:ts",
     ],
 )

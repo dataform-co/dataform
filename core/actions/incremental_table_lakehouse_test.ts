@@ -53,11 +53,13 @@ defaultLakehouseConfig:
           name: "inc_table1",
           schema: "my_catalog.my_namespace",
           database: "defaultProject",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         canonicalTarget: {
           name: "inc_table1",
           schema: "my_catalog.my_namespace",
           database: "defaultProject",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       },
       expectError: false,
@@ -76,11 +78,13 @@ defaultLakehouseConfig:
           name: "inc_table_ws_all",
           schema: "ws_default_catalog.ws_default_namespace",
           database: "defaultProject",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         canonicalTarget: {
           name: "inc_table_ws_all",
           schema: "ws_default_catalog.ws_default_namespace",
           database: "defaultProject",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       },
       expectError: false,
@@ -100,11 +104,13 @@ defaultLakehouseConfig:
           name: "inc_table_override",
           schema: "override_cat.override_ns",
           database: "defaultProject",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
         canonicalTarget: {
           name: "inc_table_override",
           schema: "override_cat.override_ns",
           database: "defaultProject",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       },
       expectError: false,
@@ -252,6 +258,22 @@ defaultProject: "defaultProject"
 defaultLocation: "us-central1"
 `,
     },
+    {
+      testName: "fails when neither defaultProject nor action project is set",
+      configBlock: `
+        type: "incremental",
+        name: "inc_err_no_project",
+        lakehouse: {
+          catalog: "my_catalog",
+          namespace: "my_namespace",
+        }`,
+      expectError:
+        "When defining a Lakehouse target, 'defaultProject' must be defined in workflow_settings.yaml or 'project' in the action config.",
+      wsContent: `
+defaultDataset: "defaultDataset"
+defaultLocation: "us-central1"
+`,
+    },
   ];
 
   testCases.forEach((testCase, index) => {
@@ -320,6 +342,7 @@ SELECT 1 AS id \${when(incremental(), \`FROM \${self()}\`)}
       database: "p",
       schema: "c.n",
       name: "inc_t",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
     expect(compiledTable.query.trim()).equals("SELECT 1 AS id");
     expect(compiledTable.incrementalQuery.trim()).equals("SELECT 1 AS id FROM `p.c.n.inc_t`");
@@ -358,6 +381,7 @@ defaultLocation: "us-central1"
       database: "defaultProject",
       schema: "c.n",
       name: "inc_override_t",
+      targetType: "TARGET_TYPE_LAKEHOUSE",
     });
   });
 });

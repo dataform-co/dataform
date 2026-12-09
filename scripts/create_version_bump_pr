@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Opens the automated version bump PR that starts a release.
+
+Merging a change of DF_VERSION in version.bzl to the base branch publishes the
+npm packages. This script keeps at most one open automated PR that bumps the
+patch version:
+
+  1. Automated bump PRs that no longer target the next version (for example
+     after a manual version bump was merged) are closed and their branches are
+     deleted.
+  2. If an automated bump PR for the next version is already open, it is kept:
+     its branch is brought up to date with the base branch and auto-merge is
+     enabled if it isn't yet. No new PR is opened. If the kept PR changes
+     anything other than version.bzl (someone pushed to its branch), auto-merge
+     is disabled instead and the PR is left for a maintainer.
+  3. Otherwise, if the base branch has no commits since the last change of
+     version.bzl, there is nothing to release and no PR is opened.
+  4. Otherwise a new PR is opened from the branch npm_version_<version>, with
+     auto-merge (squash) enabled.
+
+An automated bump PR merges on its own once a maintainer approves it, the
+required checks pass and its branch is up to date with the base branch. When the
+base branch moves ahead, the next run of this job updates the branch. Auto-merge
+is enabled before the review because the PR only changes the version in
+version.bzl and still cannot merge without a maintainer's approval.
+
+Automated bump PRs are the open PRs created by GITHUB_USER from branches of this
+repository named npm_version_<version> (or npm_veriosn_<version>, the name used
+by earlier versions of this job). Other PRs are never touched.
+
+Everything is done through the GitHub API, so no git checkout or credentials in
+the git configuration are needed.
+
+Environment:
+  GITHUB_TOKEN   Token of GITHUB_USER with write access to the repo (required).
+  GITHUB_USER    Login of the account that owns the automated PRs (required).
+  GITHUB_EMAIL   Email used as author and committer of the bump commit (required).
+  GITHUB_REPO    owner/repo (default dataform-co/dataform).
+  BASE_BRANCH    Branch to release from (default main).
+  DRY_RUN        If "1" or "true", only print what would be done.
+"""
+
+import base64
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+
+REPO = os.environ.get("GITHUB_REPO") or "dataform-co/dataform"
+BASE_BRANCH = os.environ.get("BASE_BRANCH") or "main"
+DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
+
+VERSION_FILE = "version.bzl"
+VERSION_LINE = re.compile(r'DF_VERSION = "([^"]*)"')
+VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(-.+)?")
+BRANCH_PREFIX = "npm_version_"
+BUMP_BRANCH = re.compile(r"^npm_ver(?:sion|iosn)_(.+)$")
+
+ENABLE_AUTO_MERGE = """
+mutation($id: ID!, $head: GitObjectID!) {
+  enablePullRequestAutoMerge(
+    input: {pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $head}
+  ) {
+    clientMutationId
+  }
+}
+"""
+
+
+def request(method, url, body=None):
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+        "User-Agent": "create_version_bump_pr",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
+    req = urllib.request.Request(url, method=method, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        # Keep the response body: it says why GitHub rejected the request.
+        error.details = error.read().decode(errors="replace")
+        raise
+    return json.loads(raw) if raw else None
+
+
+def api(method, path, body=None):
+    return request(method, "https://api.github.com/repos/%s%s" % (REPO, path), body)
+
+
+def graphql(query, variables):
+    result = request(
+        "POST", "https://api.github.com/graphql", {"query": query, "variables": variables})
+    if result and result.get("errors"):
+        raise RuntimeError("; ".join(error.get("message", "") for error in result["errors"]))
+    return result
+
+DISABLE_AUTO_MERGE = """
+mutation($id: ID!) {
+  disablePullRequestAutoMerge(input: {pullRequestId: $id}) {
+    clientMutationId
+  }
+}
+"""
+
+
+def describe(error):
+    """Returns the error with the response body of a failed request, if any."""
+    details = getattr(error, "details", "")
+    return "%s: %s" % (error, details) if details else str(error)
+
+
+def warn(message):
+    print("WARNING: " + message, file=sys.stderr)
+
+
+def next_version(version):
+    """Returns the version with the patch number increased by one."""
+    match = VERSION.fullmatch(version)
+    if not match:
+        raise ValueError("Unsupported version: %r" % version)
+    major, minor, patch, label = match.groups()
+    return "%s.%s.%d%s" % (major, minor, int(patch) + 1, label or "")
+
+
+def bump_title(current, new):
+    return "chore: bump DF_VERSION from %s to %s (automated)" % (current, new)
+
+
+def read_version_file(ref):
+    """Returns (text, blob sha) of version.bzl at the ref."""
+    content = api("GET", "/contents/%s?ref=%s" % (VERSION_FILE, ref))
+    return base64.b64decode(content["content"]).decode(), content["sha"]
+
+
+def head_sha(branch):
+    return api("GET", "/commits?sha=%s&per_page=1" % branch)[0]["sha"]
+
+
+def has_unreleased_commits(base_sha):
+    """True if the base branch has commits after the last change of version.bzl."""
+    last_bump = api("GET", "/commits?sha=%s&path=%s&per_page=1" % (base_sha, VERSION_FILE))
+    return not last_bump or last_bump[0]["sha"] != base_sha
+
+
+def automated_bump_prs(user):
+    """Returns [(pr, version)] for the open automated bump PRs."""
+    found, page = [], 1
+    while True:
+        prs = api("GET", "/pulls?state=open&base=%s&per_page=100&page=%d" % (BASE_BRANCH, page))
+        for pr in prs:
+            match = BUMP_BRANCH.match(pr["head"]["ref"])
+            head_repo = (pr["head"].get("repo") or {}).get("full_name")
+            is_automated = pr["user"]["login"].lower() == user.lower()
+            if match and is_automated and head_repo == REPO:
+                found.append((pr, match.group(1)))
+        if len(prs) < 100:
+            return found
+        page += 1
+
+
+def close_stale(pr, new):
+    """Closes an automated bump PR that no longer targets the next version."""
+    number, branch = pr["number"], pr["head"]["ref"]
+    print("Closing stale PR #%d (%s)" % (number, branch))
+    if DRY_RUN:
+        return
+    api("PATCH", "/pulls/%d" % number, {"state": "closed"})
+    try:
+        api("POST", "/issues/%d/comments" % number, {
+            "body": "Closed: this automated version bump is out of date. "
+                    "The next version is now %s." % new,
+        })
+    except urllib.error.URLError as error:
+        warn("could not comment on PR #%d: %s" % (number, describe(error)))
+    try:
+        api("DELETE", "/git/refs/heads/%s" % branch)
+    except urllib.error.URLError as error:
+        warn("could not delete the branch %s: %s" % (branch, describe(error)))
+
+
+def enable_auto_merge(pr):
+    print("Enabling auto-merge on PR #%d" % pr["number"])
+    if DRY_RUN:
+        return
+    try:
+        graphql(ENABLE_AUTO_MERGE, {"id": pr["node_id"], "head": pr["head"]["sha"]})
+    except (RuntimeError, urllib.error.URLError) as error:
+        warn("could not enable auto-merge on PR #%d: %s" % (pr["number"], describe(error)))
+
+
+def disable_auto_merge(pr):
+    print("Disabling auto-merge on PR #%d" % pr["number"])
+    if DRY_RUN:
+        return
+    graphql(DISABLE_AUTO_MERGE, {"id": pr["node_id"]})
+
+
+def changes_only_version_file(pr):
+    files = api("GET", "/pulls/%d/files?per_page=100" % pr["number"])
+    return [changed["filename"] for changed in files] == [VERSION_FILE]
+
+
+def refresh(pr):
+    """Enables auto-merge on a kept PR and brings it up to date with the base branch."""
+    number = pr["number"]
+    if not changes_only_version_file(pr):
+        # Auto-merge is only safe for the one-file bump this job creates; an
+        # earlier approval would otherwise also cover the other changes.
+        warn("PR #%d changes more than %s; leaving it for a maintainer" % (number, VERSION_FILE))
+        if pr.get("auto_merge"):
+            disable_auto_merge(pr)
+        return
+    # Before the branch update: the mutation expects the head the PR has now.
+    if not pr.get("auto_merge"):
+        enable_auto_merge(pr)
+    comparison = api("GET", "/compare/%s...%s" % (BASE_BRANCH, pr["head"]["ref"]))
+    if comparison["behind_by"] > 0:
+        print("Updating the branch of PR #%d (%d commits behind %s)" % (
+            number, comparison["behind_by"], BASE_BRANCH))
+        if not DRY_RUN:
+            try:
+                api("PUT", "/pulls/%d/update-branch" % number,
+                    {"expected_head_sha": pr["head"]["sha"]})
+            except urllib.error.URLError as error:
+                warn("could not update the branch of PR #%d: %s" % (number, describe(error)))
+
+
+def create_branch(branch, sha):
+    """Creates the branch at sha, or resets it if an unused leftover branch exists."""
+    try:
+        api("POST", "/git/refs", {"ref": "refs/heads/" + branch, "sha": sha})
+    except urllib.error.HTTPError as error:
+        if error.code != 422:
+            raise
+        owner = REPO.split("/")[0]
+        used_by = api("GET", "/pulls?state=open&head=%s:%s" % (owner, branch))
+        if used_by:
+            raise RuntimeError("The branch %s is used by the open PR #%d; not resetting it" % (
+                branch, used_by[0]["number"]))
+        print("Resetting the leftover branch %s" % branch)
+        api("PATCH", "/git/refs/heads/%s" % branch, {"sha": sha, "force": True})
+
+
+def create(current, new, text, blob_sha, base_sha, user, email):
+    """Opens the bump PR and returns it."""
+    branch, title = BRANCH_PREFIX + new, bump_title(current, new)
+    print("Opening a PR from %s: %s" % (branch, title))
+    if DRY_RUN:
+        return None
+    create_branch(branch, base_sha)
+    identity = {"name": user, "email": email}
+    api("PUT", "/contents/%s" % VERSION_FILE, {
+        "message": title,
+        "content": base64.b64encode(
+            VERSION_LINE.sub('DF_VERSION = "%s"' % new, text).encode()).decode(),
+        "sha": blob_sha,
+        "branch": branch,
+        "author": identity,
+        "committer": identity,
+    })
+    pr = api("POST", "/pulls", {
+        "title": title,
+        "head": branch,
+        "base": BASE_BRANCH,
+        "body": "Automated version bump from %s to %s.\n\n"
+                "Merging this PR publishes the npm packages. Auto-merge is enabled, "
+                "so it merges once a maintainer approves it, the required checks "
+                "pass and the branch is up to date with %s. If %s moves ahead, the "
+                "next run of the job updates the branch.\n\n"
+                "Auto-merge is enabled before the review because this PR only "
+                "changes the version in version.bzl and cannot merge without a "
+                "maintainer's approval. Check that the diff is that one line "
+                "before approving." % (current, new, BASE_BRANCH, BASE_BRANCH),
+    })
+    print("Opened PR #%d" % pr["number"])
+    enable_auto_merge(pr)
+    return pr
+
+
+def run():
+    """Runs the job and returns a short status: kept, skipped or created."""
+    user, email = os.environ.get("GITHUB_USER"), os.environ.get("GITHUB_EMAIL")
+    if not user or not email or not os.environ.get("GITHUB_TOKEN"):
+        raise ValueError("GITHUB_TOKEN, GITHUB_USER and GITHUB_EMAIL are required")
+    base_sha = head_sha(BASE_BRANCH)
+    text, blob_sha = read_version_file(base_sha)
+    match = VERSION_LINE.search(text)
+    if not match:
+        raise ValueError("DF_VERSION not found in %s" % VERSION_FILE)
+    current = match.group(1)
+    new = next_version(current)
+    print("Version on %s: %s, next version: %s" % (BASE_BRANCH, current, new))
+
+    kept = []
+    for pr, version in automated_bump_prs(user):
+        if version == new:
+            kept.append(pr)
+        else:
+            close_stale(pr, new)
+    if kept:
+        for pr in kept:
+            print("Keeping PR #%d, which already bumps the version to %s" % (pr["number"], new))
+            refresh(pr)
+        return "kept"
+    if not has_unreleased_commits(base_sha):
+        print("No commits on %s since the last version bump; nothing to release" % BASE_BRANCH)
+        return "skipped"
+    create(current, new, text, blob_sha, base_sha, user, email)
+    return "created"
+
+
+def main():
+    try:
+        run()
+    except (RuntimeError, ValueError, urllib.error.URLError) as error:
+        print("ERROR: " + describe(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

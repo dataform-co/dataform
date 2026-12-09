@@ -11,7 +11,11 @@ import { View } from "df/core/actions/view";
 import { IColumnsDescriptor } from "df/core/column_descriptors";
 import { Resolvable } from "df/core/contextables";
 import { Session } from "df/core/session";
-import { hasInvalidProjectColonUsage, stripProjectDomainPrefix } from "df/core/targets";
+import {
+  hasInvalidProjectColonUsage,
+  resolvableAsActionConfigTarget,
+  stripProjectDomainPrefix,
+} from "df/core/targets";
 import { dataform } from "df/protos/ts";
 
 export type Action =
@@ -36,12 +40,35 @@ export type ActionProto =
   | dataform.PropertyGraph
   | dataform.Test;
 
+/** A field of an action target that `ActionBuilder.applySessionToTarget` can validate. */
+export type TargetField = "name" | "schema" | "database";
+
+/** The target fields of an action proto that the fluent `.database()` and `.schema()` setters update. */
+interface ITargetedActionProto {
+  target?: dataform.ITarget | null;
+  canonicalTarget?: dataform.ITarget | null;
+  fileName?: string | null;
+}
+
+function legacyAliasConflictMessage(legacyKey: string, modernKey: string) {
+  return (
+    `'${legacyKey}' is a legacy alias for '${modernKey}'; cannot specify both at the same time. ` +
+    `It's recommended to use '${modernKey}'.`
+  );
+}
+
+/** The file to attribute legacy config errors to, before or after `fileName` is normalized. */
+function legacyConfigFileName(config: Record<string, any>, fileName?: string): string | undefined {
+  return fileName || config.filename || config.fileName;
+}
+
 // In v4, consider making methods on inheritors of this private, forcing users to use constructors
 // in order to populate actions.
 export abstract class ActionBuilder<T> {
   public session: Session;
   public includeAssertionsForDependency: Map<string, boolean> = new Map();
   protected isLakehouseTarget = false;
+  private hasConfiguredInlineAssertions = false;
   private uniqueKeyAssertions: Assertion[] = [];
   private rowConditionsAssertion?: Assertion;
   /**
@@ -65,6 +92,12 @@ export abstract class ActionBuilder<T> {
     fileName?: string,
     options?: {
       validateTarget?: boolean;
+      /**
+       * The fields of `targetFromConfig` to validate; all of them by default. Setters that change a
+       * single field of an already resolved target (`.database()`, `.schema()`) validate only that
+       * field, so that each value is checked once and resolved defaults are not checked at all.
+       */
+      validateFields?: TargetField[];
       useDefaultAssertionDataset?: boolean;
     },
   ): dataform.Target {
@@ -75,23 +108,63 @@ export abstract class ActionBuilder<T> {
       name: targetFromConfig.name,
       schema: targetFromConfig.schema || defaultSchema || undefined,
       database: targetFromConfig.database || projectConfig.defaultDatabase || undefined,
+      ...(targetFromConfig.targetType ? { targetType: targetFromConfig.targetType } : {}),
     });
     if (options?.validateTarget) {
-      this.validateTarget(target, fileName);
+      this.validateTarget(targetFromConfig, target, fileName, options.validateFields);
     }
     return target;
   }
 
   public finalizeTarget(targetFromConfig: dataform.Target): dataform.Target {
-    return dataform.Target.create({
-      name: this.session.finalizeName(targetFromConfig.name),
-      schema: targetFromConfig.schema
-        ? this.session.finalizeSchema(targetFromConfig.schema)
-        : undefined,
-      database: targetFromConfig.database
-        ? this.session.finalizeDatabase(targetFromConfig.database)
-        : undefined,
-    });
+    return this.session.finalizeTarget(targetFromConfig, { isLakehouse: this.isLakehouseTarget });
+  }
+
+  /** @hidden */
+  public finalizeSchema(schema: string): string {
+    return this.session.finalizeSchema(schema, { isLakehouse: this.isLakehouseTarget });
+  }
+
+  /** @hidden */
+  public isLakehouse(): boolean {
+    return this.isLakehouseTarget;
+  }
+
+  protected setTargetDatabase(
+    proto: ITargetedActionProto,
+    database: string,
+    useDefaultAssertionDataset = false,
+  ) {
+    this.setTargetOverrides(proto, { database }, useDefaultAssertionDataset);
+  }
+
+  protected setTargetSchema(
+    proto: ITargetedActionProto,
+    schema: string,
+    useDefaultAssertionDataset = false,
+  ) {
+    this.setTargetOverrides(proto, { schema }, useDefaultAssertionDataset);
+  }
+
+  private setTargetOverrides(
+    proto: ITargetedActionProto,
+    overrides: { database?: string; schema?: string },
+    useDefaultAssertionDataset = false,
+  ) {
+    // Only the overridden fields are validated, so resolved defaults are not checked again.
+    const validateFields = Object.keys(overrides) as TargetField[];
+    proto.target = this.applySessionToTarget(
+      dataform.Target.create({ ...proto.target, ...overrides }),
+      this.session.projectConfig,
+      proto.fileName,
+      { validateTarget: true, validateFields, useDefaultAssertionDataset },
+    );
+    proto.canonicalTarget = this.applySessionToTarget(
+      dataform.Target.create({ ...(proto.canonicalTarget || proto.target), ...overrides }),
+      this.session.canonicalProjectConfig,
+      undefined,
+      { validateTarget: false, useDefaultAssertionDataset },
+    );
   }
 
   /** Retrieves the filename from the config. */
@@ -103,10 +176,26 @@ export abstract class ActionBuilder<T> {
   /** Creates the final protobuf representation. */
   public abstract compile(): T;
 
+  protected checkNoExistingInlineAssertions(): boolean {
+    if (!this.hasConfiguredInlineAssertions) {
+      return true;
+    }
+    this.session.compileError(
+      new Error(
+        "Inline assertions have already been defined for this action. " +
+          "Combine all assertions into a single 'assertions' config or '.assertions()' call.",
+      ),
+      this.getFileName(),
+      this.getTarget(),
+    );
+    return false;
+  }
+
   protected generateInlineAssertions(
-    tableAssertionsConfig: dataform.ActionConfig.TableAssertionsConfig,
+    tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig,
     proto: dataform.Table,
   ) {
+    this.hasConfiguredInlineAssertions = true;
     this.uniqueKeyAssertions = [];
     this.rowConditionsAssertion = undefined;
     if (!!tableAssertionsConfig.uniqueKey?.length && !!tableAssertionsConfig.uniqueKeys?.length) {
@@ -125,21 +214,18 @@ export abstract class ActionBuilder<T> {
       ];
     }
     const jobLabels = proto.actionDescriptor?.jobLabels;
-    // `database` and `schema` are the legacy names for `project` and `dataset`; they are accepted
-    // here for callers of the JS API's `.assertions()` method, which bypasses the legacy config
-    // conversion. That method is deprecated, so once it's removed this code can be simplified.
-    this.inlineAssertionsProject =
-      (tableAssertionsConfig as any).database || tableAssertionsConfig.project || undefined;
+    this.inlineAssertionsProject = tableAssertionsConfig.project || undefined;
     // Precedence: action-level assertion project, then the project of the parent action (which
-    // itself falls back to the default project).
-    const project = this.inlineAssertionsProject || proto.target.database || undefined;
-    this.inlineAssertionsDataset =
-      (tableAssertionsConfig as any).schema || tableAssertionsConfig.dataset || undefined;
-    const dataset =
-      this.inlineAssertionsDataset ||
-      this.session.projectConfig.assertionSchema ||
-      proto.target.schema ||
-      undefined;
+    // itself falls back to the default project). Only an explicitly configured project or dataset
+    // is passed in the assertion config, so that inherited values are not validated again as if
+    // they were set on the assertion.
+    const inheritedProject = !this.inlineAssertionsProject
+      ? proto.target.database || undefined
+      : undefined;
+    this.inlineAssertionsDataset = tableAssertionsConfig.dataset || undefined;
+    const inheritedDataset = !this.inlineAssertionsDataset
+      ? this.session.projectConfig.assertionSchema || proto.target.schema || undefined
+      : undefined;
     if (uniqueKeys) {
       uniqueKeys.forEach(({ uniqueKey }, index) => {
         const uniqueKeyAssertion = this.session
@@ -147,14 +233,20 @@ export abstract class ActionBuilder<T> {
             this.inlineAssertionName(proto.target, `assertions_uniqueKey_${index}`),
             dataform.ActionConfig.AssertionConfig.create({
               filename: proto.fileName,
-              project,
-              dataset,
+              project: this.inlineAssertionsProject,
+              dataset: this.inlineAssertionsDataset,
               jobLabels,
             }),
           )
           .query((ctx) =>
             this.session.compilationSql().indexAssertion(ctx.ref(proto.target), uniqueKey),
           );
+        if (inheritedProject) {
+          uniqueKeyAssertion.setDatabase(inheritedProject);
+        }
+        if (inheritedDataset) {
+          uniqueKeyAssertion.setSchema(inheritedDataset);
+        }
         if (proto.tags) {
           uniqueKeyAssertion.tags(proto.tags);
         }
@@ -168,11 +260,9 @@ export abstract class ActionBuilder<T> {
     // Copy, so nonNull conditions are not appended to an array the user may share across actions.
     const mergedRowConditions = [...(tableAssertionsConfig.rowConditions || [])];
     if (!!tableAssertionsConfig.nonNull) {
-      const nonNullCols =
-        typeof tableAssertionsConfig.nonNull === "string"
-          ? [tableAssertionsConfig.nonNull]
-          : tableAssertionsConfig.nonNull;
-      nonNullCols.forEach((nonNullCol) => mergedRowConditions.push(`${nonNullCol} IS NOT NULL`));
+      tableAssertionsConfig.nonNull.forEach((nonNullCol) =>
+        mergedRowConditions.push(`${nonNullCol} IS NOT NULL`),
+      );
     }
     if (!!mergedRowConditions && mergedRowConditions.length > 0) {
       this.rowConditionsAssertion = this.session
@@ -180,8 +270,8 @@ export abstract class ActionBuilder<T> {
           this.inlineAssertionName(proto.target, "assertions_rowConditions"),
           dataform.ActionConfig.AssertionConfig.create({
             filename: proto.fileName,
-            project,
-            dataset,
+            project: this.inlineAssertionsProject,
+            dataset: this.inlineAssertionsDataset,
             jobLabels,
           }),
         )
@@ -190,6 +280,12 @@ export abstract class ActionBuilder<T> {
             .compilationSql()
             .rowConditionsAssertion(ctx.ref(proto.target), mergedRowConditions),
         );
+      if (inheritedProject) {
+        this.rowConditionsAssertion.setDatabase(inheritedProject);
+      }
+      if (inheritedDataset) {
+        this.rowConditionsAssertion.setSchema(inheritedDataset);
+      }
       this.rowConditionsAssertion.setParentAction(dataform.Target.create(proto.target));
       if (proto.disabled) {
         this.rowConditionsAssertion.disabled();
@@ -221,22 +317,26 @@ export abstract class ActionBuilder<T> {
       });
   }
 
-  protected updateInlineAssertionsSchema(schema: string, parentTarget: dataform.ITarget) {
-    this.uniqueKeyAssertions.forEach((assertion, index) => {
+  protected updateInlineAssertionsSchema(
+    schema: string,
+    parentTarget: dataform.ITarget,
+    parentCanonicalTarget: dataform.ITarget = parentTarget,
+  ) {
+    const updateAssertion = (assertion: Assertion, suffix: string) => {
       if (this.inlineAssertionsFollowActionSchema()) {
         assertion.schema(schema);
       }
-      assertion.setName(this.inlineAssertionName(parentTarget, `assertions_uniqueKey_${index}`));
-      assertion.setParentAction(dataform.Target.create(parentTarget));
-    });
-    if (this.rowConditionsAssertion) {
-      if (this.inlineAssertionsFollowActionSchema()) {
-        this.rowConditionsAssertion.schema(schema);
-      }
-      this.rowConditionsAssertion.setName(
-        this.inlineAssertionName(parentTarget, "assertions_rowConditions"),
+      assertion.setName(
+        this.inlineAssertionName(parentTarget, suffix),
+        this.inlineAssertionName(parentCanonicalTarget, suffix),
       );
-      this.rowConditionsAssertion.setParentAction(dataform.Target.create(parentTarget));
+      assertion.setParentAction(dataform.Target.create(parentTarget));
+    };
+    this.uniqueKeyAssertions.forEach((assertion, index) =>
+      updateAssertion(assertion, `assertions_uniqueKey_${index}`),
+    );
+    if (this.rowConditionsAssertion) {
+      updateAssertion(this.rowConditionsAssertion, "assertions_rowConditions");
     }
   }
 
@@ -244,7 +344,12 @@ export abstract class ActionBuilder<T> {
     const assertionPrefix = !!this.session.projectConfig.builtinAssertionNamePrefix
       ? `${this.session.projectConfig.builtinAssertionNamePrefix}_`
       : "";
-    return `${assertionPrefix}${parentTarget.schema}_${parentTarget.name}_${suffix}`;
+    // The name embeds the dataset of the parent action, which can contain '.' when it comes from
+    // `defaultDataset`. Action names cannot contain '.', so it is replaced with '_'.
+    return `${assertionPrefix}${parentTarget.schema}_${parentTarget.name}_${suffix}`.replace(
+      /\./g,
+      "_",
+    );
   }
 
   /**
@@ -263,22 +368,160 @@ export abstract class ActionBuilder<T> {
     return !this.inlineAssertionsProject;
   }
 
-  private validateTarget(target: dataform.Target, fileName: string) {
-    if (target.name.includes(".")) {
+  /**
+   * Normalizes the legacy config field aliases shared by all actions (`database` -> `project`,
+   * `schema` -> `dataset` and `fileName` -> `filename`) on `config` in place, reporting a compile
+   * error if both the modern and legacy names are specified in the same config.
+   */
+  protected normalizeLegacyConfigAliases(config: Record<string, any>, fileName?: string) {
+    if (!config) {
+      return;
+    }
+    const resolvedFileName = legacyConfigFileName(config, fileName);
+    this.resolveLegacyAlias(config, "database", "project", resolvedFileName);
+    this.resolveLegacyAlias(config, "schema", "dataset", resolvedFileName);
+    this.resolveLegacyAlias(config, "fileName", "filename", resolvedFileName);
+  }
+
+  /**
+   * Converts the legacy `dependencies` config field (a single dependency or an array of them) to
+   * `dependencyTargets` on `config` in place, reporting a compile error if both are specified.
+   * Only for actions that can have dependencies.
+   */
+  protected normalizeLegacyConfigDependencies(config: Record<string, any>, fileName?: string) {
+    if (!config || config.dependencies === undefined) {
+      return;
+    }
+    const resolvedFileName = legacyConfigFileName(config, fileName);
+    if (config.dependencyTargets !== undefined) {
+      this.session?.compileError(
+        new Error(legacyAliasConflictMessage("dependencies", "dependencyTargets")),
+        resolvedFileName,
+      );
+    } else if (config.dependencies === null) {
+      // Passed on as is, so that it fails verification the same way a null `dependencyTargets`
+      // does.
+      config.dependencyTargets = null;
+    } else {
+      const dependencies = Array.isArray(config.dependencies)
+        ? config.dependencies
+        : [config.dependencies];
+      const dependencyTargets: dataform.ActionConfig.ITarget[] = [];
+      dependencies.forEach((dependency: string | object) => {
+        try {
+          dependencyTargets.push(resolvableAsActionConfigTarget(dependency));
+        } catch (e) {
+          this.session.compileError(e, resolvedFileName);
+        }
+      });
+      config.dependencyTargets = dependencyTargets;
+    }
+    delete config.dependencies;
+  }
+
+  /**
+   * Normalizes legacy inline assertion fields (`database` -> `project`, `schema` -> `dataset`,
+   * string `uniqueKey` / `nonNull`, and `string[][]` `uniqueKeys`) on a shallow copy of
+   * `assertionsConfig`.
+   */
+  protected normalizeInlineAssertionsConfig(
+    assertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
+    fileName?: string,
+  ): dataform.ActionConfig.ITableAssertionsConfig {
+    const normalized = LegacyConfigConverter.normalizeInlineAssertions(assertionsConfig);
+    this.resolveLegacyInlineAssertionsAliases(normalized, fileName);
+    return normalized as dataform.ActionConfig.ITableAssertionsConfig;
+  }
+
+  /**
+   * Normalizes the legacy field aliases (`database` -> `project` and `schema` -> `dataset`) and
+   * legacy field shapes of the inline `assertions` block of `config`, replacing the block with a
+   * normalized copy. Only for actions that support inline assertions.
+   */
+  protected normalizeLegacyConfigInlineAssertions(config: Record<string, any>, fileName?: string) {
+    if (!config?.assertions) {
+      return;
+    }
+    config.assertions = this.normalizeInlineAssertionsConfig(
+      config.assertions,
+      legacyConfigFileName(config, fileName),
+    );
+  }
+
+  /**
+   * Moves the value of `legacyKey` to `modernKey` on `config` in place, reporting a compile error
+   * if both keys are present. The check is on presence rather than truthiness, so an empty value
+   * under either key still counts as specified.
+   */
+  protected resolveLegacyAlias(
+    config: Record<string, any>,
+    legacyKey: string,
+    modernKey: string,
+    fileName?: string,
+    keyPrefix = "",
+  ) {
+    if (config[legacyKey] !== undefined) {
+      if (config[modernKey] !== undefined) {
+        this.session?.compileError(
+          new Error(
+            legacyAliasConflictMessage(`${keyPrefix}${legacyKey}`, `${keyPrefix}${modernKey}`),
+          ),
+          fileName,
+        );
+      } else {
+        config[modernKey] = config[legacyKey];
+      }
+      delete config[legacyKey];
+    }
+  }
+
+  private resolveLegacyInlineAssertionsAliases(
+    assertionsConfig: Record<string, any>,
+    fileName?: string,
+  ) {
+    this.resolveLegacyAlias(assertionsConfig, "database", "project", fileName, "assertions.");
+    this.resolveLegacyAlias(assertionsConfig, "schema", "dataset", fileName, "assertions.");
+  }
+
+  /**
+   * Validates an action target.
+   *
+   * All checks only apply to values set explicitly on the action (in its config, or through
+   * `.database()` / `.schema()`). Defaults from workflow settings (`defaultProject`,
+   * `defaultDataset`, `defaultAssertionDataset`) are not checked here, so projects that compiled
+   * with a '.' in those settings keep compiling.
+   *
+   * Errors are always reported against the resolved target.
+   */
+  private validateTarget(
+    targetFromConfig: dataform.Target,
+    target: dataform.Target,
+    fileName: string,
+    fields: TargetField[] = ["name", "schema", "database"],
+  ) {
+    if (fields.includes("name") && (targetFromConfig.name || "").includes(".")) {
       this.session.compileError(
         new Error("Action target names cannot include '.'"),
         fileName,
         target,
       );
     }
-    if (!this.isLakehouseTarget && target.schema.includes(".")) {
+    if (
+      fields.includes("schema") &&
+      !this.isLakehouseTarget &&
+      (targetFromConfig.schema || "").includes(".")
+    ) {
       this.session.compileError(
         new Error("Action target datasets cannot include '.'"),
         fileName,
         target,
       );
     }
-    if (hasInvalidProjectColonUsage(target.database)) {
+    if (!fields.includes("database")) {
+      return;
+    }
+    const project = targetFromConfig.database || "";
+    if (hasInvalidProjectColonUsage(project)) {
       this.session.compileError(
         new Error(
           "Action target projects with ':' must follow '<domain>:<project>' with non-empty segments",
@@ -288,7 +531,7 @@ export abstract class ActionBuilder<T> {
       );
       return;
     }
-    if (stripProjectDomainPrefix(target.database).includes(".")) {
+    if (stripProjectDomainPrefix(project).includes(".")) {
       this.session.compileError(
         new Error("Action target projects cannot include '.'"),
         fileName,
@@ -523,37 +766,23 @@ export class LegacyConfigConverter {
     return bigqueryFiltered;
   }
 
-  public static insertLegacyInlineAssertionsToConfigProto<T extends ILegacyTableConfig>(
-    unverifiedConfig: T,
-  ): T {
-    // Type `any` is used here to facilitate the type hacking for legacy compatibility.
-    const legacyConfig: any = unverifiedConfig;
-    if (legacyConfig?.assertions) {
-      // Shallow-clone before in-place coercions so we don't mutate a caller-shared object.
-      legacyConfig.assertions = { ...legacyConfig.assertions };
-      if (typeof legacyConfig.assertions?.uniqueKey === "string") {
-        legacyConfig.assertions.uniqueKey = [legacyConfig.assertions.uniqueKey];
-      }
-      // This determines if the uniqueKeys is of the legacy type.
-      if (legacyConfig.assertions.uniqueKeys?.[0]?.length > 0) {
-        legacyConfig.assertions.uniqueKeys = (legacyConfig.assertions.uniqueKeys as string[][]).map(
-          (uniqueKey) =>
-            dataform.ActionConfig.TableAssertionsConfig.UniqueKey.create({ uniqueKey }),
-        );
-      }
-      if (typeof legacyConfig.assertions.nonNull === "string") {
-        legacyConfig.assertions.nonNull = [legacyConfig.assertions.nonNull];
-      }
-      if (legacyConfig.assertions.schema) {
-        legacyConfig.assertions.dataset = legacyConfig.assertions.schema;
-        delete legacyConfig.assertions.schema;
-      }
-      if (legacyConfig.assertions.database) {
-        legacyConfig.assertions.project = legacyConfig.assertions.database;
-        delete legacyConfig.assertions.database;
-      }
+  public static normalizeInlineAssertions<T extends Record<string, any>>(assertions: T): T {
+    // Shallow-clone before in-place coercions so we don't mutate a caller-shared object.
+    const normalized: any = { ...assertions };
+    if (typeof normalized.uniqueKey === "string") {
+      normalized.uniqueKey = [normalized.uniqueKey];
     }
-    return legacyConfig;
+    if (Array.isArray(normalized.uniqueKeys)) {
+      normalized.uniqueKeys = normalized.uniqueKeys.map((uniqueKey: any) =>
+        Array.isArray(uniqueKey)
+          ? dataform.ActionConfig.TableAssertionsConfig.UniqueKey.create({ uniqueKey })
+          : uniqueKey,
+      );
+    }
+    if (typeof normalized.nonNull === "string") {
+      normalized.nonNull = [normalized.nonNull];
+    }
+    return normalized;
   }
 
   public static insertLegacyBigQueryOptionsToConfigProto<T extends ILegacyTableConfig>(

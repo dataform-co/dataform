@@ -2,7 +2,7 @@ import { verifyObjectMatchesProto, VerifyProtoErrorBehaviour } from "df/common/p
 import {
   ActionBuilder,
   ILegacyBigQueryOptions,
-  LegacyConfigConverter,
+  ILegacyTableAssertions,
   TableType,
 } from "df/core/actions";
 import { IncrementalTable } from "df/core/actions/incremental_table";
@@ -16,8 +16,7 @@ import {
   checkAssertionsForDependency,
   checkExcessProperties,
   configTargetToCompiledGraphTarget,
-  nativeRequire,
-  resolvableAsActionConfigTarget,
+  requireActionsConfigFile,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -46,10 +45,12 @@ export type JitViewResult = string | dataform.IJitTableResult;
 /**
  * Views are virtualised tables. They are useful for creating a new structured table without having
  * to copy the original data to it, which can result in significant cost savings for avoiding data
- * processing and storage.
+ * processing and storage. When [lineage emission](../lineage.md) is enabled, executing a view action
+ * emits OpenLineage `RunEvent`s (`actionType: "TABLE"`) to Knowledge Catalog Lineage with the view's
+ * `dependencyTargets` as `inputs` and the view target as `outputs` on `COMPLETE`.
  *
  * You can create views in the following ways. Available config options are defined in
- * [ViewConfig](configs#dataform-ActionConfig-ViewConfig), and are shared across all the
+ * [ViewConfig](configs.md#dataform-ActionConfig-ViewConfig), and are shared across all the
  * following ways of creating tables.
  *
  * **Using a SQLX file:**
@@ -68,7 +69,7 @@ export type JitViewResult = string | dataform.IJitTableResult;
  * # definitions/actions.yaml
  * actions:
  * - view:
- *   filename: name.sql
+ *     filename: name.sql
  * ```
  *
  * ```sql
@@ -80,7 +81,7 @@ export type JitViewResult = string | dataform.IJitTableResult;
  *
  * ```js
  * // definitions/file.js
- * table("name", { type: "view" }).query("SELECT column FROM someTable")
+ * publish("name", { type: "view" }).query("SELECT column FROM someTable")
  * ```
  *
  * Note: When using the Javascript API, methods in this class can be accessed by the returned value.
@@ -106,10 +107,9 @@ export class View extends ActionBuilder<dataform.Table> {
   /**
    * @hidden Stores the generated proto for the compiled graph.
    */
-  private proto = dataform.Table.create({
+  private proto: dataform.Table = dataform.Table.create({
     type: "view",
     enumType: dataform.TableType.VIEW,
-    disabled: false,
     tags: [],
   });
 
@@ -138,12 +138,14 @@ export class View extends ActionBuilder<dataform.Table> {
     const target = actionConfigToCompiledGraphTarget(config);
     this.proto.target = this.applySessionToTarget(target, session.projectConfig, config.filename, {
       validateTarget: true,
+      // `project` and `dataset` are validated by `.database()` and `.schema()` below.
+      validateFields: ["name"],
     });
     this.proto.canonicalTarget = this.applySessionToTarget(target, session.canonicalProjectConfig);
 
     if (configPath) {
       config.filename = resolveActionsConfigFilename(config.filename, configPath);
-      this.query(nativeRequire(config.filename).query);
+      this.query(requireActionsConfigFile(config.filename, session, "sql").query);
     }
     if (config.filename) {
       this.proto.fileName = config.filename;
@@ -193,10 +195,13 @@ export class View extends ActionBuilder<dataform.Table> {
     if (config.dataset) {
       this.schema(config.dataset);
     }
-    // Must run before `this.assertions(...)` so built-in assertions inherit the resolved `jobLabels`.
+    // Must run before `this.generateInlineAssertions(...)` so built-in assertions inherit the resolved `jobLabels`.
     setActionJobLabels(this.proto, config.jobLabels, this.session);
     if (config.assertions) {
-      this.assertions(dataform.ActionConfig.TableAssertionsConfig.create(config.assertions));
+      this.generateInlineAssertions(
+        dataform.ActionConfig.TableAssertionsConfig.create(config.assertions),
+        this.proto,
+      );
     }
     if (config.materialized) {
       this.materialized(config.materialized);
@@ -235,7 +240,7 @@ export class View extends ActionBuilder<dataform.Table> {
    * Deprecated in favor of action type can being set in the configs passed to action constructor
    * functions, for example `publish("name", { type: "table" })`.
    */
-  public type(type: TableType) {
+  public type(type: TableType): this | undefined {
     let newAction: IncrementalTable | Table;
     switch (type) {
       case "table":
@@ -269,7 +274,7 @@ export class View extends ActionBuilder<dataform.Table> {
   /**
    * Sets the query to generate the table from.
    */
-  public query(query: Contextable<ITableContext, string>) {
+  public query(query: Contextable<ITableContext, string>): this {
     this.contextableQuery = query;
     return this;
   }
@@ -294,7 +299,7 @@ export class View extends ActionBuilder<dataform.Table> {
    *   .postOps(ctx => `REVOKE \`roles/bigquery.dataViewer\` ON TABLE ${ctx.ref("other_table")} TO "group:automation@example.com"`)
    * ```
    */
-  public preOps(pres: Contextable<ITableContext, string | string[]>) {
+  public preOps(pres: Contextable<ITableContext, string | string[]>): this {
     this.contextablePreOps.push(pres);
     return this;
   }
@@ -313,19 +318,19 @@ export class View extends ActionBuilder<dataform.Table> {
    *   .postOps(ctx => `REVOKE \`roles/bigquery.dataViewer\` ON TABLE ${ctx.ref("other_table")} TO "group:automation@example.com"`)
    * ```
    */
-  public postOps(posts: Contextable<ITableContext, string | string[]>) {
+  public postOps(posts: Contextable<ITableContext, string | string[]>): this {
     this.contextablePostOps.push(posts);
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.disabled](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.disabled](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * If called with `true`, this action is not executed. The action can still be depended upon.
    * Useful for temporarily turning off broken actions.
    */
-  public disabled(disabled = true) {
+  public disabled(disabled = true): this {
     this.proto.disabled = disabled;
     this.setInlineAssertionsDisabled(disabled);
     return this;
@@ -333,22 +338,22 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.materialized](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.materialized](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Applies the materialized view optimization, see
    * https://cloud.google.com/bigquery/docs/materialized-views-intro.
    */
-  public materialized(materialized: boolean) {
+  public materialized(materialized: boolean): void {
     this.proto.materialized = materialized;
   }
 
   /**
    * @deprecated Deprecated in favor of options available directly on
-   * [ViewConfig](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets bigquery options for the action.
    */
-  public bigquery(bigquery: dataform.IBigQueryOptions) {
+  public bigquery(bigquery: dataform.IBigQueryOptions): this {
     this.proto.bigquery = dataform.BigQueryOptions.create(bigquery);
     if (!!bigquery.labels) {
       if (!this.proto.actionDescriptor) {
@@ -361,11 +366,11 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.dependencies](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.dependencies](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets dependencies of the view.
    */
-  public dependencies(value: Resolvable | Resolvable[]) {
+  public dependencies(value: Resolvable | Resolvable[]): this {
     const newDependencies = Array.isArray(value) ? value : [value];
     newDependencies.forEach((resolvable) => {
       const dependencyTarget = checkAssertionsForDependency(this, resolvable);
@@ -378,13 +383,13 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.hermetic](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.hermetic](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * If true, this indicates that the action only depends on data from explicitly-declared
    * dependencies. Otherwise if false, it indicates that the  action depends on data from a source
    * which has not been declared as a dependency.
    */
-  public hermetic(hermetic: boolean) {
+  public hermetic(hermetic: boolean): void {
     this.proto.hermeticity = hermetic
       ? dataform.ActionHermeticity.HERMETIC
       : dataform.ActionHermeticity.NON_HERMETIC;
@@ -392,11 +397,11 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.tags](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.tags](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets a list of user-defined tags applied to this action.
    */
-  public tags(value: string | string[]) {
+  public tags(value: string | string[]): this {
     const newTags = typeof value === "string" ? [value] : value;
     newTags.forEach((t) => {
       this.proto.tags.push(t);
@@ -407,11 +412,11 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.description](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.description](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets the description of this view.
    */
-  public description(description: string) {
+  public description(description: string): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -421,11 +426,11 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.columns](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.columns](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets the column descriptors of columns in this view.
    */
-  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]) {
+  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -436,25 +441,20 @@ export class View extends ActionBuilder<dataform.Table> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.project](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.project](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets the
    * Sets the database (Google Cloud project ID) in which to create the output of this action.
    */
-  public database(database: string) {
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, database }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true },
-    );
+  public database(database: string): this {
+    this.setTargetDatabase(this.proto, database);
     this.updateInlineAssertionsDatabase(database, this.proto.target);
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.dataset](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.dataset](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets the schema (BigQuery dataset) in which to create the output of this action.
    *
@@ -463,40 +463,39 @@ export class View extends ActionBuilder<dataform.Table> {
    * `defaultAssertionDataset` is configured, their target dataset. Any references to those inline
    * assertions by generated name (such as `dependencies` or `--actions`) must use the updated name.
    */
-  public schema(schema: string) {
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, schema }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true },
-    );
-    this.updateInlineAssertionsSchema(schema, this.proto.target);
+  public schema(schema: string): this {
+    this.setTargetSchema(this.proto, schema);
+    this.updateInlineAssertionsSchema(schema, this.proto.target, this.proto.canonicalTarget);
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.assertions](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.assertions](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * Sets in-line assertions for this view.
-   *
-   * <!-- Note: this both applies in-line assertions, and acts as a method available via the JS API.
-   * Usage of it via the JS API is deprecated, but the way it applies in-line assertions is still
-   * needed -->
    */
-  public assertions(tableAssertionsConfig: dataform.ActionConfig.TableAssertionsConfig): View {
-    this.generateInlineAssertions(tableAssertionsConfig, this.proto);
+  public assertions(
+    tableAssertionsConfig: dataform.ActionConfig.ITableAssertionsConfig | ILegacyTableAssertions,
+  ): View {
+    if (!this.checkNoExistingInlineAssertions()) {
+      return this;
+    }
+    this.generateInlineAssertions(
+      this.normalizeInlineAssertionsConfig(tableAssertionsConfig, this.proto.fileName),
+      this.proto,
+    );
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [ViewConfig.dependOnDependencyAssertions](configs#dataform-ActionConfig-ViewConfig).
+   * [ViewConfig.dependOnDependencyAssertions](configs.md#dataform-ActionConfig-ViewConfig).
    *
    * When called with `true`, assertions dependent upon any dependency will be add as dedpendency
    * to this action.
    */
-  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean) {
+  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean): this {
     this.dependOnDependencyAssertions = dependOnDependencyAssertions;
     return this;
   }
@@ -614,69 +613,52 @@ export class View extends ActionBuilder<dataform.Table> {
     // different to the new structure.
     unverifiedConfig: dataform.ActionConfig.ViewConfig | ILegacyBigQueryOptions | any,
   ): dataform.ActionConfig.ViewConfig {
-    // The "type" field only exists on legacy view configs. Here we convert them to the new format.
+    // The "type" field only exists on legacy view configs.
     if (unverifiedConfig.type) {
       delete unverifiedConfig.type;
-      if (unverifiedConfig.dependencies) {
-        unverifiedConfig.dependencyTargets = unverifiedConfig.dependencies.map(
-          (dependency: string | object) => resolvableAsActionConfigTarget(dependency),
-        );
-        delete unverifiedConfig.dependencies;
+    }
+    // Legacy fields are converted to the new format whether or not "type" is set. These are no-ops
+    // for configs already in the new format.
+    this.normalizeLegacyConfigDependencies(unverifiedConfig);
+    this.normalizeLegacyConfigAliases(unverifiedConfig);
+    this.normalizeLegacyConfigInlineAssertions(unverifiedConfig);
+    if (unverifiedConfig.columns) {
+      unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(unverifiedConfig.columns);
+    }
+    if (unverifiedConfig?.bigquery) {
+      checkExcessProperties(
+        (e: Error) => {
+          throw e;
+        },
+        unverifiedConfig.bigquery,
+        strictKeysOf<ILegacyViewBigqueryConfig>()([
+          "labels",
+          "additionalOptions",
+          "partitionBy",
+          "clusterBy",
+        ]),
+        "BigQuery view config",
+      );
+      // Shallow-clone before the delete-loop below so we don't mutate a caller-shared object.
+      unverifiedConfig.bigquery = { ...unverifiedConfig.bigquery };
+      if (!!unverifiedConfig.bigquery.labels) {
+        unverifiedConfig.labels = unverifiedConfig.bigquery.labels;
+        delete unverifiedConfig.bigquery.labels;
       }
-      if (unverifiedConfig.database) {
-        unverifiedConfig.project = unverifiedConfig.database;
-        delete unverifiedConfig.database;
+      if (!!unverifiedConfig.bigquery.additionalOptions) {
+        unverifiedConfig.additionalOptions = unverifiedConfig.bigquery.additionalOptions;
+        delete unverifiedConfig.bigquery.additionalOptions;
       }
-      if (unverifiedConfig.schema) {
-        unverifiedConfig.dataset = unverifiedConfig.schema;
-        delete unverifiedConfig.schema;
+      if (!!unverifiedConfig.bigquery.partitionBy) {
+        unverifiedConfig.partitionBy = unverifiedConfig.bigquery.partitionBy;
+        delete unverifiedConfig.bigquery.partitionBy;
       }
-      if (unverifiedConfig.fileName) {
-        unverifiedConfig.filename = unverifiedConfig.fileName;
-        delete unverifiedConfig.fileName;
+      if (!!unverifiedConfig.bigquery.clusterBy) {
+        unverifiedConfig.clusterBy = unverifiedConfig.bigquery.clusterBy;
+        delete unverifiedConfig.bigquery.clusterBy;
       }
-      if (unverifiedConfig.columns) {
-        unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(
-          unverifiedConfig.columns,
-        );
-      }
-      unverifiedConfig =
-        LegacyConfigConverter.insertLegacyInlineAssertionsToConfigProto(unverifiedConfig);
-      if (unverifiedConfig?.bigquery) {
-        checkExcessProperties(
-          (e: Error) => {
-            throw e;
-          },
-          unverifiedConfig.bigquery,
-          strictKeysOf<ILegacyViewBigqueryConfig>()([
-            "labels",
-            "additionalOptions",
-            "partitionBy",
-            "clusterBy",
-          ]),
-          "BigQuery view config",
-        );
-        // Shallow-clone before the delete-loop below so we don't mutate a caller-shared object.
-        unverifiedConfig.bigquery = { ...unverifiedConfig.bigquery };
-        if (!!unverifiedConfig.bigquery.labels) {
-          unverifiedConfig.labels = unverifiedConfig.bigquery.labels;
-          delete unverifiedConfig.bigquery.labels;
-        }
-        if (!!unverifiedConfig.bigquery.additionalOptions) {
-          unverifiedConfig.additionalOptions = unverifiedConfig.bigquery.additionalOptions;
-          delete unverifiedConfig.bigquery.additionalOptions;
-        }
-        if (!!unverifiedConfig.bigquery.partitionBy) {
-          unverifiedConfig.partitionBy = unverifiedConfig.bigquery.partitionBy;
-          delete unverifiedConfig.bigquery.partitionBy;
-        }
-        if (!!unverifiedConfig.bigquery.clusterBy) {
-          unverifiedConfig.clusterBy = unverifiedConfig.bigquery.clusterBy;
-          delete unverifiedConfig.bigquery.clusterBy;
-        }
-        if (Object.keys(unverifiedConfig.bigquery).length === 0) {
-          delete unverifiedConfig.bigquery;
-        }
+      if (Object.keys(unverifiedConfig.bigquery).length === 0) {
+        delete unverifiedConfig.bigquery;
       }
     }
 

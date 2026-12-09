@@ -10,6 +10,21 @@ exports_files([
     "README.md",
 ])
 
+filegroup(
+    name = "api_doc_sources",
+    srcs = [
+        "actions/assertion.ts",
+        "actions/declaration.ts",
+        "actions/incremental_table.ts",
+        "actions/notebook.ts",
+        "actions/operation.ts",
+        "actions/table.ts",
+        "actions/test.ts",
+        "actions/view.ts",
+        "session.ts",
+    ],
+)
+
 expand_template(
     name = "version",
     out = "version.ts",
@@ -45,8 +60,11 @@ ts_library(
         "jit_context.ts",
         "main.ts",
         "path.ts",
+        "project_files.ts",
         "session.ts",
+        "sqlx_config_scanner.ts",
         "targets.ts",
+        "text_decoder_fallback.ts",
         "utils.ts",
         "workflow_settings.ts",
         ":version.ts",
@@ -72,6 +90,7 @@ ts_test_suite(
         "actions/assertion_dependency_test.ts",
         "actions/assertion_test.ts",
         "actions/data_preparation_test.ts",
+        "actions/dataset_suffix_test.ts",
         "actions/declaration_test.ts",
         "actions/filename_override_test.ts",
         "actions/incremental_table_config_test.ts",
@@ -79,6 +98,7 @@ ts_test_suite(
         "actions/incremental_table_lakehouse_test.ts",
         "actions/incremental_table_test.ts",
         "actions/index_test.ts",
+        "actions/lakehouse_mark_test.ts",
         "actions/notebook_test.ts",
         "actions/operation_test.ts",
         "actions/property_graph_test.ts",
@@ -100,27 +120,36 @@ ts_test_suite(
         "main_workflow_settings_test.ts",
         "package_test.ts",
         "path_test.ts",
+        "project_files_test.ts",
+        "project_files_vm_test.ts",
+        "sqlx_config_scanner_test.ts",
+        "targets_test.ts",
+        "text_decoder_fallback_test.ts",
         "utils_test.ts",
         "workflow_settings_test.ts",
     ],
     data = [
         ":node_modules",
+        "//protos:proto_files",
     ],
     deps = [
         ":core",
         "//:node_modules/@types/chai",
         "//:node_modules/@types/fs-extra",
         "//:node_modules/@types/js-yaml",
-        "//:node_modules/@types/long",
         "//:node_modules/@types/node",
         "//:node_modules/chai",
         "//:node_modules/fs-extra",
         "//:node_modules/js-yaml",
         "//:node_modules/long",
+        "//:node_modules/protobufjs",
         "//common/protos",
         "//protos:ts",
         "//testing",
         "//testing:run_core",
+        "//tools/docs:core_readme_generator",
+        "//tools/docs:proto_extractor",
+        "//tools/docs:ts_extractor",
     ],
 )
 
@@ -153,6 +182,8 @@ ts_test_suite(
         "//:node_modules/chai",
         "//testing",
         "//tools/docs:core_readme_generator",
+        "//tools/docs:proto_extractor",
+        "//tools/docs:ts_extractor",
     ],
 )
 

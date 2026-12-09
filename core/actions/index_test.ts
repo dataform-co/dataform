@@ -512,18 +512,420 @@ publish("name", { type: "${tableType}" })
       const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
 
       expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
-      expect(
-        result.compile.compiledGraph.assertions.map((assertion) => asPlainObject(assertion.target)),
-      ).deep.equals([
+      expect(asPlainObject(result.compile.compiledGraph.tables)).deep.equals([
         {
-          database: "customProject",
-          schema: "customDataset",
-          name: "customDataset_name_assertions_uniqueKey_0",
+          type: tableType,
+          enumType: tableType.toUpperCase(),
+          target: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "name",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "name",
+          },
+          fileName: "definitions/file.js",
+          hermeticity: "NON_HERMETIC",
+          query: "SELECT 1 AS id",
+          ...(tableType === "incremental"
+            ? {
+                incrementalQuery: "SELECT 1 AS id",
+              }
+            : {}),
+        },
+      ]);
+      expect(asPlainObject(result.compile.compiledGraph.assertions)).deep.equals([
+        {
+          target: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "customDataset_name_assertions_uniqueKey_0",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "customDataset_name_assertions_uniqueKey_0",
+          },
+          dependencyTargets: [
+            {
+              database: "customProject",
+              schema: "customDataset",
+              name: "name",
+            },
+          ],
+          parentAction: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "name",
+          },
+          fileName: "definitions/file.js",
+          query:
+            "\nSELECT\n  *\nFROM (\n  SELECT\n    id,\n    COUNT(1) AS index_row_count\n  FROM `customProject.customDataset.name`\n  GROUP BY id\n  ) AS data\nWHERE index_row_count > 1\n",
         },
         {
-          database: "customProject",
-          schema: "customDataset",
-          name: "customDataset_name_assertions_rowConditions",
+          target: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
+          dependencyTargets: [
+            {
+              database: "customProject",
+              schema: "customDataset",
+              name: "name",
+            },
+          ],
+          parentAction: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "name",
+          },
+          fileName: "definitions/file.js",
+          query:
+            "\nSELECT\n  'id > 0' AS failing_row_condition,\n  *\nFROM `customProject.customDataset.name`\nWHERE NOT (id > 0)\n",
+        },
+      ]);
+    });
+
+    test(`${tableType} chained .assertions(), .database() and .schema() updates canonicalTarget without suffixes and avoids duplicate canonicalTarget collisions`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        `
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+projectSuffix: ps
+datasetSuffix: ds
+namePrefix: tp
+`,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}" })
+  .assertions({
+    uniqueKey: ["id"],
+    rowConditions: ["id > 0"],
+  })
+  .database("customProject")
+  .schema("customDataset")
+  .query("SELECT 1 AS id");
+
+publish("name", {
+  type: "${tableType}",
+  assertions: {
+    uniqueKey: ["id"],
+    rowConditions: ["id > 0"],
+  },
+}).query("SELECT 1 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      const incrementalFields =
+        tableType === "incremental"
+          ? {
+              incrementalQuery: "SELECT 1 AS id",
+            }
+          : {};
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.tables)).deep.equals([
+        {
+          type: tableType,
+          enumType: tableType.toUpperCase(),
+          target: {
+            database: "customProject_ps",
+            schema: "customDataset_ds",
+            name: "tp_name",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "name",
+          },
+          fileName: "definitions/file.js",
+          hermeticity: "NON_HERMETIC",
+          query: "SELECT 1 AS id",
+          ...incrementalFields,
+        },
+        {
+          type: tableType,
+          enumType: tableType.toUpperCase(),
+          target: {
+            database: "defaultProject_ps",
+            schema: "defaultDataset_ds",
+            name: "tp_name",
+          },
+          canonicalTarget: {
+            database: "defaultProject",
+            schema: "defaultDataset",
+            name: "name",
+          },
+          fileName: "definitions/file.js",
+          hermeticity: "NON_HERMETIC",
+          query: "SELECT 1 AS id",
+          ...incrementalFields,
+        },
+      ]);
+      expect(asPlainObject(result.compile.compiledGraph.assertions)).deep.equals([
+        {
+          target: {
+            database: "customProject_ps",
+            schema: "customDataset_ds",
+            name: "tp_customDataset_name_assertions_uniqueKey_0",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "customDataset_name_assertions_uniqueKey_0",
+          },
+          dependencyTargets: [
+            {
+              database: "customProject_ps",
+              schema: "customDataset_ds",
+              name: "tp_name",
+            },
+          ],
+          parentAction: {
+            database: "customProject_ps",
+            schema: "customDataset_ds",
+            name: "tp_name",
+          },
+          fileName: "definitions/file.js",
+          query:
+            "\nSELECT\n  *\nFROM (\n  SELECT\n    id,\n    COUNT(1) AS index_row_count\n  FROM `customProject_ps.customDataset_ds.tp_name`\n  GROUP BY id\n  ) AS data\nWHERE index_row_count > 1\n",
+        },
+        {
+          target: {
+            database: "customProject_ps",
+            schema: "customDataset_ds",
+            name: "tp_customDataset_name_assertions_rowConditions",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
+          dependencyTargets: [
+            {
+              database: "customProject_ps",
+              schema: "customDataset_ds",
+              name: "tp_name",
+            },
+          ],
+          parentAction: {
+            database: "customProject_ps",
+            schema: "customDataset_ds",
+            name: "tp_name",
+          },
+          fileName: "definitions/file.js",
+          query:
+            "\nSELECT\n  'id > 0' AS failing_row_condition,\n  *\nFROM `customProject_ps.customDataset_ds.tp_name`\nWHERE NOT (id > 0)\n",
+        },
+        {
+          target: {
+            database: "defaultProject_ps",
+            schema: "defaultDataset_ds",
+            name: "tp_defaultDataset_name_assertions_uniqueKey_0",
+          },
+          canonicalTarget: {
+            database: "defaultProject",
+            schema: "defaultDataset",
+            name: "defaultDataset_name_assertions_uniqueKey_0",
+          },
+          dependencyTargets: [
+            {
+              database: "defaultProject_ps",
+              schema: "defaultDataset_ds",
+              name: "tp_name",
+            },
+          ],
+          parentAction: {
+            database: "defaultProject_ps",
+            schema: "defaultDataset_ds",
+            name: "tp_name",
+          },
+          fileName: "definitions/file.js",
+          query:
+            "\nSELECT\n  *\nFROM (\n  SELECT\n    id,\n    COUNT(1) AS index_row_count\n  FROM `defaultProject_ps.defaultDataset_ds.tp_name`\n  GROUP BY id\n  ) AS data\nWHERE index_row_count > 1\n",
+        },
+        {
+          target: {
+            database: "defaultProject_ps",
+            schema: "defaultDataset_ds",
+            name: "tp_defaultDataset_name_assertions_rowConditions",
+          },
+          canonicalTarget: {
+            database: "defaultProject",
+            schema: "defaultDataset",
+            name: "defaultDataset_name_assertions_rowConditions",
+          },
+          dependencyTargets: [
+            {
+              database: "defaultProject_ps",
+              schema: "defaultDataset_ds",
+              name: "tp_name",
+            },
+          ],
+          parentAction: {
+            database: "defaultProject_ps",
+            schema: "defaultDataset_ds",
+            name: "tp_name",
+          },
+          fileName: "definitions/file.js",
+          query:
+            "\nSELECT\n  'id > 0' AS failing_row_condition,\n  *\nFROM `defaultProject_ps.defaultDataset_ds.tp_name`\nWHERE NOT (id > 0)\n",
+        },
+      ]);
+    });
+
+    test(`${tableType} chained .database() and .schema() before .assertions() produces matching target and canonicalTarget with suffixes`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        `
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+projectSuffix: ps
+datasetSuffix: ds
+namePrefix: tp
+`,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}" })
+  .database("customProject")
+  .schema("customDataset")
+  .assertions({
+    rowConditions: ["id > 0"],
+  })
+  .query("SELECT 1 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.tables)).deep.equals([
+        {
+          type: tableType,
+          enumType: tableType.toUpperCase(),
+          target: {
+            database: "customProject_ps",
+            schema: "customDataset_ds",
+            name: "tp_name",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "name",
+          },
+          fileName: "definitions/file.js",
+          hermeticity: "NON_HERMETIC",
+          query: "SELECT 1 AS id",
+          ...(tableType === "incremental"
+            ? {
+                incrementalQuery: "SELECT 1 AS id",
+              }
+            : {}),
+        },
+      ]);
+      expect(asPlainObject(result.compile.compiledGraph.assertions)).deep.equals([
+        {
+          target: {
+            database: "customProject_ps",
+            schema: "customDataset_ds",
+            name: "tp_customDataset_name_assertions_rowConditions",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
+          dependencyTargets: [
+            {
+              database: "customProject_ps",
+              schema: "customDataset_ds",
+              name: "tp_name",
+            },
+          ],
+          parentAction: {
+            database: "customProject_ps",
+            schema: "customDataset_ds",
+            name: "tp_name",
+          },
+          fileName: "definitions/file.js",
+          query:
+            "\nSELECT\n  'id > 0' AS failing_row_condition,\n  *\nFROM `customProject_ps.customDataset_ds.tp_name`\nWHERE NOT (id > 0)\n",
+        },
+      ]);
+    });
+
+    test(`${tableType} chained .assertions() and .schema() with defaultAssertionDataset updates canonicalTarget name while keeping assertion dataset`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        `
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+defaultAssertionDataset: assertionDataset
+`,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}" })
+  .assertions({
+    rowConditions: ["id > 0"],
+  })
+  .database("customProject")
+  .schema("customDataset")
+  .query("SELECT 1 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(result.compile.compiledGraph.assertions)).deep.equals([
+        {
+          target: {
+            database: "customProject",
+            schema: "assertionDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
+          canonicalTarget: {
+            database: "customProject",
+            schema: "assertionDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
+          dependencyTargets: [
+            {
+              database: "customProject",
+              schema: "customDataset",
+              name: "name",
+            },
+          ],
+          parentAction: {
+            database: "customProject",
+            schema: "customDataset",
+            name: "name",
+          },
+          fileName: "definitions/file.js",
+          query:
+            "\nSELECT\n  'id > 0' AS failing_row_condition,\n  *\nFROM `customProject.customDataset.name`\nWHERE NOT (id > 0)\n",
         },
       ]);
     });
@@ -659,11 +1061,206 @@ assert("customDataset_name_assertions_rowConditions", {
       const errorMessages = result.compile.compiledGraph.graphErrors.compilationErrors.map(
         (e) => e.message,
       );
-      expect(errorMessages.length).equals(2);
+      expect(errorMessages.length).equals(4);
+      expect(
+        errorMessages.filter((message) => message.includes("Duplicate action name detected"))
+          .length,
+      ).equals(2);
+      expect(
+        errorMessages.filter((message) => message.includes("Duplicate canonical target detected"))
+          .length,
+      ).equals(2);
       errorMessages.forEach((message) => {
-        expect(message).contains("Duplicate action name detected");
         expect(message).contains("customDataset_name_assertions_rowConditions");
       });
+    });
+
+    test(`${tableType} chained .assertions() supports legacy uniqueKeys, uniqueKey, and nonNull shapes`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("with_unique_keys", { type: "${tableType}" })
+  .assertions({ uniqueKeys: [["id"], ["idv2"]] })
+  .query("SELECT 1 AS id, 2 AS idv2");
+
+publish("with_string_fields", { type: "${tableType}" })
+  .assertions({ uniqueKey: "id", nonNull: "idv2" })
+  .query("SELECT 1 AS id, 2 AS idv2");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+      const assertionsByName = new Map(
+        result.compile.compiledGraph.assertions.map((a) => [a.target.name, a.query]),
+      );
+      expect(assertionsByName.get("defaultDataset_with_unique_keys_assertions_uniqueKey_0"))
+        .equals(`
+SELECT
+  *
+FROM (
+  SELECT
+    id,
+    COUNT(1) AS index_row_count
+  FROM \`defaultProject.defaultDataset.with_unique_keys\`
+  GROUP BY id
+  ) AS data
+WHERE index_row_count > 1
+`);
+      expect(assertionsByName.get("defaultDataset_with_unique_keys_assertions_uniqueKey_1"))
+        .equals(`
+SELECT
+  *
+FROM (
+  SELECT
+    idv2,
+    COUNT(1) AS index_row_count
+  FROM \`defaultProject.defaultDataset.with_unique_keys\`
+  GROUP BY idv2
+  ) AS data
+WHERE index_row_count > 1
+`);
+      expect(assertionsByName.get("defaultDataset_with_string_fields_assertions_uniqueKey_0"))
+        .equals(`
+SELECT
+  *
+FROM (
+  SELECT
+    id,
+    COUNT(1) AS index_row_count
+  FROM \`defaultProject.defaultDataset.with_string_fields\`
+  GROUP BY id
+  ) AS data
+WHERE index_row_count > 1
+`);
+      expect(assertionsByName.get("defaultDataset_with_string_fields_assertions_rowConditions"))
+        .equals(`
+SELECT
+  'idv2 IS NOT NULL' AS failing_row_condition,
+  *
+FROM \`defaultProject.defaultDataset.with_string_fields\`
+WHERE NOT (idv2 IS NOT NULL)
+`);
+    });
+
+    test(`${tableType} reports a compilation error when chained .assertions() is called twice`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}" })
+  .assertions({ uniqueKey: ["id"] })
+  .assertions({ nonNull: ["id"] })
+  .query("SELECT 1 AS id");
+
+publish("other", { type: "${tableType}" }).query("SELECT 2 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      const compilationErrors = result.compile.compiledGraph.graphErrors.compilationErrors;
+      expect(compilationErrors.length).equals(1);
+      expect(compilationErrors[0].message).contains(
+        "Inline assertions have already been defined for this action.",
+      );
+      expect(compilationErrors[0].fileName).equals("definitions/file.js");
+      expect(asPlainObject(compilationErrors[0].actionTarget)).deep.equals({
+        database: "defaultProject",
+        schema: "defaultDataset",
+        name: "name",
+      });
+      expect(
+        result.compile.compiledGraph.assertions.map((assertion) => asPlainObject(assertion.target)),
+      ).deep.equals([
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "defaultDataset_name_assertions_uniqueKey_0",
+        },
+      ]);
+      expect(
+        result.compile.compiledGraph.tables.map((table) => asPlainObject(table.target)),
+      ).deep.equals([
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "name",
+        },
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "other",
+        },
+      ]);
+    });
+
+    test(`${tableType} reports a compilation error when .assertions() is called after config assertions`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      fs.writeFileSync(
+        path.join(projectDir, "definitions/file.js"),
+        `
+publish("name", { type: "${tableType}", assertions: { uniqueKey: ["id"] } })
+  .assertions({ nonNull: ["id"] })
+  .query("SELECT 1 AS id");
+
+publish("other", { type: "${tableType}" }).query("SELECT 2 AS id");
+`,
+      );
+
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+      const compilationErrors = result.compile.compiledGraph.graphErrors.compilationErrors;
+      expect(compilationErrors.length).equals(1);
+      expect(compilationErrors[0].message).contains(
+        "Inline assertions have already been defined for this action.",
+      );
+      expect(compilationErrors[0].fileName).equals("definitions/file.js");
+      expect(asPlainObject(compilationErrors[0].actionTarget)).deep.equals({
+        database: "defaultProject",
+        schema: "defaultDataset",
+        name: "name",
+      });
+      expect(
+        result.compile.compiledGraph.assertions.map((assertion) => asPlainObject(assertion.target)),
+      ).deep.equals([
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "defaultDataset_name_assertions_uniqueKey_0",
+        },
+      ]);
+      expect(
+        result.compile.compiledGraph.tables.map((table) => asPlainObject(table.target)),
+      ).deep.equals([
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "name",
+        },
+        {
+          database: "defaultProject",
+          schema: "defaultDataset",
+          name: "other",
+        },
+      ]);
     });
 
     [
@@ -821,17 +1418,34 @@ publish("name", { type: "${tableType}" })
 
       expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
       expect(
-        result.compile.compiledGraph.assertions.map((assertion) => asPlainObject(assertion.target)),
+        result.compile.compiledGraph.assertions.map((assertion) => ({
+          target: asPlainObject(assertion.target),
+          canonicalTarget: asPlainObject(assertion.canonicalTarget),
+        })),
       ).deep.equals([
         {
-          database: "customAssertionProject",
-          schema: "customAssertionDataset",
-          name: "customDataset_name_assertions_uniqueKey_0",
+          target: {
+            database: "customAssertionProject",
+            schema: "customAssertionDataset",
+            name: "customDataset_name_assertions_uniqueKey_0",
+          },
+          canonicalTarget: {
+            database: "customAssertionProject",
+            schema: "customAssertionDataset",
+            name: "customDataset_name_assertions_uniqueKey_0",
+          },
         },
         {
-          database: "customAssertionProject",
-          schema: "customAssertionDataset",
-          name: "customDataset_name_assertions_rowConditions",
+          target: {
+            database: "customAssertionProject",
+            schema: "customAssertionDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
+          canonicalTarget: {
+            database: "customAssertionProject",
+            schema: "customAssertionDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
         },
       ]);
     });
@@ -872,17 +1486,34 @@ actions:
 
       expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
       expect(
-        result.compile.compiledGraph.assertions.map((assertion) => asPlainObject(assertion.target)),
+        result.compile.compiledGraph.assertions.map((assertion) => ({
+          target: asPlainObject(assertion.target),
+          canonicalTarget: asPlainObject(assertion.canonicalTarget),
+        })),
       ).deep.equals([
         {
-          database: "customAssertionProject",
-          schema: "customAssertionDataset",
-          name: "customDataset_name_assertions_uniqueKey_0",
+          target: {
+            database: "customAssertionProject",
+            schema: "customAssertionDataset",
+            name: "customDataset_name_assertions_uniqueKey_0",
+          },
+          canonicalTarget: {
+            database: "customAssertionProject",
+            schema: "customAssertionDataset",
+            name: "customDataset_name_assertions_uniqueKey_0",
+          },
         },
         {
-          database: "customAssertionProject",
-          schema: "customAssertionDataset",
-          name: "customDataset_name_assertions_rowConditions",
+          target: {
+            database: "customAssertionProject",
+            schema: "customAssertionDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
+          canonicalTarget: {
+            database: "customAssertionProject",
+            schema: "customAssertionDataset",
+            name: "customDataset_name_assertions_rowConditions",
+          },
         },
       ]);
     });
@@ -1159,7 +1790,6 @@ publish("name", {
           canonicalTarget: baseTarget,
           type: "table",
           enumType: "TABLE",
-          disabled: false,
           fileName: "definitions/base.sqlx",
           hermeticity: "NON_HERMETIC",
           query: "\nSELECT 1 AS id",
@@ -1170,7 +1800,6 @@ publish("name", {
           dependencyTargets: [baseTarget],
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           fileName: "definitions/view.sqlx",
           hermeticity: "NON_HERMETIC",
           query: "\nSELECT * FROM `google.com:my-project.ds.base`",
@@ -1191,12 +1820,9 @@ publish("name", {
         fileName,
         actionTarget: asPlainObject(actionTarget),
       })),
+      // t1 inherits the dotted default project: workflow settings defaults are not validated, only
+      // projects set explicitly on an action are.
     ).deep.equals([
-      {
-        message: "Action target projects cannot include '.'",
-        fileName: "definitions/t1.sqlx",
-        actionTarget: { database: "google.com:my-project.typo_ds", schema: "ds", name: "t1" },
-      },
       {
         message: "Action target projects cannot include '.'",
         fileName: "definitions/t2.sqlx",
@@ -1221,5 +1847,574 @@ publish("name", {
         actionTarget: { database: "a:b:c", schema: "ds", name: "t5" },
       },
     ]);
+  });
+
+  suite("conflicting legacy and modern config aliases", () => {
+    const compileProject = (files: { [name: string]: string }) => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(path.join(projectDir, "definitions"));
+      for (const [name, content] of Object.entries(files)) {
+        fs.writeFileSync(path.join(projectDir, "definitions", name), content);
+      }
+      return runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+    };
+
+    for (const actionType of [
+      "table",
+      "view",
+      "incremental",
+      "operations",
+      "assertion",
+      "dataPreparation",
+    ]) {
+      test(`reports compile errors for conflicting aliases in ${actionType} sqlx config`, () => {
+        const graph = compileProject({
+          "dep.sqlx": `config { type: "table" }\nSELECT 1`,
+          "action.sqlx": `
+config {
+  type: "${actionType}",
+  dataset: "new_dataset",
+  schema: "old_schema",
+  project: "new_project",
+  database: "old_database",
+  filename: "definitions/action.sqlx",
+  fileName: "old_file.sqlx",
+  dependencyTargets: [{ name: "dep" }],
+  dependencies: ["dep"],
+}
+SELECT 1`,
+        });
+
+        expect(graph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+          "'dependencies' is a legacy alias for 'dependencyTargets'; cannot specify both at the same time. It's recommended to use 'dependencyTargets'.",
+          "'database' is a legacy alias for 'project'; cannot specify both at the same time. It's recommended to use 'project'.",
+          "'schema' is a legacy alias for 'dataset'; cannot specify both at the same time. It's recommended to use 'dataset'.",
+          "'fileName' is a legacy alias for 'filename'; cannot specify both at the same time. It's recommended to use 'filename'.",
+        ]);
+      });
+    }
+
+    test("reports compile errors for conflicting aliases in declaration sqlx config", () => {
+      const graph = compileProject({
+        "decl.sqlx": `
+config {
+  type: "declaration",
+  name: "my_decl",
+  dataset: "new_dataset",
+  schema: "old_schema",
+  project: "new_project",
+  database: "old_database",
+  filename: "definitions/action.sqlx",
+  fileName: "old_file.sqlx",
+}`,
+      });
+
+      expect(graph.graphErrors.compilationErrors.map((e) => e.message)).deep.equals([
+        "'database' is a legacy alias for 'project'; cannot specify both at the same time. It's recommended to use 'project'.",
+        "'schema' is a legacy alias for 'dataset'; cannot specify both at the same time. It's recommended to use 'dataset'.",
+        "'fileName' is a legacy alias for 'filename'; cannot specify both at the same time. It's recommended to use 'filename'.",
+      ]);
+    });
+
+    test("reports compile errors for conflicting aliases in inline assertions (sqlx and js api)", () => {
+      const graph = compileProject({
+        "t.sqlx": `
+config {
+  type: "table",
+  assertions: {
+    uniqueKey: ["a"],
+    dataset: "new_ds",
+    schema: "old_schema",
+    project: "new_proj",
+    database: "old_db",
+  }
+}
+SELECT 1 AS a`,
+        "js_table.js": `
+publish("js_t", { type: "table" })
+  .assertions({
+    uniqueKey: ["a"],
+    dataset: "new_ds",
+    schema: "old_schema",
+    project: "new_proj",
+    database: "old_db",
+  })
+  .query("SELECT 1 AS a");`,
+      });
+
+      expect(
+        graph.graphErrors.compilationErrors.map((e) => ({
+          message: e.message,
+          fileName: e.fileName,
+        })),
+      ).deep.equals([
+        {
+          message:
+            "'assertions.database' is a legacy alias for 'assertions.project'; cannot specify both at the same time. It's recommended to use 'assertions.project'.",
+          fileName: "definitions/js_table.js",
+        },
+        {
+          message:
+            "'assertions.schema' is a legacy alias for 'assertions.dataset'; cannot specify both at the same time. It's recommended to use 'assertions.dataset'.",
+          fileName: "definitions/js_table.js",
+        },
+        {
+          message:
+            "'assertions.database' is a legacy alias for 'assertions.project'; cannot specify both at the same time. It's recommended to use 'assertions.project'.",
+          fileName: "definitions/t.sqlx",
+        },
+        {
+          message:
+            "'assertions.schema' is a legacy alias for 'assertions.dataset'; cannot specify both at the same time. It's recommended to use 'assertions.dataset'.",
+          fileName: "definitions/t.sqlx",
+        },
+      ]);
+    });
+
+    test("reports compile errors for conflicting aliases in DataPreparation config() helper", () => {
+      const graph = compileProject({
+        "dp.dp.sqlx": `
+config {
+  type: "dataPreparation",
+}
+FROM x
+|> SELECT *
+\${ctx.config({
+  dataset: "new_ds",
+  schema: "old_schema",
+  project: "new_proj",
+  database: "old_db",
+})}`,
+      });
+
+      expect(
+        graph.graphErrors.compilationErrors.map((e) => ({
+          message: e.message,
+          fileName: e.fileName,
+        })),
+      ).deep.equals([
+        {
+          message:
+            "'database' is a legacy alias for 'project'; cannot specify both at the same time. It's recommended to use 'project'.",
+          fileName: "definitions/dp.dp.sqlx",
+        },
+        {
+          message:
+            "'schema' is a legacy alias for 'dataset'; cannot specify both at the same time. It's recommended to use 'dataset'.",
+          fileName: "definitions/dp.dp.sqlx",
+        },
+      ]);
+      expect(asPlainObject(graph.dataPreparations[0].target)).deep.equals({
+        database: "new_proj",
+        schema: "new_ds",
+        name: "dp",
+      });
+    });
+
+    for (const actionType of ["table", "view", "incremental", "operations", "assertion"]) {
+      test(`accepts a single-value dependencies field in ${actionType} sqlx config`, () => {
+        const graph = compileProject({
+          "dep.sqlx": `config { type: "table" }\nSELECT 1`,
+          "action.sqlx": `
+config {
+  type: "${actionType}",
+  dependencies: "dep",
+}
+SELECT 1`,
+        });
+
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+        const action = [...graph.tables, ...graph.operations, ...graph.assertions].find(
+          (a) => a.target.name === "action",
+        );
+        expect(asPlainObject(action.dependencyTargets)).deep.equals([
+          {
+            database: "defaultProject",
+            schema: "defaultDataset",
+            name: "dep",
+          },
+        ]);
+      });
+    }
+
+    test("reports an invalid legacy dependency as a compile error without aborting the file", () => {
+      const graph = compileProject({
+        "actions.js": `
+publish("first", { type: "table", dependencies: ["a.b.c.d"] }).query("SELECT 1");
+publish("second", { type: "table" }).query("SELECT 1");`,
+      });
+
+      expect(
+        graph.graphErrors.compilationErrors.map((e) => ({
+          message: e.message,
+          fileName: e.fileName,
+        })),
+      ).deep.equals([
+        {
+          message:
+            "Invalid dependency. Accepted inputs include: a string of the form 'name', " +
+            "'dataset.name' or 'project.dataset.name', or a target object.",
+          fileName: "definitions/actions.js",
+        },
+      ]);
+      expect(graph.tables.map((t) => t.target.name).sort()).deep.equals(["first", "second"]);
+    });
+
+    const aliasConflictErrors = (fileName: string) =>
+      [
+        ["database", "project"],
+        ["schema", "dataset"],
+      ].map(([legacyKey, modernKey]) => ({
+        message:
+          `'${legacyKey}' is a legacy alias for '${modernKey}'; cannot specify both at the ` +
+          `same time. It's recommended to use '${modernKey}'.`,
+        fileName,
+      }));
+    const compilationErrors = (graph: dataform.ICompiledGraph) =>
+      graph.graphErrors.compilationErrors.map((e) => ({
+        message: e.message,
+        fileName: e.fileName,
+      }));
+
+    for (const { description, legacyValue } of [
+      { description: "both names", legacyValue: `"legacy"` },
+      { description: "an empty legacy value alongside the modern name", legacyValue: `""` },
+    ]) {
+      test(`reports compile errors for ${description} in JS assert(), declare() and operate()`, () => {
+        const graph = compileProject({
+          "assert.js": `
+assert("a", {
+  dataset: "ds", schema: ${legacyValue}, project: "proj", database: ${legacyValue},
+}).query("SELECT 1");`,
+          "declare.js": `
+declare({
+  name: "d", dataset: "ds", schema: ${legacyValue}, project: "proj", database: ${legacyValue},
+});`,
+          "operate.js": `
+operate("o", {
+  dataset: "ds", schema: ${legacyValue}, project: "proj", database: ${legacyValue},
+}).queries("SELECT 1");`,
+        });
+
+        expect(compilationErrors(graph)).deep.equals([
+          ...aliasConflictErrors("definitions/assert.js"),
+          ...aliasConflictErrors("definitions/declare.js"),
+          ...aliasConflictErrors("definitions/operate.js"),
+        ]);
+      });
+    }
+
+    test("treats a null legacy value like a null modern value in JS assert(), declare() and operate()", () => {
+      const graph = compileProject({
+        "assert_legacy.js": `assert("a1", { database: null }).query("SELECT 1");`,
+        "assert_modern.js": `assert("a2", { project: null }).query("SELECT 1");`,
+        "declare_legacy.js": `declare({ name: "d1", dataset: "ds", database: null });`,
+        "declare_modern.js": `declare({ name: "d2", dataset: "ds", project: null });`,
+        "operate_legacy.js": `operate("o1", { database: null }).queries("SELECT 1");`,
+        "operate_modern.js": `operate("o2", { project: null }).queries("SELECT 1");`,
+      });
+
+      const emptyProjectError = (configType: string, fileName: string) => ({
+        message:
+          `Unexpected empty value for "project". See https://dataform-co.github.io/dataform/` +
+          `docs/reference/configs#dataform-ActionConfig-${configType} for allowed properties.`,
+        fileName,
+      });
+      expect(compilationErrors(graph)).deep.equals([
+        emptyProjectError("AssertionConfig", "definitions/assert_legacy.js"),
+        emptyProjectError("AssertionConfig", "definitions/assert_modern.js"),
+        emptyProjectError("DeclarationConfig", "definitions/declare_legacy.js"),
+        emptyProjectError("DeclarationConfig", "definitions/declare_modern.js"),
+        emptyProjectError("OperationConfig", "definitions/operate_legacy.js"),
+        emptyProjectError("OperationConfig", "definitions/operate_modern.js"),
+      ]);
+    });
+
+    test("treats an empty legacy value like an empty modern value in JS assert(), declare() and operate()", () => {
+      const graph = compileProject({
+        "assert_legacy.js": `assert("a1", { schema: "", database: "" }).query("SELECT 1");`,
+        "assert_modern.js": `assert("a2", { dataset: "", project: "" }).query("SELECT 1");`,
+        "declare_legacy.js": `declare({ name: "d1", schema: "", database: "" });`,
+        "declare_modern.js": `declare({ name: "d2", dataset: "", project: "" });`,
+        "operate_legacy.js": `operate("o1", { schema: "", database: "" }).queries("SELECT 1");`,
+        "operate_modern.js": `operate("o2", { dataset: "", project: "" }).queries("SELECT 1");`,
+      });
+
+      expect(compilationErrors(graph)).deep.equals([]);
+      const targetWithoutName = (action: { target?: dataform.ITarget }) => ({
+        database: action.target.database,
+        schema: action.target.schema,
+      });
+      const [a1, a2] = ["a1", "a2"].map((name) =>
+        graph.assertions.find((a) => a.target.name === name),
+      );
+      const [d1, d2] = ["d1", "d2"].map((name) =>
+        graph.declarations.find((d) => d.target.name === name),
+      );
+      const [o1, o2] = ["o1", "o2"].map((name) =>
+        graph.operations.find((o) => o.target.name === name),
+      );
+      // An empty value behaves as unset under either name, so the defaults apply.
+      const defaults = { database: "defaultProject", schema: "defaultDataset" };
+      [a1, a2, d1, d2, o1, o2].forEach((action) =>
+        expect(targetWithoutName(action)).deep.equals(defaults),
+      );
+    });
+
+    test("accepts legacy names in JS operate() without a type", () => {
+      const graph = compileProject({
+        "dep.sqlx": `config { type: "table" }\nSELECT 1`,
+        "js_op.js": `
+operate("js_op", {
+  schema: "s",
+  database: "d",
+  dependencies: ["dep"],
+  hasOutput: true,
+  columns: { col: "desc" },
+}).queries("SELECT 1");`,
+      });
+
+      expect(compilationErrors(graph)).deep.equals([]);
+      expect(asPlainObject(graph.operations[0])).deep.equals({
+        target: {
+          database: "d",
+          schema: "s",
+          name: "js_op",
+        },
+        canonicalTarget: {
+          database: "d",
+          schema: "s",
+          name: "js_op",
+        },
+        dependencyTargets: [{ database: "defaultProject", schema: "defaultDataset", name: "dep" }],
+        fileName: "definitions/js_op.js",
+        hermeticity: "NON_HERMETIC",
+        hasOutput: true,
+        queries: ["SELECT 1"],
+        actionDescriptor: {
+          columns: [
+            {
+              description: "desc",
+              path: ["col"],
+            },
+          ],
+        },
+      });
+    });
+
+    test("allows legacy fileName alone without conflicting with auto-populated filename", () => {
+      const graph = compileProject({
+        "sqlx_table.sqlx": `
+config {
+  type: "table",
+  fileName: "custom/sqlx_table.sqlx",
+}
+SELECT 1`,
+        "js_actions.js": `
+publish("js_table", { type: "table", fileName: "custom/js_table.sql" }).query("SELECT 1");
+assert("js_assert", { fileName: "custom/js_assert.sql" }).query("SELECT 1");
+operate("js_op", { fileName: "custom/js_op.sql" }).queries("SELECT 1");`,
+      });
+
+      expect(graph.graphErrors.compilationErrors).deep.equals([]);
+      expect(graph.tables.find((t) => t.target.name === "sqlx_table").fileName).equals(
+        "custom/sqlx_table.sqlx",
+      );
+      expect(graph.tables.find((t) => t.target.name === "js_table").fileName).equals(
+        "custom/js_table.sql",
+      );
+      expect(graph.assertions.find((a) => a.target.name === "js_assert").fileName).equals(
+        "custom/js_assert.sql",
+      );
+      expect(graph.operations.find((o) => o.target.name === "js_op").fileName).equals(
+        "custom/js_op.sql",
+      );
+    });
+
+    test("allows legacy schema and database alone in DataPreparation sqlx config", () => {
+      const graph = compileProject({
+        "dp.sqlx": `
+config {
+  type: "dataPreparation",
+  schema: "legacy_schema",
+  database: "legacy_db",
+}
+SELECT 1`,
+      });
+
+      expect(graph.graphErrors.compilationErrors).deep.equals([]);
+      expect(asPlainObject(graph.dataPreparations[0].target)).deep.equals({
+        database: "legacy_db",
+        schema: "legacy_schema",
+        name: "dp",
+      });
+    });
+  });
+  suite("target validation with workflow settings defaults", () => {
+    const compileWith = (workflowSettings: string, defs: Record<string, string>) => {
+      const dir = tmpDirFixture.createNewTmpDir();
+      fs.writeFileSync(path.join(dir, "workflow_settings.yaml"), workflowSettings);
+      fs.mkdirSync(path.join(dir, "definitions"));
+      for (const [name, body] of Object.entries(defs)) {
+        fs.writeFileSync(path.join(dir, "definitions", name), body);
+      }
+      return runMainInVm(coreExecutionRequestFromPath(dir)).compile.compiledGraph;
+    };
+
+    const defaultSettings = `defaultProject: my-project\ndefaultDataset: ds\ndefaultLocation: US\n`;
+    const noDatasetSettings = `defaultProject: my-project\ndefaultLocation: US\n`;
+
+    const allActionTypes = {
+      "table.sqlx": `config { type: "table" }\nSELECT 1 AS id`,
+      "view.sqlx": `config { type: "view" }\nSELECT 1 AS id`,
+      "incremental.sqlx": `config { type: "incremental" }\nSELECT 1 AS id`,
+      "operation.sqlx": `config { type: "operations", hasOutput: true }\nCREATE TABLE \${self()} AS SELECT 1 AS id`,
+      "assertion.sqlx": `config { type: "assertion" }\nSELECT 1 AS id WHERE FALSE`,
+    };
+
+    [".leading_dot_ds", "dotted.ds"].forEach((defaultDataset) => {
+      test(`defaultDataset "${defaultDataset}" containing '.' compiles without errors`, () => {
+        const graph = compileWith(
+          `defaultProject: my-project\ndefaultDataset: ${defaultDataset}\ndefaultLocation: US\n`,
+          {
+            ...allActionTypes,
+            "view_with_project.sqlx": `config { type: "view", project: "other-project" }\nSELECT 1 AS id`,
+            "with_assertions.sqlx": `config { type: "table", assertions: { uniqueKey: ["id"], nonNull: ["id"] } }\nSELECT 1 AS id`,
+          },
+        );
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+        expect(graph.tables.length).equals(5);
+        graph.tables.forEach((table) => expect(table.target.schema).equals(defaultDataset));
+        expect(graph.operations[0].target.schema).equals(defaultDataset);
+        // Inline assertion names embed the dataset of the parent action, with '.' replaced by '_'.
+        const namePrefix = `${defaultDataset.replace(/\./g, "_")}_with_assertions_assertions`;
+        expect(graph.assertions.map((assertion) => assertion.target.name)).to.have.members([
+          "assertion",
+          `${namePrefix}_uniqueKey_0`,
+          `${namePrefix}_rowConditions`,
+        ]);
+        graph.assertions.forEach((assertion) =>
+          expect(assertion.target.schema).equals(defaultDataset),
+        );
+      });
+    });
+
+    ["dotted.project", "google.com:my-project.typo_ds"].forEach((defaultProject) => {
+      test(`defaultProject "${defaultProject}" containing '.' compiles without errors`, () => {
+        const graph = compileWith(
+          `defaultProject: "${defaultProject}"\ndefaultDataset: ds\ndefaultLocation: US\n`,
+          {
+            ...allActionTypes,
+            "with_assertions.sqlx": `config { type: "table", assertions: { uniqueKey: ["id"], nonNull: ["id"] } }\nSELECT 1 AS id`,
+          },
+        );
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+        [...graph.tables, ...graph.operations, ...graph.assertions].forEach((action) =>
+          expect(action.target.database).equals(defaultProject),
+        );
+      });
+    });
+
+    Object.entries({
+      table: `config { type: "table", CONFIG }\nSELECT 1 AS id`,
+      view: `config { type: "view", CONFIG }\nSELECT 1 AS id`,
+      incremental: `config { type: "incremental", CONFIG }\nSELECT 1 AS id`,
+      operations: `config { type: "operations", hasOutput: true, CONFIG }\nSELECT 1 AS id`,
+      assertion: `config { type: "assertion", CONFIG }\nSELECT 1 AS id WHERE FALSE`,
+    }).forEach(([type, definition]) => {
+      [
+        { config: `name: "dotted.name"`, message: "Action target names cannot include '.'" },
+        { config: `dataset: "dotted.ds"`, message: "Action target datasets cannot include '.'" },
+        {
+          config: `project: "dotted.project"`,
+          message: "Action target projects cannot include '.'",
+        },
+      ].forEach(({ config, message }) => {
+        test(`${type} with explicitly configured ${config} fails compilation exactly once`, () => {
+          const graph = compileWith(defaultSettings, {
+            "t.sqlx": definition.replace("CONFIG", config),
+          });
+          expect(
+            graph.graphErrors.compilationErrors.map(({ message: errorMessage, fileName }) => ({
+              message: errorMessage,
+              fileName,
+            })),
+          ).deep.equals([{ message, fileName: "definitions/t.sqlx" }]);
+        });
+      });
+    });
+
+    [".assertions", "dotted.assertions"].forEach((defaultAssertionDataset) => {
+      test(`defaultAssertionDataset "${defaultAssertionDataset}" containing '.' compiles for standalone and inline assertions`, () => {
+        const graph = compileWith(
+          `defaultProject: my-project\ndefaultDataset: ds\ndefaultAssertionDataset: ${defaultAssertionDataset}\ndefaultLocation: US\n`,
+          {
+            "table.sqlx": `config { type: "table", assertions: { uniqueKey: ["id"], nonNull: ["id"] } }\nSELECT 1 AS id`,
+            "view.sqlx": `config { type: "view", assertions: { nonNull: ["id"] } }\nSELECT 1 AS id`,
+            "incremental.sqlx": `config { type: "incremental", assertions: { nonNull: ["id"] } }\nSELECT 1 AS id`,
+            "js_table.js": `publish("js_table", { type: "table", assertions: { nonNull: ["id"] } }).query("SELECT 1 AS id");`,
+            "assertion.sqlx": `config { type: "assertion" }\nSELECT 1 AS id WHERE FALSE`,
+          },
+        );
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+        expect(graph.assertions.length).equals(6);
+        graph.assertions.forEach((assertion) => {
+          expect(assertion.target.schema).equals(defaultAssertionDataset);
+        });
+      });
+    });
+
+    test("explicitly configured assertions.dataset containing '.' still fails compilation", () => {
+      const graph = compileWith(defaultSettings, {
+        "t.sqlx": `config { type: "table", assertions: { dataset: "dotted.assertions", nonNull: ["id"] } }\nSELECT 1 AS id`,
+      });
+      expect(
+        graph.graphErrors.compilationErrors.map(({ message, fileName }) => ({
+          message,
+          fileName,
+        })),
+      ).to.include.deep.members([
+        { message: "Action target datasets cannot include '.'", fileName: "definitions/t.sqlx" },
+      ]);
+    });
+
+    test("actions compile without errors when no dataset is set anywhere", () => {
+      const graph = compileWith(noDatasetSettings, allActionTypes);
+      expect(graph.graphErrors.compilationErrors).deep.equals([]);
+    });
+
+    test("actions compile without errors when no project is set anywhere", () => {
+      const graph = compileWith(`defaultDataset: ds\ndefaultLocation: US\n`, allActionTypes);
+      expect(graph.graphErrors.compilationErrors).deep.equals([]);
+    });
+
+    test("ref() escapes backticks and backslashes from names, prefixes and suffixes", () => {
+      const graph = compileWith(`${defaultSettings}namePrefix: "p\`x"\ndatasetSuffix: "s\`y"\n`, {
+        "actions.js": [
+          'publish("tbl`\\\\", { type: "table" }).query("SELECT 1 AS id");',
+          'publish("v", { type: "view" }).query(ctx => "SELECT * FROM " + ctx.ref("tbl`\\\\"));',
+        ].join("\n"),
+      });
+      expect(graph.graphErrors.compilationErrors).deep.equals([]);
+      expect(
+        graph.tables.map((table) => ({
+          target: asPlainObject(table.target),
+          query: table.query,
+        })),
+      ).deep.equals([
+        {
+          target: { database: "my-project", schema: "ds_s`y", name: "p`x_tbl`\\" },
+          query: "SELECT 1 AS id",
+        },
+        {
+          target: { database: "my-project", schema: "ds_s`y", name: "p`x_v" },
+          query: "SELECT * FROM `my-project.ds_s\\`y.p\\`x_tbl\\`\\\\`",
+        },
+      ]);
+    });
   });
 });

@@ -33,14 +33,6 @@ export function datasetsOf(compiledGraph: dataform.ICompiledGraph): string[] {
   return [...new Set(actions.map((action) => action.target?.schema).filter(Boolean))];
 }
 
-export function datasetsWithSuffixes(
-  compiledGraph: dataform.ICompiledGraph,
-  schemaSuffixes: string[],
-): string[] {
-  const datasets = datasetsOf(compiledGraph);
-  return schemaSuffixes.flatMap((suffix) => datasets.map((dataset) => `${dataset}_${suffix}`));
-}
-
 export async function compile(
   projectDir: string,
   schemaSuffixOverride: string,

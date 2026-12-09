@@ -1,9 +1,11 @@
+import * as crypto from "crypto";
 import * as semver from "semver";
 
 import { Task, Tasks } from "df/cli/api/dbadapters/tasks";
 import { concatenateQueries, terminateStatements } from "df/cli/api/utils/query_transforms";
+import { isLakehouseTarget } from "df/cli/api/utils/targets";
 import { ErrorWithCause } from "df/common/errors/errors";
-import { CompilationSql } from "df/core/compilation_sql";
+import { CompilationSql, quoteIdentifierPath } from "df/core/compilation_sql";
 import { tableTypeEnumToString } from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
@@ -14,14 +16,21 @@ export interface IValidationQuery {
   incremental?: boolean;
 }
 
+const QUOTED_TOP_LEVEL_COLUMN_REGEX = /^`([^`]+)`(?:\s*\.\s*(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_]*))*$/;
+const UNQUOTED_TOP_LEVEL_COLUMN_REGEX =
+  /^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_]*))*$/;
+
+function generateDefaultUniqueId(): string {
+  return crypto.randomBytes(8).toString("hex");
+}
+
 export class ExecutionSql {
   private readonly CompilationSql: CompilationSql;
 
   constructor(
     private readonly project: dataform.IProjectConfig,
     private readonly dataformCoreVersion: string,
-    private readonly uniqueIdGenerator: () => string = () =>
-      Math.random().toString(36).substring(2),
+    private readonly uniqueIdGenerator: () => string = generateDefaultUniqueId,
   ) {
     this.CompilationSql = new CompilationSql(project, dataformCoreVersion);
   }
@@ -85,7 +94,7 @@ from ${source}`;
     tableMetadata?: dataform.ITableMetadata,
   ) {
     return (
-      (!runConfig.fullRefresh || table.protected) &&
+      (!runConfig.fullRefresh || (table.protected && !runConfig.overrideProtected)) &&
       tableMetadata &&
       tableMetadata.type !== dataform.TableMetadata.Type.VIEW
     );
@@ -156,7 +165,7 @@ from ${source}`;
     preOpTasks.forEach((statement) => tasks.add(statement));
 
     const baseTableType = this.baseTableType(table.enumType);
-    if (tableMetadata && tableMetadata.type !== baseTableType) {
+    if (!isLakehouseTarget(table.target) && tableMetadata && tableMetadata.type !== baseTableType) {
       tasks.add(
         Task.statement(this.dropIfExists(table.target, this.oppositeTableType(baseTableType))),
       );
@@ -176,33 +185,47 @@ from ${source}`;
   ): Tasks {
     const tasks = new Tasks();
 
-    const usesSchemaChangeProcedure =
+    const usesSchemaChangeScript =
       this.shouldWriteIncrementally(table, runConfig, tableMetadata) &&
       (table.onSchemaChange ?? dataform.OnSchemaChange.IGNORE) !== dataform.OnSchemaChange.IGNORE;
 
-    if (!usesSchemaChangeProcedure) {
+    if (!usesSchemaChangeScript) {
       preOpTasks.forEach((statement) => tasks.add(statement));
     }
 
     const baseTableType = this.baseTableType(table.enumType);
-    if (tableMetadata && tableMetadata.type !== baseTableType) {
+    if (!isLakehouseTarget(table.target) && tableMetadata && tableMetadata.type !== baseTableType) {
       tasks.add(
         Task.statement(this.dropIfExists(table.target, this.oppositeTableType(baseTableType))),
       );
     }
 
     if (!this.shouldWriteIncrementally(table, runConfig, tableMetadata)) {
-      tasks.add(Task.statement(this.createOrReplace(table)));
+      const allowReplace =
+        !isLakehouseTarget(table.target) ||
+        Boolean(runConfig.fullRefresh && (!table.protected || runConfig.overrideProtected));
+      tasks.add(Task.statement(this.createOrReplace(table, allowReplace)));
     } else {
+      if (isLakehouseTarget(table.target) && !tableMetadata?.fields?.length) {
+        throw new Error(
+          `Cannot write incrementally to Lakehouse table ${this.resolveTarget(table.target)} because warehouse metadata is missing schema fields.`,
+        );
+      }
       const onSchemaChange = table.onSchemaChange ?? dataform.OnSchemaChange.IGNORE;
       switch (onSchemaChange) {
         case dataform.OnSchemaChange.FAIL:
         case dataform.OnSchemaChange.EXTEND:
         case dataform.OnSchemaChange.SYNCHRONIZE:
-          this.buildIncrementalSchemaChangeTasks(tasks, table, preOpTasks, postOpTasks);
+          this.buildIncrementalSchemaChangeTasks(
+            tasks,
+            table,
+            preOpTasks,
+            postOpTasks,
+            tableMetadata,
+          );
           break;
         case dataform.OnSchemaChange.IGNORE:
-          const columns = tableMetadata?.fields.map((f) => f.name) || [];
+          const columns = tableMetadata?.fields?.map((f) => f.name) || [];
           tasks.add(Task.statement(this.getIncrementalDmlStatement(table, columns)));
           break;
         default:
@@ -212,7 +235,7 @@ from ${source}`;
       }
     }
 
-    if (!usesSchemaChangeProcedure) {
+    if (!usesSchemaChangeScript) {
       postOpTasks.forEach((statement) => tasks.add(statement));
     }
 
@@ -295,54 +318,79 @@ from ${source}`;
     table: dataform.ITable,
     preOpTasks: Task[] = [],
     postOpTasks: Task[] = [],
+    tableMetadata?: dataform.ITableMetadata,
   ) {
+    const isLakehouse = isLakehouseTarget(table.target);
     const uniqueId = this.uniqueIdGenerator();
+    const tempTableName = `${table.target.name}_df_temp_${uniqueId}_empty`;
 
-    const emptyTempTableTarget = {
-      ...table.target,
-      name: `${table.target.name}_df_temp_${uniqueId}_empty`,
-    };
+    const emptyTempTableTarget = isLakehouse
+      ? this.resolveScratchTarget(tempTableName)
+      : {
+          ...table.target,
+          name: tempTableName,
+        };
 
-    const procedureName = this.createProcedureName(table.target, uniqueId);
-    const procedureBody = this.incrementalSchemaChangeBody(
+    // Note: for Lakehouse targets, `existingColumns` is a build-time snapshot from `tables.get`
+    // metadata (whereas the standard 3-part path queries INFORMATION_SCHEMA at execution time), so
+    // schema changes made by `incrementalPreOps` are not visible here.
+    const existingColumns = isLakehouse ? tableMetadata.fields.map((f) => f.name) : undefined;
+
+    const body = this.incrementalSchemaChangeBody(
       table,
       this.resolveTarget(table.target),
       emptyTempTableTarget,
       preOpTasks,
       postOpTasks,
+      existingColumns,
     );
 
-    const createProcedureSql = `CREATE OR REPLACE PROCEDURE ${procedureName}()
-OPTIONS(strict_mode=false)
-BEGIN
-${procedureBody}
-END;`;
-
-    const callProcedureSql = this.safeCallAndDropProcedure(
-      procedureName,
-      this.resolveTarget(emptyTempTableTarget),
-    );
-    tasks.add(Task.statement(createProcedureSql));
-    tasks.add(Task.statement(callProcedureSql));
-  }
-
-  private createProcedureName(target: dataform.ITarget, uniqueId: string): string {
-    return this.resolveTarget({
-      ...target,
-      name: `df_osc_${uniqueId}`,
-    });
-  }
-
-  private safeCallAndDropProcedure(procedureName: string, emptyTempTableName: string): string {
-    return `
-BEGIN
-  CALL ${procedureName}();
+    // The body runs in its own block, so that its DECLARE statements are at the start of a block
+    // even when other statements precede it in the script, and so that the empty temp table is
+    // dropped if the body fails before reaching its own cleanup.
+    tasks.add(
+      Task.statement(`BEGIN
+${body}
 EXCEPTION WHEN ERROR THEN
-  DROP TABLE IF EXISTS ${emptyTempTableName};
-  DROP PROCEDURE IF EXISTS ${procedureName};
+  DROP TABLE IF EXISTS ${this.resolveTarget(emptyTempTableTarget)};
   RAISE;
-END;
-DROP PROCEDURE IF EXISTS ${procedureName};`;
+END;`),
+    );
+  }
+
+  /**
+   * Returns the dataset that holds the short-lived schema-inspection table of incremental Lakehouse
+   * tables with `onSchemaChange`: `defaultDataset` in `defaultProject` (with suffixes), or null if
+   * either of them is not configured.
+   */
+  public lakehouseScratchDataset(): { database: string; schema: string } | null {
+    const baseDefaultDatabase = this.project?.defaultDatabase;
+    const baseDefaultSchema = this.project?.defaultSchema;
+    if (!baseDefaultDatabase || !baseDefaultSchema) {
+      return null;
+    }
+    return {
+      database: this.project.databaseSuffix
+        ? `${baseDefaultDatabase}_${this.project.databaseSuffix}`
+        : baseDefaultDatabase,
+      schema: this.project.schemaSuffix
+        ? `${baseDefaultSchema}_${this.project.schemaSuffix}`
+        : baseDefaultSchema,
+    };
+  }
+
+  private resolveScratchTarget(tempTableName: string): dataform.ITarget {
+    if (!this.project?.defaultDatabase) {
+      throw new Error(
+        "When defining an incremental Lakehouse table with onSchemaChange, 'defaultProject' must be defined in workflow_settings.yaml.",
+      );
+    }
+    if (!this.project?.defaultSchema) {
+      throw new Error(
+        "When defining an incremental Lakehouse table with onSchemaChange, 'defaultDataset' must be defined in workflow_settings.yaml.",
+      );
+    }
+    return { ...this.lakehouseScratchDataset(), name: tempTableName };
   }
 
   private declareSchemaChangeVariablesSql(table: dataform.ITable): string {
@@ -368,10 +416,17 @@ DECLARE dataform_columns_removed ARRAY<STRING>;`;
     return sql;
   }
 
-  private createEmptyTempTableSql(emptyTempTableName: string, query: string): string {
+  private createEmptyTempTableSql(
+    emptyTempTableName: string,
+    query: string,
+    setExpiration = false,
+  ): string {
+    const optionsClause = setExpiration
+      ? "\nOPTIONS(expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 DAY))"
+      : "";
     return `
 -- Create empty table to extract schema of new query.
-CREATE OR REPLACE TABLE ${emptyTempTableName} AS (
+CREATE OR REPLACE TABLE ${emptyTempTableName}${optionsClause} AS (
   SELECT * FROM (${query}
 ) AS insertions LIMIT 0
 );`;
@@ -380,19 +435,27 @@ CREATE OR REPLACE TABLE ${emptyTempTableName} AS (
   private compareSchemasSql(
     target: dataform.ITarget,
     emptyTempTableTarget: dataform.ITarget,
+    existingColumns?: string[],
   ): string {
+    const setDataformColumnsSql =
+      existingColumns !== undefined
+        ? `SET dataform_columns = ARRAY<STRING>[${existingColumns
+            .map((col) => this.CompilationSql.sqlString(col))
+            .join(", ")}];`
+        : `SET dataform_columns = (
+  SELECT IFNULL(ARRAY_AGG(DISTINCT column_name), [])
+  FROM ${this.informationSchemaColumns(target)}
+  WHERE table_name = ${this.CompilationSql.sqlString(target.name)}
+);`;
+
     return `
 -- Compare schemas
-SET dataform_columns = (
-  SELECT IFNULL(ARRAY_AGG(DISTINCT column_name), [])
-  FROM \`${target.database}.${target.schema}.INFORMATION_SCHEMA.COLUMNS\`
-  WHERE table_name = '${target.name}'
-);
+${setDataformColumnsSql}
 
 SET dataform_temp_table_columns = (
   SELECT IFNULL(ARRAY_AGG(STRUCT(column_name, data_type)), [])
-  FROM \`${emptyTempTableTarget.database}.${emptyTempTableTarget.schema}.INFORMATION_SCHEMA.COLUMNS\`
-  WHERE table_name = '${emptyTempTableTarget.name}'
+  FROM ${this.informationSchemaColumns(emptyTempTableTarget)}
+  WHERE table_name = ${this.CompilationSql.sqlString(emptyTempTableTarget.name)}
 );
 
 SET dataform_columns_added = (
@@ -407,13 +470,18 @@ SET dataform_columns_removed = (
 );`;
   }
 
-  private applySchemaChangeStrategySql(
+  private informationSchemaColumns(target: dataform.ITarget): string {
+    const prefix = target.database ? `${target.database}.${target.schema}` : target.schema;
+    return quoteIdentifierPath(`${prefix}.INFORMATION_SCHEMA.COLUMNS`);
+  }
+
+  private validateSchemaChangeStrategySql(
     table: dataform.ITable,
     qualifiedTargetTableName: string,
   ): string {
     const onSchemaChange = table.onSchemaChange || dataform.OnSchemaChange.IGNORE;
     let sql = `
--- Apply schema change strategy (${dataform.OnSchemaChange[onSchemaChange]}).`;
+-- Validate schema change strategy (${dataform.OnSchemaChange[onSchemaChange]}).`;
 
     switch (onSchemaChange) {
       case dataform.OnSchemaChange.FAIL:
@@ -424,8 +492,7 @@ IF ARRAY_LENGTH(dataform_columns_added) > 0 OR ARRAY_LENGTH(dataform_columns_rem
     dataform_columns_added,
     dataform_columns_removed
   );
-END IF;
-`;
+END IF;`;
         break;
       case dataform.OnSchemaChange.EXTEND:
         sql += `
@@ -434,48 +501,80 @@ IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
     "Column removals are not allowed when on_schema_change = 'EXTEND'. Removed columns: %T",
     dataform_columns_removed
   );
-END IF;
-
-${this.alterTableAddColumnsSql(qualifiedTargetTableName)}
-`;
+END IF;`;
         break;
       case dataform.OnSchemaChange.SYNCHRONIZE:
-        const uniqueKeys = table.uniqueKey || [];
+        const uniqueKeyColumnNames = this.normalizeUniqueKeyColumnNames(table.uniqueKey);
         sql += `
 SET dataform_invalid_removed_columns = (
-  SELECT IFNULL(ARRAY_AGG(col), []) FROM UNNEST(dataform_columns_removed) AS col WHERE col IN UNNEST(${JSON.stringify(uniqueKeys)})
+  SELECT IFNULL(ARRAY_AGG(col), []) FROM UNNEST(dataform_columns_removed) AS col WHERE LOWER(col) IN UNNEST(${JSON.stringify(uniqueKeyColumnNames)})
 );
 
 IF ARRAY_LENGTH(dataform_invalid_removed_columns) > 0 THEN
   RAISE USING MESSAGE = FORMAT(
-    "Cannot drop columns %T as they are part of the unique key for table ${qualifiedTargetTableName}",
+    "Cannot drop columns %T as they are part of the unique key for table ${this.escapeSqlString(qualifiedTargetTableName)}",
     dataform_invalid_removed_columns
   );
-END IF;
-
-IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
-  EXECUTE IMMEDIATE (
-    "ALTER TABLE ${qualifiedTargetTableName} " ||
-    (
-      SELECT STRING_AGG(FORMAT("DROP COLUMN IF EXISTS %s", col), ", ")
-      FROM UNNEST(dataform_columns_removed) AS col
-    )
-  );
-END IF;
-
-${this.alterTableAddColumnsSql(qualifiedTargetTableName)}
-`;
+END IF;`;
         break;
     }
     return sql;
   }
 
+  private applySchemaChangesSql(
+    table: dataform.ITable,
+    qualifiedTargetTableName: string,
+  ): string | undefined {
+    const onSchemaChange = table.onSchemaChange || dataform.OnSchemaChange.IGNORE;
+    const comment = `-- Apply schema changes (${dataform.OnSchemaChange[onSchemaChange]}).`;
+    switch (onSchemaChange) {
+      case dataform.OnSchemaChange.EXTEND:
+        return `${comment}\n${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
+      case dataform.OnSchemaChange.SYNCHRONIZE:
+        return `${comment}
+IF ARRAY_LENGTH(dataform_columns_removed) > 0 THEN
+  EXECUTE IMMEDIATE (
+    "ALTER TABLE ${this.escapeSqlString(qualifiedTargetTableName)} " ||
+    (
+      SELECT STRING_AGG(FORMAT("DROP COLUMN IF EXISTS \`%s\`", col), ", ")
+      FROM UNNEST(dataform_columns_removed) AS col
+    )
+  );
+END IF;
+
+${this.alterTableAddColumnsSql(qualifiedTargetTableName)}`;
+      default:
+        return undefined;
+    }
+  }
+
+  /**
+   * Extracts lowercased top-level column names from `uniqueKey` entries (handling backticks and
+   * dotted struct paths such as `` "`My-Rec`.`sub-id`" `` -> `"my-rec"`) for case-insensitive
+   * matching against `INFORMATION_SCHEMA.COLUMNS`.
+   */
+  private normalizeUniqueKeyColumnNames(uniqueKeys?: string[] | null): string[] {
+    const normalized = (uniqueKeys || []).map((key) => {
+      const trimmed = key.trim();
+      const quotedTopLevel = QUOTED_TOP_LEVEL_COLUMN_REGEX.exec(trimmed);
+      if (quotedTopLevel) {
+        return quotedTopLevel[1].toLowerCase();
+      }
+      const unquotedTopLevel = UNQUOTED_TOP_LEVEL_COLUMN_REGEX.exec(trimmed);
+      if (unquotedTopLevel) {
+        return unquotedTopLevel[1].toLowerCase();
+      }
+      return trimmed.toLowerCase();
+    });
+    return Array.from(new Set(normalized));
+  }
+
   private alterTableAddColumnsSql(qualifiedTargetTableName: string): string {
     return `IF ARRAY_LENGTH(dataform_columns_added) > 0 THEN
   EXECUTE IMMEDIATE (
-    "ALTER TABLE ${qualifiedTargetTableName} " ||
+    "ALTER TABLE ${this.escapeSqlString(qualifiedTargetTableName)} " ||
     (
-      SELECT STRING_AGG(FORMAT("ADD COLUMN IF NOT EXISTS %s %s", column_info.column_name, column_info.data_type), ", ")
+      SELECT STRING_AGG(FORMAT("ADD COLUMN IF NOT EXISTS \`%s\` %s", column_info.column_name, column_info.data_type), ", ")
       FROM UNNEST(dataform_columns_added) AS column_info
     )
   );
@@ -483,8 +582,7 @@ END IF;`;
   }
 
   private prepareDynamicColumnsSql(table: dataform.ITable): string {
-    let sql = `
--- Prepare dynamic column lists for DML.
+    let sql = `-- Prepare dynamic column lists for DML.
 SET dataform_columns_list = (
   SELECT STRING_AGG(FORMAT("\`%s\`", column_info.column_name), ", ")
   FROM UNNEST(dataform_temp_table_columns) AS column_info
@@ -514,23 +612,37 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
     emptyTempTableTarget: dataform.ITarget,
     preOpTasks: Task[] = [],
     postOpTasks: Task[] = [],
+    existingColumns?: string[],
   ): string {
     const emptyTempTableName = this.resolveTarget(emptyTempTableTarget);
     const query = this.getIncrementalQuery(table);
     const coreBody = [
       this.declareSchemaChangeVariablesSql(table),
-      this.createEmptyTempTableSql(emptyTempTableName, query),
-      this.compareSchemasSql(table.target, emptyTempTableTarget),
+      // Create a throwaway empty table to validate the new schema
+      this.createEmptyTempTableSql(emptyTempTableName, query, isLakehouseTarget(table.target)),
+      this.compareSchemasSql(table.target, emptyTempTableTarget, existingColumns),
       this.cleanupSql(emptyTempTableName),
-      this.applySchemaChangeStrategySql(table, qualifiedTargetTableName),
-      this.prepareDynamicColumnsSql(table),
-      this.getIncrementalDmlStatement(table),
+      // Check that the new schema is permitted under the onSchemaChange policy
+      this.validateSchemaChangeStrategySql(table, qualifiedTargetTableName),
+      // Before altering the real table, build a staging table containing the new rows
+      // Any runtime failures in the SELECT statement will prevent the script from
+      // proceeding with the schema change
+      // If the insert/merge operation itself fails, the schema change will remain applied
+      this.withTempStagingTable(query, (stagingTable) =>
+        [
+          this.applySchemaChangesSql(table, qualifiedTargetTableName),
+          this.prepareDynamicColumnsSql(table),
+          this.getDynamicIncrementalDmlStatement(table, stagingTable),
+        ]
+          .filter((part): part is string => Boolean(part))
+          .join("\n\n"),
+      ),
     ].join("\n\n");
 
     const preOpsSql = terminateStatements(preOpTasks.map((t) => t.getStatement()));
     const postOpsSql = terminateStatements(postOpTasks.map((t) => t.getStatement()));
 
-    // Whenever user-provided operations share the procedure scope, the core body is wrapped in its
+    // Whenever user-provided operations share the block scope, the core body is wrapped in its
     // own block. This places its DECLARE statements at the start of a block when they follow
     // pre-operations, and takes the internal variables out of scope before post-operations run.
     // Post-operations are left unwrapped so that comment-only operations don't produce an empty
@@ -547,7 +659,7 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
     return bodyParts.join("\n\n");
   }
 
-  private createOrReplace(table: dataform.ITable) {
+  private createOrReplace(table: dataform.ITable, allowReplace = true) {
     const options = [];
     if (table.bigquery && table.bigquery.partitionBy && table.bigquery.partitionExpirationDays) {
       options.push(`partition_expiration_days=${table.bigquery.partitionExpirationDays}`);
@@ -561,7 +673,7 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
       }
     }
 
-    return `create or replace ${table.materialized ? "materialized " : ""}${this.tableTypeAsSql(
+    return `create ${allowReplace ? "or replace " : ""}${table.materialized ? "materialized " : ""}${this.tableTypeAsSql(
       this.baseTableType(table.enumType),
     )} ${this.resolveTarget(table.target)} ${
       table.bigquery && table.bigquery.partitionBy
@@ -579,6 +691,10 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
       create or replace view ${this.resolveTarget(target)} as ${query}`;
   }
 
+  /**
+   * Escapes `str` for use inside a triple-double-quoted string literal, or a double-quoted string
+   * literal when `str` contains no line breaks.
+   */
   private escapeSqlString(str: string): string {
     return str.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   }
@@ -681,44 +797,37 @@ END;`;
     return columns ? resolvedTarget : this.escapeSqlString(resolvedTarget);
   }
 
-  private getIncrementalDmlStatement(table: dataform.ITable, columns?: string[]): string {
+  private getIncrementalDmlStatement(table: dataform.ITable, columns: string[]): string {
+    const incrementalQuery = this.getIncrementalQuery(table);
     switch (table.incrementalStrategy) {
       case dataform.IncrementalStrategy.INSERT_OVERWRITE:
-        return this.withTempStagingTable(this.getIncrementalQuery(table), (stagingTable) =>
+        return this.withTempStagingTable(incrementalQuery, (stagingTable) =>
           this.insertOverwrite(table.target, columns, stagingTable, table.bigquery),
         );
       case dataform.IncrementalStrategy.MERGE:
       default:
         return this.isMergeStrategy(table)
-          ? this.getMergeIncrementalDmlStatement(table, columns)
-          : this.getInsertIncrementalDmlStatement(table, columns);
+          ? this.mergeInto(
+              table.target,
+              columns,
+              `(${incrementalQuery}\n)`,
+              table.uniqueKey,
+              table.bigquery,
+            )
+          : this.insertInto(table.target, columns, `(${incrementalQuery}\n) as insertions`);
     }
   }
 
-  private getMergeIncrementalDmlStatement(table: dataform.ITable, columns?: string[]): string {
-    const incrementalQuery = this.getIncrementalQuery(table);
-    if (!columns) {
-      return this.withTempStagingTable(incrementalQuery, (stagingTable) =>
-        this.mergeInto(table.target, undefined, stagingTable, table.uniqueKey, table.bigquery),
-      );
+  private getDynamicIncrementalDmlStatement(table: dataform.ITable, stagingTable: string): string {
+    switch (table.incrementalStrategy) {
+      case dataform.IncrementalStrategy.INSERT_OVERWRITE:
+        return this.insertOverwrite(table.target, undefined, stagingTable, table.bigquery);
+      case dataform.IncrementalStrategy.MERGE:
+      default:
+        return this.isMergeStrategy(table)
+          ? this.mergeInto(table.target, undefined, stagingTable, table.uniqueKey, table.bigquery)
+          : this.insertInto(table.target, undefined, stagingTable);
     }
-    return this.mergeInto(
-      table.target,
-      columns,
-      `(${incrementalQuery}\n)`,
-      table.uniqueKey,
-      table.bigquery,
-    );
-  }
-
-  private getInsertIncrementalDmlStatement(table: dataform.ITable, columns?: string[]): string {
-    const incrementalQuery = this.getIncrementalQuery(table);
-    if (!columns) {
-      return this.withTempStagingTable(incrementalQuery, (stagingTable) =>
-        this.insertInto(table.target, undefined, stagingTable),
-      );
-    }
-    return this.insertInto(table.target, columns, `(${incrementalQuery}\n) as insertions`);
   }
 }
 

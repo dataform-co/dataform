@@ -56,7 +56,6 @@ actions:
             query: "SELECT 1",
             type: "view",
             enumType: "VIEW",
-            disabled: false,
           },
         ]),
       );
@@ -375,7 +374,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
         },
         type: "view",
         enumType: "VIEW",
-        disabled: false,
         hermeticity: "NON_HERMETIC",
         fileName: "definitions/valid_view.sqlx",
         query: "\n      SELECT 1",
@@ -440,7 +438,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.js",
           jitCode:
@@ -462,7 +459,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.js",
           jitCode: '(jctx) => Promise.resolve(\"select 1\")',
@@ -483,7 +479,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.js",
           jitCode: '(jctx) => Promise.resolve(\"select 1\")',
@@ -549,7 +544,6 @@ SELECT 1`,
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.sqlx",
           jitCode: `async (jctx) => {
@@ -627,7 +621,6 @@ post_operations {
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.sqlx",
           jitCode: `async (jctx) => {
@@ -781,6 +774,7 @@ SELECT * FROM \${ref({ project: "p", catalog: "c", namespace: "n", name: "t" })}
           database: "p",
           schema: "c.n",
           name: "t",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       ]);
     });

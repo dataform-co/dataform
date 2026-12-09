@@ -108,9 +108,38 @@ message WorkflowSettings {
 
   // Optional. Project-level defaults for 4-part Lakehouse targets.
   DefaultLakehouseConfig default_lakehouse_config = 21;
+
+  // Project-level defaults for BigQuery Apache Iceberg tables.
+  message DefaultIcebergConfig {
+    // Optional. Bucket name used to construct a storage URI when creating an
+    // Iceberg table.
+    string bucket_name = 1;
+
+    // Optional. Table folder root used to construct a storage URI when creating
+    // an Iceberg table.
+    string table_folder_root = 2;
+
+    // Optional. Table folder subpath used to construct a storage URI when
+    // creating an Iceberg table.
+    string table_folder_subpath = 3;
+
+    // Optional. The connection specifying the credentials to be used to read and
+    // write to external storage, such as Cloud Storage.
+    string connection = 4;
+  }
+
+  // Project-level defaults for 4-part Lakehouse targets.
+  message DefaultLakehouseConfig {
+    // Optional. Default Lakehouse catalog name.
+    string catalog = 1;
+
+    // Optional. Default Lakehouse namespace name.
+    string namespace = 2;
+  }
 }
 
-// Configuration for Knowledge Catalog lineage emission.
+// Configuration for Knowledge Catalog lineage emission. See the
+// [Data Lineage guide](https://github.com/dataform-co/dataform/blob/main/docs/lineage.md).
 message LineageSettings {
   // If true, downstream runners will emit OpenLineage events to Knowledge
   // Catalog for actions executed from this project.
@@ -137,7 +166,7 @@ message ActionConfig {
 
     // flag for when we want to add assertions of this dependency in
     // dependency_targets as well.
-    bool include_dependent_assertions = 5;
+    optional bool include_dependent_assertions = 5;
 
     // Configuration options for a Lakehouse (4-part) target.
     LakehouseConfig lakehouse = 6;
@@ -172,6 +201,8 @@ message ActionConfig {
     message UniqueKey {
       repeated string unique_key = 1;
     }
+    // Combinations of column(s) to assert as unique keys. Can't be set together
+    // with `uniqueKey`.
     repeated UniqueKey unique_keys = 2;
 
     // Column(s) which may never be `NULL`.
@@ -212,27 +243,27 @@ message ActionConfig {
     // The connection specifying the credentials to be used to read and write
     // to external storage, such as Cloud Storage. The connection can have the
     // form `{project}.{location}.{connection_id}` or
-    // `projects/{project}/locations/{location}/connections/{connection_id}",
+    // `projects/{project}/locations/{location}/connections/{connection_id}`,
     // or be set to DEFAULT.
     string connection = 2;
 
     // The name of the Cloud Storage bucket where table data is stored. This
-    // value is be used to construct the storage URI in the following way:
-    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}``.
+    // value is used to construct the storage URI in the following way:
+    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}`.
     // If `storage_uri` is provided, this value is ignored.
     string bucket_name = 3;
 
     // The name of the first-level folder inside the Cloud Storage bucket where
     // table data is stored. This value will be used to construct the storage
     // URI in the following way:
-    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}``.
+    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}`.
     // If `storage_uri` is provided, this value is ignored.
     string table_folder_root = 4;
 
     // The path under the first-level folder of the Cloud Storage bucket where
     // table data is stored. This value will be used to construct the storage URI
     // in the following way:
-    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}``.
+    // `gs://{bucket_name}/{table_folder_root}/{table_folder_subpath}`.
     // If `storage_uri` is provided, this value is ignored.
     string table_folder_subpath = 5;
   }
@@ -350,10 +381,15 @@ message ActionConfig {
     LakehouseConfig lakehouse = 27;
   }
 
+  // Knowledge Catalog (Dataplex) metadata for a data object. During execution,
+  // the CLI writes this metadata for tables, views, and incremental tables.
   message Metadata {
-    // A detailed description of the data object.
+    // A detailed description of the data object, written to Knowledge Catalog
+    // (Dataplex) (`dataplex-types.global.overview` aspect).
     string overview = 1;
-    // Extra properties of the data object.
+    // Extra properties of the data object, such as `generic` (`system`, `type`)
+    // written to Knowledge Catalog (Dataplex) (`dataplex-types.global.generic`
+    // aspect).
     google.protobuf.Struct extra_properties = 2;
   }
 
@@ -447,14 +483,18 @@ message ActionConfig {
   }
 
   enum OnSchemaChange {
-    // Ignore any schema changes (default).
+    // New columns are ignored. Fails if columns are deleted or renamed.
+    // _Default value_.
     IGNORE = 0;
     // Fails if the query would result in a new column(s) being added, deleted,
     // or renamed.
     FAIL = 1;
-    // Does not block any new column(s) from being added.
+    // New columns will be added to the target table. Fails if columns are
+    // deleted or renamed.
     EXTEND = 2;
     // Does not block any new column(s) from being added, deleted or renamed.
+    // Partitioned or clustered columns and columns of the unique key cannot be
+    // deleted or renamed.
     SYNCHRONIZE = 3;
   }
 
@@ -560,7 +600,7 @@ message ActionConfig {
     bool hermetic = 23;
 
     // Defines the action behavior if the selected columns in the query
-    // don't the match columns in the target table.
+    // don't match the columns in the target table.
     OnSchemaChange on_schema_change = 24;
 
     // Configuration options for an Iceberg table.
@@ -574,7 +614,9 @@ message ActionConfig {
     // Dataform CLI only (GCP Dataform support pending).
     string reservation = 27;
 
-    // Optional. The incremental strategy to use when updating the table.
+    // Optional. The incremental strategy to use when updating the table. In
+    // SQLX and JavaScript configs, set it to `merge` or `insert_overwrite`
+    // instead of the value names used in `actions.yaml`.
     IncrementalStrategy incremental_strategy = 28;
 
     // Array of SQL-based predicates for when incremental updates are applied.
@@ -638,7 +680,8 @@ message ActionConfig {
     // Dataform CLI only (GCP Dataform support pending).
     string reservation = 11;
 
-    // Metadata for this assertion.
+    // Metadata for this assertion (written to Knowledge Catalog (Dataplex) only
+    // by the managed Dataform service; ignored by the CLI).
     Metadata metadata = 12;
 
     // Optional. Key-value pairs for BigQuery job labels applied to the query
@@ -797,8 +840,11 @@ message ActionConfig {
     // Description of the data preparation.
     string description = 8;
 
+    // Optional. The error table of the data preparation.
     ErrorTableConfig error_table = 11;
 
+    // Optional. How rows are loaded into the destination table. Defaults to
+    // replacing the table.
     LoadModeConfig load_mode = 12;
 
     // Optional. Key-value pairs for BigQuery job labels applied to the BigQuery
@@ -817,6 +863,7 @@ message ActionConfig {
       // The Google Cloud project (database) of the error table.
       string project = 3;
 
+      // Retention of the error table, in days.
       int32 retention_days = 4;
     }
   }
@@ -835,6 +882,7 @@ message ActionConfig {
   }
 
   message LoadModeConfig {
+    // The load mode. Defaults to `REPLACE_TABLE`.
     LoadMode mode = 1;
     // Required when mode is MAXIMUM or UNIQUE
     string incremental_column = 2;

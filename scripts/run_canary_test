@@ -70,25 +70,33 @@ WORKSPACE_CREATED=false
 TARBALL_NAME="build-${_PR_NUMBER}-${RUN_ID}.tar.gz"
 TMP_DIR=$(mktemp -d)
 
+# Runs curl with the GCP access token passed on stdin so it doesn't appear in
+# the process command line.
+# Arguments: curl arguments.
+gcp_curl() {
+  curl -H @- "$@" <<< "Authorization: Bearer ${GCP_TOKEN}"
+}
+
 cleanup() {
   if [[ "$WORKSPACE_CREATED" == "true" && -n "${GCP_TOKEN:-}" ]]; then
     echo "Cleaning up temporary Dataform workspace: ${WORKSPACE_ID}"
-    curl -s -X DELETE \
-      -H "Authorization: Bearer ${GCP_TOKEN}" \
+    gcp_curl -s -X DELETE \
       "${REPO_URL}/workspaces/${WORKSPACE_ID}" || true
   fi
   rm -rf "${TMP_DIR}"
 }
 trap cleanup EXIT
 
-# When running on cloudbuild, the token will have been generated in the previous steps
-if [[ -f ~/gcp_token.txt ]]; then
-  GCP_TOKEN=$(cat ~/gcp_token.txt)
-elif command -v gcloud >/dev/null 2>&1; then
-  GCP_TOKEN=$(gcloud auth application-default print-access-token)
-else
-  echo "Error: Unable to obtain GCP access token." 1>&2
+# The token is only kept in memory, never written to disk.
+if ! command -v gcloud >/dev/null 2>&1; then
+  echo "Error: gcloud not found. It is needed to obtain a GCP access token." 1>&2
   exit 1
+fi
+if [[ -n "${BUILD_ID:-}" ]]; then
+  # On Cloud Build, use the build's service account.
+  GCP_TOKEN=$(gcloud auth print-access-token)
+else
+  GCP_TOKEN=$(gcloud auth application-default print-access-token)
 fi
 
 echo "Verifying GCS bucket exists: ${_CANARY_BUCKET}"
@@ -106,9 +114,8 @@ if ! gcloud storage cp "${LOCAL_TARBALL}" "gs://${_CANARY_BUCKET}/${TARBALL_NAME
 fi
 
 echo "Checking that Dataform repository exists: ${_CANARY_REPO}"
-GET_REPO_HTTP_CODE=$(curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/get_repo_response.json" -w "%{http_code}" \
+GET_REPO_HTTP_CODE=$(gcp_curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/get_repo_response.json" -w "%{http_code}" \
   -X GET \
-  -H "Authorization: Bearer ${GCP_TOKEN}" \
   "${REPO_URL}")
 if [[ "$GET_REPO_HTTP_CODE" == 404 ]]; then 
   echo "Dataform repository ${_CANARY_REPO} does not exist. It needs to be created on the project manually before this script can run." 1>&2
@@ -122,9 +129,8 @@ if [[ "$GET_REPO_HTTP_CODE" -lt 200 || "$GET_REPO_HTTP_CODE" -ge 300 ]]; then
 fi
 
 echo "Creating temporary Dataform workspace: ${WORKSPACE_ID}"
-CREATE_WS_HTTP_CODE=$(curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/create_ws_response.json" -w "%{http_code}" \
+CREATE_WS_HTTP_CODE=$(gcp_curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/create_ws_response.json" -w "%{http_code}" \
   -X POST \
-  -H "Authorization: Bearer ${GCP_TOKEN}" \
   -H "Content-Type: application/json" \
   "${REPO_URL}/workspaces?workspaceId=${WORKSPACE_ID}" \
   -d "{}")
@@ -140,9 +146,8 @@ write_workspace_file() {
   local rel_path="$1"
   local encoded_contents="$2"
   local write_http_code
-  write_http_code=$(curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/write_file_response.json" -w "%{http_code}" \
+  write_http_code=$(gcp_curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/write_file_response.json" -w "%{http_code}" \
     -X POST \
-    -H "Authorization: Bearer ${GCP_TOKEN}" \
     -H "Content-Type: application/json" \
     "${REPO_URL}/workspaces/${WORKSPACE_ID}:writeFile" \
     -d "$(python3 -c 'import json, sys; print(json.dumps({"path": sys.argv[1], "contents": sys.argv[2]}))' "$rel_path" "$encoded_contents")")
@@ -179,7 +184,8 @@ SIGNED_TARBALL_URL=$(gcloud storage sign-url "gs://${_CANARY_BUCKET}/${TARBALL_N
   --region="${_CANARY_LOCATION}" \
   --format="value(signed_url)")
 
-echo "Uploading package.json referencing ${SIGNED_TARBALL_URL}..."
+# The signed URL grants access to the tarball, so it isn't logged.
+echo "Uploading package.json referencing a signed URL for gs://${_CANARY_BUCKET}/${TARBALL_NAME}..."
 PACKAGE_JSON_CONTENTS=$(cat <<EOF | base64 -w 0
 {
   "name": "canary-project",
@@ -192,9 +198,8 @@ EOF
 write_workspace_file "package.json" "$PACKAGE_JSON_CONTENTS"
 
 echo "Installing NPM packages in workspace..."
-INSTALL_HTTP_CODE=$(curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/install_response.json" -w "%{http_code}" \
+INSTALL_HTTP_CODE=$(gcp_curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/install_response.json" -w "%{http_code}" \
   -X POST \
-  -H "Authorization: Bearer ${GCP_TOKEN}" \
   -H "Content-Type: application/json" \
   "${REPO_URL}/workspaces/${WORKSPACE_ID}:installNpmPackages" \
   -d "{}")
@@ -206,9 +211,8 @@ if [[ "$INSTALL_HTTP_CODE" -lt 200 || "$INSTALL_HTTP_CODE" -ge 300 ]]; then
 fi
 
 echo "Compiling canary project via dataform.googleapis.com..."
-COMPILE_HTTP_CODE=$(curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/compile_response.json" -w "%{http_code}" \
+COMPILE_HTTP_CODE=$(gcp_curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/compile_response.json" -w "%{http_code}" \
   -X POST \
-  -H "Authorization: Bearer ${GCP_TOKEN}" \
   -H "Content-Type: application/json" \
   "${REPO_URL}/compilationResults" \
   -d "$(python3 -c 'import json, sys; print(json.dumps({"workspace": sys.argv[1]}))' "${REPO_PATH}/workspaces/${WORKSPACE_ID}")")
@@ -251,9 +255,8 @@ EOF
 COMPILATION_RESULT_NAME=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["name"])' "${TMP_DIR}/compile_response.json")
 
 echo "Querying compilation result actions for ${COMPILATION_RESULT_NAME}..."
-QUERY_HTTP_CODE=$(curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/query_response.json" -w "%{http_code}" \
+QUERY_HTTP_CODE=$(gcp_curl --retry 3 --retry-all-errors --retry-delay 5 -s -o "${TMP_DIR}/query_response.json" -w "%{http_code}" \
   -X GET \
-  -H "Authorization: Bearer ${GCP_TOKEN}" \
   "https://dataform.googleapis.com/v1/${COMPILATION_RESULT_NAME}:query?pageSize=1000")
 if [[ "$QUERY_HTTP_CODE" -lt 200 || "$QUERY_HTTP_CODE" -ge 300 ]]; then
   echo "Error calling compilationResults.query (HTTP ${QUERY_HTTP_CODE}):" 1>&2

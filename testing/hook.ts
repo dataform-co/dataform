@@ -43,7 +43,7 @@ export class Hook {
   ) {}
 
   public async run(ctx: IRunContext) {
-    let timer: NodeJS.Timer;
+    let timer: NodeJS.Timeout;
     const timeout = this.options.timeout || Hook.DEFAULT_TIMEOUT_MILLIS;
     const result: IRunResult = {
       path: [...ctx.path, `${this.options.name} (hook)`],

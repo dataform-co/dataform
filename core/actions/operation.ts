@@ -1,6 +1,10 @@
 import { verifyObjectMatchesProto, VerifyProtoErrorBehaviour } from "df/common/protos";
 import { ActionBuilder } from "df/core/actions";
-import { validateLakehouseColumns, validateLakehouseConfig } from "df/core/actions/lakehouse";
+import {
+  validateLakehouseColumns,
+  validateLakehouseConfig,
+  validateLakehouseTarget,
+} from "df/core/actions/lakehouse";
 import { ColumnDescriptors } from "df/core/column_descriptors";
 import { Contextable, IActionContext, JitContextable, Resolvable } from "df/core/contextables";
 import * as Path from "df/core/path";
@@ -9,8 +13,7 @@ import {
   actionConfigToCompiledGraphTarget,
   checkAssertionsForDependency,
   configTargetToCompiledGraphTarget,
-  nativeRequire,
-  resolvableAsActionConfigTarget,
+  requireActionsConfigFile,
   resolvableAsTarget,
   resolveActionsConfigFilename,
   setActionJobLabels,
@@ -36,10 +39,12 @@ export type JitOperationResult = string | string[] | dataform.IJitOperationResul
 
 /**
  * Operations define custom SQL operations that don't fit into the Dataform model of publishing a
- * table or writing an assertion.
+ * table or writing an assertion. When [lineage emission](../lineage.md) is enabled, executing an
+ * operation action emits OpenLineage `RunEvent`s (`actionType: "OPERATIONS"`) to Knowledge Catalog
+ * Lineage (`inputs` and `outputs` are populated on `COMPLETE` when `hasOutput` is `true`).
  *
  * You can create operations in the following ways. Available config options are defined in
- * [OperationConfig](configs#dataform-ActionConfig-OperationConfig), and are shared across all the
+ * [OperationConfig](configs.md#dataform-ActionConfig-OperationConfig), and are shared across all the
  * following ways of creating operations.
  *
  * **Using a SQLX file:**
@@ -58,7 +63,7 @@ export type JitOperationResult = string | string[] | dataform.IJitOperationResul
  * # definitions/actions.yaml
  * actions:
  * - operation:
- *   filename: name.sql
+ *     filename: name.sql
  * ```
  *
  * ```sql
@@ -121,6 +126,9 @@ export class Operation extends ActionBuilder<dataform.Operation> {
     );
     this.proto.target = this.applySessionToTarget(target, session.projectConfig, fileName, {
       validateTarget: true,
+      // `project` and `dataset` are validated by `.database()` and `.schema()` below, except that
+      // `.schema()` is not called for Lakehouse targets.
+      validateFields: config.lakehouse ? ["name", "schema"] : ["name"],
     });
     this.proto.canonicalTarget = this.applySessionToTarget(
       actionConfigToCompiledGraphTarget(
@@ -132,7 +140,7 @@ export class Operation extends ActionBuilder<dataform.Operation> {
 
     if (configPath) {
       config.filename = fileName;
-      this.queries(nativeRequire(config.filename).query);
+      this.queries(requireActionsConfigFile(config.filename, session, "sql").query);
     }
 
     if (config.dependOnDependencyAssertions) {
@@ -195,7 +203,7 @@ export class Operation extends ActionBuilder<dataform.Operation> {
    * <!-- This is called queries for legacy reasons; now this could be better replaced as a single
    * `query(` method -->
    */
-  public queries(queries: Contextable<IActionContext, string | string[]>) {
+  public queries(queries: Contextable<IActionContext, string | string[]>): this {
     this.contextableQueries = queries;
     return this;
   }
@@ -212,11 +220,11 @@ export class Operation extends ActionBuilder<dataform.Operation> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.dependencies](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.dependencies](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * Sets dependencies of the table.
    */
-  public dependencies(value: Resolvable | Resolvable[]) {
+  public dependencies(value: Resolvable | Resolvable[]): this {
     const newDependencies = Array.isArray(value) ? value : [value];
     newDependencies.forEach((resolvable) => {
       const dependencyTarget = checkAssertionsForDependency(this, resolvable);
@@ -229,13 +237,13 @@ export class Operation extends ActionBuilder<dataform.Operation> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.hermetic](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.hermetic](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * If true, this indicates that the action only depends on data from explicitly-declared
    * dependencies. Otherwise if false, it indicates that the  action depends on data from a source
    * which has not been declared as a dependency.
    */
-  public hermetic(hermetic: boolean) {
+  public hermetic(hermetic: boolean): void {
     this.proto.hermeticity = hermetic
       ? dataform.ActionHermeticity.HERMETIC
       : dataform.ActionHermeticity.NON_HERMETIC;
@@ -243,23 +251,23 @@ export class Operation extends ActionBuilder<dataform.Operation> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.disabled](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.disabled](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * If called with `true`, this action is not executed. The action can still be depended upon.
    * Useful for temporarily turning off broken actions.
    */
-  public disabled(disabled = true) {
+  public disabled(disabled = true): this {
     this.proto.disabled = disabled;
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.tags](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.tags](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * Sets a list of user-defined tags applied to this action.
    */
-  public tags(value: string | string[]) {
+  public tags(value: string | string[]): this {
     const newTags = typeof value === "string" ? [value] : value;
     newTags.forEach((t) => {
       if (this.proto.tags.indexOf(t) < 0) {
@@ -271,23 +279,23 @@ export class Operation extends ActionBuilder<dataform.Operation> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.hasOutput](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.hasOutput](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * Declares that this action creates a dataset which should be referenceable as a dependency
    * target, for example by using the `ref` function.
    */
-  public hasOutput(hasOutput: boolean) {
+  public hasOutput(hasOutput: boolean): this {
     this.proto.hasOutput = hasOutput;
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.description](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.description](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * Sets the description of this assertion.
    */
-  public description(description: string) {
+  public description(description: string): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -297,11 +305,11 @@ export class Operation extends ActionBuilder<dataform.Operation> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.columns](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.columns](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * Sets the column descriptors of columns in this table.
    */
-  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]) {
+  public columns(columns: dataform.ActionConfig.ColumnDescriptor[]): this {
     if (!this.proto.actionDescriptor) {
       this.proto.actionDescriptor = {};
     }
@@ -312,28 +320,23 @@ export class Operation extends ActionBuilder<dataform.Operation> {
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.project](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.project](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * Sets the database (Google Cloud project ID) in which to create the corresponding view for this
    * operation.
    */
-  public database(database: string) {
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, database }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true },
-    );
+  public database(database: string): this {
+    this.setTargetDatabase(this.proto, database);
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.dataset](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.dataset](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * Sets the schema (BigQuery dataset) in which to create the output of this action.
    */
-  public schema(schema: string) {
+  public schema(schema: string): this {
     if (this.isLakehouseTarget) {
       this.session.compileError(
         new Error("Cannot specify both 'lakehouse' and 'dataset'/'schema' on the same action."),
@@ -342,23 +345,18 @@ export class Operation extends ActionBuilder<dataform.Operation> {
       );
       return this;
     }
-    this.proto.target = this.applySessionToTarget(
-      dataform.Target.create({ ...this.proto.target, schema }),
-      this.session.projectConfig,
-      this.proto.fileName,
-      { validateTarget: true },
-    );
+    this.setTargetSchema(this.proto, schema);
     return this;
   }
 
   /**
    * @deprecated Deprecated in favor of
-   * [OperationConfig.dependOnDependencyAssertions](configs#dataform-ActionConfig-OperationConfig).
+   * [OperationConfig.dependOnDependencyAssertions](configs.md#dataform-ActionConfig-OperationConfig).
    *
    * When called with `true`, assertions dependent upon any dependency will be add as dedpendency
    * to this action.
    */
-  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean) {
+  public setDependOnDependencyAssertions(dependOnDependencyAssertions: boolean): this {
     this.dependOnDependencyAssertions = dependOnDependencyAssertions;
     return this;
   }
@@ -398,6 +396,7 @@ export class Operation extends ActionBuilder<dataform.Operation> {
       );
     }
     if (this.isLakehouseTarget) {
+      validateLakehouseTarget(this.session, this.proto.fileName, this.proto.target);
       validateLakehouseColumns(
         this.session,
         this.proto.actionDescriptor,
@@ -443,32 +442,16 @@ export class Operation extends ActionBuilder<dataform.Operation> {
   private verifyConfig(
     unverifiedConfig: ILegacyOperationConfig,
   ): dataform.ActionConfig.OperationConfig {
-    // The "type" field only exists on legacy view configs. Here we convert them to the new format.
+    // The "type" field only exists on legacy operation configs.
     if (unverifiedConfig.type) {
       delete unverifiedConfig.type;
-      if (unverifiedConfig.dependencies) {
-        unverifiedConfig.dependencyTargets = unverifiedConfig.dependencies.map(
-          (dependency: string | object) => resolvableAsActionConfigTarget(dependency),
-        );
-        delete unverifiedConfig.dependencies;
-      }
-      if (unverifiedConfig.database) {
-        unverifiedConfig.project = unverifiedConfig.database;
-        delete unverifiedConfig.database;
-      }
-      if (unverifiedConfig.schema) {
-        unverifiedConfig.dataset = unverifiedConfig.schema;
-        delete unverifiedConfig.schema;
-      }
-      if (unverifiedConfig.fileName) {
-        unverifiedConfig.filename = unverifiedConfig.fileName;
-        delete unverifiedConfig.fileName;
-      }
-      if (unverifiedConfig.columns) {
-        unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(
-          unverifiedConfig.columns,
-        );
-      }
+    }
+    // Legacy field names are converted to the new format whether or not "type" is set, as it is
+    // optional in the JS API. These are no-ops for configs already in the new format.
+    this.normalizeLegacyConfigDependencies(unverifiedConfig);
+    this.normalizeLegacyConfigAliases(unverifiedConfig);
+    if (unverifiedConfig.columns) {
+      unverifiedConfig.columns = ColumnDescriptors.normalizeConfigColumns(unverifiedConfig.columns);
     }
     return verifyObjectMatchesProto(
       dataform.ActionConfig.OperationConfig,
@@ -524,7 +507,7 @@ export class OperationContext implements IActionContext {
       }
       return "";
     }
-    return this.operation.session.finalizeSchema(schema);
+    return this.operation.finalizeSchema(schema);
   }
 
   public database(): string {

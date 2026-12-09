@@ -63,8 +63,6 @@ suite("property_graph", () => {
         target: graphTarget("Simple"),
         canonicalTarget: graphTarget("Simple"),
         fileName: "definitions/graph.yaml",
-        description: "",
-        disabled: false,
         nodes: [
           {
             name: "Account",
@@ -352,8 +350,6 @@ suite("property_graph", () => {
         target: graphTarget("UniGraph"),
         canonicalTarget: graphTarget("UniGraph"),
         fileName: "definitions/graph.yaml",
-        description: "",
-        disabled: false,
         nodes: [
           {
             name: "Process",
@@ -894,6 +890,46 @@ suite("property_graph", () => {
         "  `defaultProject.defaultDataset.processes` AS ProcessExecutedOn KEY (process_id) " +
         "SOURCE KEY (process_id) REFERENCES Process (process_id) " +
         "DESTINATION KEY (hostname) REFERENCES Asset (hostname) NO PROPERTIES\n" +
+        ")",
+    );
+  });
+
+  test("escapes backticks and backslashes in the source tables of the graph body", () => {
+    const session = makeSession();
+    session.resolveTarget = (ref: dataform.ITarget) =>
+      dataform.Target.create({
+        database: "defaultProject",
+        schema: "defaultDataset",
+        name: `pre\`fix_${ref.name}`,
+      });
+
+    const action = new PropertyGraph(
+      session,
+      makeModelConfig({
+        name: "G",
+        entities: [
+          { name: "A", source: "p.d.t`x\\", primary_key: ["id"] },
+          { name: "B", source: { ref: "b" }, primary_key: ["id"] },
+        ],
+        relationships: [
+          { name: "AToB", from: "A", to: "B", from_columns: ["b_id"], to_columns: ["id"] },
+        ],
+      }),
+      "definitions/graph.yaml",
+    );
+
+    const pg = action.compile();
+    action.finalize();
+
+    expect(pg.graphBody).equals(
+      "NODE TABLES (\n" +
+        "  `p.d.t\\`x\\\\` AS A KEY (id) PROPERTIES ALL COLUMNS,\n" +
+        "  `defaultProject.defaultDataset.pre\\`fix_b` AS B KEY (id) PROPERTIES ALL COLUMNS\n" +
+        ")\n" +
+        "EDGE TABLES (\n" +
+        "  `p.d.t\\`x\\\\` AS AToB KEY (id) " +
+        "SOURCE KEY (id) REFERENCES A (id) " +
+        "DESTINATION KEY (b_id) REFERENCES B (id) NO PROPERTIES\n" +
         ")",
     );
   });

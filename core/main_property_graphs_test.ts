@@ -117,8 +117,6 @@ semantic_model:
               database: "defaultProject",
             },
             fileName: "definitions/graph.yaml",
-            description: "",
-            disabled: false,
             nodes: [
               {
                 name: "Customer",
@@ -178,8 +176,6 @@ semantic_model:
               database: "defaultProject",
             },
             fileName: "definitions/graph.yaml",
-            description: "",
-            disabled: false,
             tags: ["nightly", "reporting"],
             nodes: [
               {
@@ -342,8 +338,6 @@ semantic_model:
             },
           ],
           fileName: "definitions/graph.yaml",
-          description: "",
-          disabled: false,
           nodes: [
             {
               name: "Customer",
@@ -394,9 +388,9 @@ semantic_model:
         graphErrors: {},
         dataformCoreVersion: version,
         targets: [
-          { schema: "defaultDataset", name: "UniGraph", database: "defaultProject" },
           { schema: "defaultDataset", name: "expand_graph", database: "defaultProject" },
           { schema: "defaultDataset", name: "query_graph", database: "defaultProject" },
+          { schema: "defaultDataset", name: "UniGraph", database: "defaultProject" },
         ],
         jitData: {},
         tables: [
@@ -413,7 +407,6 @@ semantic_model:
             ],
             query:
               '\nSELECT * FROM GRAPH_EXPAND("defaultProject.defaultDataset.UniGraph", start_node => "Process")',
-            disabled: false,
             fileName: "definitions/expand_graph.sqlx",
             enumType: dataform.TableType.VIEW,
             hermeticity: dataform.ActionHermeticity.NON_HERMETIC,
@@ -431,7 +424,6 @@ semantic_model:
             ],
             query:
               "\nSELECT * FROM GRAPH_TABLE(`defaultProject.defaultDataset.UniGraph` MATCH (p:Process) COLUMNS (p.process_id))",
-            disabled: false,
             fileName: "definitions/query_graph.sqlx",
             enumType: dataform.TableType.TABLE,
             hermeticity: dataform.ActionHermeticity.NON_HERMETIC,
@@ -450,8 +442,6 @@ semantic_model:
               database: "defaultProject",
             },
             fileName: "definitions/graph.yaml",
-            description: "",
-            disabled: false,
             nodes: [
               {
                 name: "Process",
@@ -512,8 +502,6 @@ semantic_model:
             target: missingRefTarget,
             canonicalTarget: missingRefTarget,
             fileName: "definitions/graph.yaml",
-            description: "",
-            disabled: false,
             nodes: [
               {
                 name: "Ghost",
@@ -565,7 +553,7 @@ semantic_model:
           ],
         },
         dataformCoreVersion: version,
-        targets: [graphTarget, declOneTarget, declTwoTarget],
+        targets: [declOneTarget, declTwoTarget, graphTarget],
         jitData: {},
         declarations: [
           {
@@ -584,8 +572,6 @@ semantic_model:
             target: graphTarget,
             canonicalTarget: graphTarget,
             fileName: "definitions/graph.yaml",
-            description: "",
-            disabled: false,
             nodes: [
               {
                 name: "Book",
@@ -641,7 +627,6 @@ semantic_model:
           ],
         },
         dataformCoreVersion: version,
-        targets: [collisionTarget, collisionTarget],
         jitData: {},
       },
     },
@@ -755,8 +740,6 @@ semantic_model:
             },
           ],
           fileName: "definitions/graph.yaml",
-          description: "",
-          disabled: false,
           nodes: [
             {
               name: "Book",
@@ -770,18 +753,16 @@ semantic_model:
                 {
                   name: "Book",
                   fields: [
-                    { name: "id", expression: "id", description: "" },
+                    { name: "id", expression: "id" },
                     {
                       name: "book_count",
                       expression: "MEASURE(COUNT(id))",
-                      description: "",
                       extensions: {
                         instructions: "Count books per partition.",
                         examples: '["How many books?"]',
                       },
                     },
                   ],
-                  importAll: false,
                   isDefault: true,
                 },
               ],
@@ -903,8 +884,6 @@ semantic_model:
             database: "defaultProject",
           },
           fileName: "definitions/graph.yaml",
-          description: "",
-          disabled: false,
           actionDescriptor: {
             jobLabels: {
               env: "prod",
@@ -984,8 +963,6 @@ semantic_model:
             },
           ],
           fileName: "definitions/graph.yaml",
-          description: "",
-          disabled: false,
           nodes: [
             {
               name: "Book",
@@ -1057,8 +1034,76 @@ semantic_model:
             },
           ],
           fileName: "definitions/graph.yaml",
-          description: "",
-          disabled: false,
+          nodes: [
+            {
+              name: "Book",
+              dataSource: {
+                schema: "defaultDataset",
+                name: "books",
+                database: "defaultProject",
+              },
+              keys: ["id"],
+            },
+          ],
+          graphBody:
+            "NODE TABLES (\n" +
+            "  `defaultProject.defaultDataset.books` AS Book KEY (id) PROPERTIES ALL COLUMNS\n" +
+            ")",
+        },
+      ],
+    },
+    {
+      testName:
+        "ref-level include_dependent_assertions: false overrides graph-level depend_on_dependency_assertions: true",
+      workflowSettings: VALID_WORKFLOW_SETTINGS_YAML,
+      definitionFiles: [
+        {
+          name: "books.sqlx",
+          contents: `config {
+  type: "table",
+  assertions: { rowConditions: ["id > 0"] }
+}
+select 1 as id`,
+        },
+        {
+          name: "graph.yaml",
+          contents: `
+version: 0.2.0.dev0/google
+depend_on_dependency_assertions: true
+semantic_model:
+- name: GraphAssertOverrideGraph
+  entities:
+  - name: Book
+    source:
+      ref:
+        name: books
+        include_dependent_assertions: false
+    primary_key:
+    - id
+`,
+        },
+      ],
+      expectedPropertyGraphs: [
+        {
+          target: {
+            schema: "defaultDataset",
+            name: "GraphAssertOverrideGraph",
+            database: "defaultProject",
+          },
+          canonicalTarget: {
+            schema: "defaultDataset",
+            name: "GraphAssertOverrideGraph",
+            database: "defaultProject",
+          },
+          // Only the table itself: its assertion is not a dependency.
+          dependencyTargets: [
+            {
+              database: "defaultProject",
+              schema: "defaultDataset",
+              name: "books",
+            },
+          ],
+          fileName: "definitions/graph.yaml",
           nodes: [
             {
               name: "Book",
@@ -1128,8 +1173,6 @@ semantic_model:
             },
           ],
           fileName: "definitions/graph.yaml",
-          description: "",
-          disabled: false,
           nodes: [
             {
               name: "Book",
@@ -1337,7 +1380,6 @@ semantic_model:
           },
           fileName: "definitions/graph.yaml",
           description: "Model instructions",
-          disabled: false,
           actionDescriptor: {
             jobLabels: { env_name: "prod" },
           },
@@ -1359,31 +1401,27 @@ semantic_model:
                     examples: '["Example node"]',
                   },
                   fields: [
-                    { name: "process_id", expression: "process_id", description: "" },
+                    { name: "process_id", expression: "process_id" },
                     {
                       name: "cpu",
                       expression: "cpu",
-                      description: "",
                       extensions: { instructions: "CPU cores" },
                     },
-                    { name: "total_cpu", expression: "MEASURE(SUM(cpu))", description: "" },
+                    { name: "total_cpu", expression: "MEASURE(SUM(cpu))" },
                     {
                       name: "proc_count",
                       expression: "MEASURE(COUNT(process_id))",
-                      description: "",
                     },
                     {
                       name: "avg_cpu",
                       expression:
                         "MEASURE(SAFE_DIVIDE(AGG(total_cpu), NULLIF(AGG(proc_count), 0)))",
-                      description: "",
                       extensions: {
                         instructions: "Derived metric",
                         examples: '["Average CPU per process"]',
                       },
                     },
                   ],
-                  importAll: false,
                   isDefault: true,
                 },
               ],
@@ -1399,8 +1437,7 @@ semantic_model:
               labels: [
                 {
                   name: "Machine",
-                  fields: [{ name: "machine_id", expression: "machine_id", description: "" }],
-                  importAll: false,
+                  fields: [{ name: "machine_id", expression: "machine_id" }],
                   isDefault: true,
                 },
               ],
@@ -1425,7 +1462,6 @@ semantic_model:
                 {
                   name: "RunsOn",
                   extensions: { instructions: "Edge instructions" },
-                  importAll: false,
                   isDefault: true,
                 },
               ],
@@ -1557,8 +1593,6 @@ semantic_model:
               name: "DeployedGraph",
             },
             fileName: "definitions/graph.yaml",
-            description: "",
-            disabled: false,
             nodes: [
               {
                 name: "Node",

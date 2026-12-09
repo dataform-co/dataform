@@ -3,7 +3,7 @@ import Long from "long";
 import { IDbAdapter, IDbClient } from "df/cli/api/dbadapters";
 import { IBigQueryExecutionOptions } from "df/cli/api/dbadapters/bigquery";
 import { Structs } from "df/common/protos/structs";
-import { dataform, google } from "df/protos/ts";
+import { dataform } from "df/protos/ts";
 
 export async function handleDbRequest(
   dbadapter: IDbAdapter,
@@ -20,10 +20,22 @@ export async function handleDbRequest(
     case "GetTable":
       return await handleGetTable(dbadapter, request);
     case "DeleteTable":
-      return await handleDeleteTable(dbadapter, request, options?.dryRun);
+      return await handleDeleteTable(dbadapter, request, options);
     default:
       throw new Error(`Unrecognized RPC method: ${method}`);
   }
+}
+
+/** The error text sent to the JiT worker for a failed RPC. */
+export function rpcErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message || "Database request failed without an error message";
+}
+
+/** An unset int64 limit decodes to zero, which means that no limit was requested. */
+function positiveLimit(limit?: number | Long | null): number | undefined {
+  const value = typeof limit === "number" ? limit : limit?.toNumber();
+  return value > 0 ? value : undefined;
 }
 
 async function handleExecute(
@@ -38,7 +50,8 @@ async function handleExecute(
   const requestOptions = executeRequestObj.bigQueryOptions;
 
   const results = await dbclient.executeRaw(executeRequest.statement, {
-    rowLimit: executeRequest.rowLimit ? (executeRequest.rowLimit as Long).toNumber() : undefined,
+    rowLimit: positiveLimit(executeRequest.rowLimit),
+    maximumBytesBilled: positiveLimit(executeRequest.byteLimit),
     params: Structs.toObject(executeRequest.params),
     bigquery: {
       ...options,
@@ -85,12 +98,12 @@ async function handleGetTable(dbadapter: IDbAdapter, request: Uint8Array): Promi
 async function handleDeleteTable(
   dbadapter: IDbAdapter,
   request: Uint8Array,
-  dryRun?: boolean,
+  options?: IBigQueryExecutionOptions,
 ): Promise<Uint8Array> {
   const deleteTableRequest = dataform.DeleteTableRequest.decode(request);
-  if (dryRun) {
+  if (options?.dryRun) {
     return new Uint8Array();
   }
-  await dbadapter.deleteTable(deleteTableRequest.target);
+  await dbadapter.deleteTable(deleteTableRequest.target, { bigquery: options });
   return new Uint8Array();
 }

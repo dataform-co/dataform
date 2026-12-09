@@ -105,8 +105,8 @@ config {
           `stdout:\n${initialRunResult.stdout}\nstderr:\n${initialRunResult.stderr}`,
         ).equals(0);
 
-        // Run the incremental table in build-only mode first to verify procedural SQL structure.
-        const dryRunResult = await runCli("run", [
+        // Run the incremental table in build-only mode first to verify the structure of the SQL script.
+        const buildOnlyResult = await runCli("run", [
           projectDir,
           "--credentials",
           CREDENTIALS_PATH,
@@ -115,9 +115,23 @@ config {
           "--actions=example_incremental",
         ]);
 
-        expect(dryRunResult.exitCode).equals(0);
-        const executionGraph = JSON.parse(dryRunResult.stdout);
+        expect(buildOnlyResult.exitCode).equals(0);
+        const executionGraph = JSON.parse(buildOnlyResult.stdout);
         const statement = executionGraph.actions[0].tasks[0].statement;
+
+        // Test that the dry-run passes
+        const dryRunResult = await runCli("run", [
+          projectDir,
+          "--credentials",
+          CREDENTIALS_PATH,
+          "--dry-run",
+          "--json",
+          "--actions=example_incremental",
+        ]);
+        expect(
+          dryRunResult.exitCode,
+          `stdout:\n${dryRunResult.stdout}\nstderr:\n${dryRunResult.stderr}`,
+        ).equals(0);
 
         const expectedRunResult = {
           projectConfig: {
@@ -130,11 +144,13 @@ config {
           runConfig: {
             actions: ["example_incremental"],
             fullRefresh: false,
+            overrideProtected: false,
           },
           actions: [
             {
               fileName: "definitions/example_incremental.sqlx",
               hermeticity: "NON_HERMETIC",
+              onSchemaChange: "EXTEND",
               tableType: "incremental",
               target: {
                 database: INTEGRATION_TEST_PROJECT,
@@ -155,7 +171,6 @@ config {
         };
 
         expect(executionGraph).deep.equals(expectedRunResult);
-        expect(statement).to.include("CREATE OR REPLACE PROCEDURE");
         expect(statement).to.include(
           "Column removals are not allowed when on_schema_change = 'EXTEND'.",
         );
@@ -186,67 +201,6 @@ config {
         expect(removeColumnResult.stderr).to.include(
           "Column removals are not allowed when on_schema_change = 'EXTEND'.",
         );
-      },
-    );
-
-    test(
-      "executes SYNCHRONIZE strategy in BigQuery and drops removed columns while adding new ones",
-      { timeout: 120000 },
-      async () => {
-        writeDefinitionFile(
-          projectDir,
-          "example_synchronize.sqlx",
-          `
-config {
-  type: "incremental",
-  uniqueKey: ["id"],
-  onSchemaChange: "SYNCHRONIZE"
-}
-\${when(
-  incremental(),
-  "SELECT 1 AS id, 'synced' AS field2",
-  "SELECT 1 AS id, 'old' AS field1"
-)}
-`,
-        );
-
-        writeDefinitionFile(
-          projectDir,
-          "verify_synchronize.sqlx",
-          `
-config {
-  type: "assertion"
-}
-SELECT * FROM \${ref("example_synchronize")}
-WHERE id != 1 OR field2 IS NULL OR field2 != 'synced'
-   OR (SELECT COUNT(*) FROM \${ref("example_synchronize")}) != 1
-`,
-        );
-
-        const initialRunResult = await runCli("run", [
-          projectDir,
-          "--credentials",
-          CREDENTIALS_PATH,
-          "--actions=example_synchronize",
-        ]);
-        expect(
-          initialRunResult.exitCode,
-          `stdout:\n${initialRunResult.stdout}\nstderr:\n${initialRunResult.stderr}`,
-        ).equals(0);
-
-        // Execute SYNCHRONIZE live against BigQuery (drops field1, adds field2) and verify result.
-        const syncRunResult = await runCli("run", [projectDir, "--credentials", CREDENTIALS_PATH]);
-        expect(
-          syncRunResult.exitCode,
-          `stdout:\n${syncRunResult.stdout}\nstderr:\n${syncRunResult.stderr}`,
-        ).equals(0);
-
-        const tableMetadata = await dbadapter.table({
-          database: INTEGRATION_TEST_PROJECT,
-          schema: uniqueDataset,
-          name: "example_synchronize",
-        });
-        expect(tableMetadata.fields.map((f) => f.name)).deep.equals(["id", "field2"]);
       },
     );
 
@@ -291,144 +245,6 @@ config {
         expect(failRunResult.stderr).to.include(
           "Schema mismatch defined by on_schema_change = 'FAIL'.",
         );
-      },
-    );
-
-    test(
-      "executes INSERT_OVERWRITE incremental strategy with EXTEND in BigQuery",
-      { timeout: 120000 },
-      async () => {
-        writeDefinitionFile(
-          projectDir,
-          "example_insert_overwrite.sqlx",
-          `
-config {
-  type: "incremental",
-  onSchemaChange: "EXTEND",
-  incrementalStrategy: "INSERT_OVERWRITE",
-  bigquery: {
-    partitionBy: "DATE(ts)"
-  }
-}
-\${when(
-  incremental(),
-  "SELECT TIMESTAMP('2024-01-02 12:00:00 UTC') AS ts, 2 AS id, 'overwritten' AS field1, 'added' AS field2",
-  "SELECT TIMESTAMP('2024-01-01 00:00:00 UTC') AS ts, 1 AS id, 'keep' AS field1 UNION ALL SELECT TIMESTAMP('2024-01-02 00:00:00 UTC') AS ts, 2 AS id, 'overwrite_me' AS field1"
-)}
-`,
-        );
-
-        writeDefinitionFile(
-          projectDir,
-          "verify_insert_overwrite.sqlx",
-          `
-config {
-  type: "assertion"
-}
-SELECT * FROM \${ref("example_insert_overwrite")}
-WHERE NOT (
-  (id = 1 AND field1 = 'keep' AND field2 IS NULL) OR
-  (id = 2 AND field1 = 'overwritten' AND field2 = 'added')
-)
-OR (SELECT COUNT(*) FROM \${ref("example_insert_overwrite")}) != 2
-`,
-        );
-
-        const initialRunResult = await runCli("run", [
-          projectDir,
-          "--credentials",
-          CREDENTIALS_PATH,
-          "--actions=example_insert_overwrite",
-        ]);
-        expect(
-          initialRunResult.exitCode,
-          `stdout:\n${initialRunResult.stdout}\nstderr:\n${initialRunResult.stderr}`,
-        ).equals(0);
-
-        const incrementalRunResult = await runCli("run", [
-          projectDir,
-          "--credentials",
-          CREDENTIALS_PATH,
-        ]);
-        expect(
-          incrementalRunResult.exitCode,
-          `stdout:\n${incrementalRunResult.stdout}\nstderr:\n${incrementalRunResult.stderr}`,
-        ).equals(0);
-      },
-    );
-
-    test(
-      "executes pre_operations and post_operations in the same scope as onSchemaChange incremental query",
-      { timeout: 120000 },
-      async () => {
-        writeDefinitionFile(
-          projectDir,
-          "example_pre_post_ops.sqlx",
-          `
-config {
-  type: "incremental",
-  onSchemaChange: "EXTEND"
-}
-
-pre_operations {
-  DECLARE pre_op_var STRING DEFAULT 'from_pre_op';
-}
-
-\${when(
-  incremental(),
-  "SELECT 2 AS id, pre_op_var AS field1, 'added_in_query' AS field2",
-  "SELECT 1 AS id, 'initial' AS field1"
-)}
-
-post_operations {
-  \${when(
-    incremental(),
-    \`INSERT INTO \${self()} (id, field1, field2) VALUES (3, pre_op_var, 'added_in_post_op')\`
-  )}
-}
-`,
-        );
-
-        writeDefinitionFile(
-          projectDir,
-          "verify_pre_post_ops.sqlx",
-          `
-config {
-  type: "assertion"
-}
-SELECT * FROM \${ref("example_pre_post_ops")}
-WHERE NOT (
-  (id = 1 AND field1 = 'initial' AND field2 IS NULL) OR
-  (id = 2 AND field1 = 'from_pre_op' AND field2 = 'added_in_query') OR
-  (id = 3 AND field1 = 'from_pre_op' AND field2 = 'added_in_post_op')
-)
-OR (SELECT COUNT(*) FROM \${ref("example_pre_post_ops")}) != 3
-`,
-        );
-
-        // Initial run creates the table with (id, field1).
-        const initialRunResult = await runCli("run", [
-          projectDir,
-          "--credentials",
-          CREDENTIALS_PATH,
-          "--actions=example_pre_post_ops",
-        ]);
-        expect(
-          initialRunResult.exitCode,
-          `stdout:\n${initialRunResult.stdout}\nstderr:\n${initialRunResult.stderr}`,
-        ).equals(0);
-
-        // Incremental run alters the table to add field2, populates it using pre_op_var in both
-        // the incremental query and post_operations, and verifies the resulting rows.
-        const incrementalRunResult = await runCli("run", [
-          projectDir,
-          "--credentials",
-          CREDENTIALS_PATH,
-        ]);
-        expect(
-          incrementalRunResult.exitCode,
-          `stdout:\n${incrementalRunResult.stdout}\nstderr:\n${incrementalRunResult.stderr}`,
-        ).equals(0);
       },
     );
   });

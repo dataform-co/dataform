@@ -20,7 +20,7 @@ suite(__filename, () => {
     test("times out and returns result of timeout function", async () => {
       const result = await runWithTimeout(
         async () => {
-          let timer: NodeJS.Timer;
+          let timer: NodeJS.Timeout;
           try {
             return new Promise<string>((resolve) => {
               timer = setTimeout(() => resolve("wrong!"), 10000);
@@ -39,7 +39,7 @@ suite(__filename, () => {
       try {
         await runWithTimeout(
           async () => {
-            let timer: NodeJS.Timer;
+            let timer: NodeJS.Timeout;
             try {
               return new Promise<string>((resolve) => {
                 timer = setTimeout(() => resolve("wrong!"), 10000);
