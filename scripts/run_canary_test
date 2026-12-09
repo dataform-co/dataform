@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+# comment to set off the path trigger
+
 # By default, this script uses the dataform-open-source GCP project,
 # taking the configuration from tools/canary/config.env. If you want to
 # run this test manually on your own project, create a file
