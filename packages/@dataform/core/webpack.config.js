@@ -26,6 +26,9 @@ module.exports = (env, argv) => {
       },
     },
     plugins: [
+      new webpack.ProvidePlugin({
+        TextDecoder: ["df/core/text_decoder_fallback", "TextDecoderFallback"],
+      }),
       new webpack.optimize.LimitChunkCountPlugin({
         maxChunks: 1,
       }),
