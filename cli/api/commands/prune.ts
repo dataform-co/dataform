@@ -1,4 +1,5 @@
-import { targetAsReadableString, targetStringifier } from "df/core/targets";
+import { targetIdentityKey } from "df/cli/api/utils/targets";
+import { targetAsReadableString } from "df/core/targets";
 import * as utils from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
@@ -6,7 +7,7 @@ type CompileAction =
   dataform.ITable | dataform.IOperation | dataform.IAssertion | dataform.IPropertyGraph;
 
 function targetKey(target?: dataform.ITarget | null): string | undefined {
-  return target ? targetStringifier.stringify(target) : undefined;
+  return target ? targetIdentityKey(target) : undefined;
 }
 
 function formatTargetParts(target: dataform.ITarget): string {

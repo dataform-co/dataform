@@ -18,11 +18,12 @@ import {
   CREATE_SCHEMA_WRAPPER_LINE_OFFSET,
   wrapWithCreateSchemaIfNotExists,
 } from "df/cli/api/utils/query_transforms";
+import { isLakehouseTarget, targetIdentityKey } from "df/cli/api/utils/targets";
 import { Timer } from "df/cli/api/utils/timer";
 import { Flags } from "df/common/flags";
 import { retry } from "df/common/promises";
-import { deepClone, equals } from "df/common/protos";
-import { targetAsReadableString, targetStringifier } from "df/core/targets";
+import { deepClone } from "df/common/protos";
+import { targetAsReadableString } from "df/core/targets";
 import { version } from "df/core/version";
 import { dataform } from "df/protos/ts";
 
@@ -216,7 +217,7 @@ export class Runner {
   private lastNotificationTimestampMillis = 0;
   private stopped = false;
   private cancelled = false;
-  private timeout: NodeJS.Timer;
+  private timeout: NodeJS.Timeout;
   private timedOut = false;
   private skipReason: string = "";
   private executionTask: Promise<dataform.IRunResult>;
@@ -242,27 +243,24 @@ export class Runner {
     }
     this.executionSql = new ExecutionSql(graph.projectConfig, version);
     this.allActionTargets = new Set<string>(
-      graph.actions.map((action) => targetStringifier.stringify(action.target)),
+      graph.actions.map((action) => targetIdentityKey(action.target)),
     );
     this.warehouseStateByTarget = new Map<string, dataform.ITableMetadata>();
     graph.warehouseState.tables?.forEach((tableMetadata) =>
-      this.warehouseStateByTarget.set(
-        targetStringifier.stringify(tableMetadata.target),
-        tableMetadata,
-      ),
+      this.warehouseStateByTarget.set(targetIdentityKey(tableMetadata.target), tableMetadata),
     );
     this.executedActionTargets = new Set(
       this.runResult.actions
         .filter((action) => action.status !== dataform.ActionResult.ExecutionStatus.RUNNING)
-        .map((action) => targetStringifier.stringify(action.target)),
+        .map((action) => targetIdentityKey(action.target)),
     );
     this.successfullyExecutedActionTargets = new Set<string>(
       this.runResult.actions
         .filter(isSuccessfulAction)
-        .map((action) => targetStringifier.stringify(action.target)),
+        .map((action) => targetIdentityKey(action.target)),
     );
     this.pendingActions = graph.actions.filter(
-      (action) => !this.executedActionTargets.has(targetStringifier.stringify(action.target)),
+      (action) => !this.executedActionTargets.has(targetIdentityKey(action.target)),
     );
     this.eEmitter = new EventEmitter();
     // There could feasibly be thousands of listeners to this, 0 makes the limit infinite.
@@ -406,25 +404,22 @@ export class Runner {
   }
 
   /**
-   * Returns the target datasets of pending actions that don't exist yet, keyed by `schemaKey()`.
+   * Returns the datasets required by pending actions that don't exist yet, keyed by `schemaKey()`.
    */
   private async findMissingSchemas(): Promise<Map<string, IMissingSchema>> {
     // Work out all the schemas we are going to need.
     const databaseSchemas = new Map<string | undefined, Set<string>>();
     this.pendingActions
-      .filter(
-        (action) =>
-          (action.tasks?.length > 0 || !!action.jitCode) &&
-          !!action.target &&
-          !!action.target.schema &&
-          writesToTarget(action),
-      )
-      .forEach(({ target }) => {
-        const trueDatabase = this.targetDatabase(target!);
-        if (!databaseSchemas.has(trueDatabase)) {
-          databaseSchemas.set(trueDatabase, new Set<string>());
+      .filter((action) => action.tasks?.length > 0 || !!action.jitCode)
+      .forEach((action) => {
+        const dataset = this.actionDatasetToCreate(action);
+        if (!dataset) {
+          return;
         }
-        databaseSchemas.get(trueDatabase).add(target.schema);
+        if (!databaseSchemas.has(dataset.database)) {
+          databaseSchemas.set(dataset.database, new Set<string>());
+        }
+        databaseSchemas.get(dataset.database).add(dataset.schema);
       });
 
     // Find all nonexistent schemas.
@@ -442,14 +437,37 @@ export class Runner {
     return missingSchemas;
   }
 
+  /**
+   * Returns the BigQuery dataset that must exist before `action` runs, or null if none is needed.
+   * Standard actions need their own target dataset; incremental Lakehouse actions with
+   * `onSchemaChange` (`FAIL`, `EXTEND`, or `SYNCHRONIZE`) may write a temporary schema-inspection
+   * table to the project's `defaultDataset` (with suffixes). Other Lakehouse actions write only to
+   * `catalog.namespace`, which cannot be created via CREATE SCHEMA; it must exist before the run.
+   */
+  private actionDatasetToCreate(action: dataform.IExecutionAction): IMissingSchema | null {
+    if (!action.target?.schema || !writesToTarget(action)) {
+      return null;
+    }
+    if (isLakehouseTarget(action.target)) {
+      const onSchemaChange = action.onSchemaChange ?? dataform.OnSchemaChange.IGNORE;
+      return action.tableType === "incremental" && onSchemaChange !== dataform.OnSchemaChange.IGNORE
+        ? this.executionSql.lakehouseScratchDataset()
+        : null;
+    }
+    return {
+      database: this.targetDatabase(action.target),
+      schema: action.target.schema,
+    };
+  }
+
   private targetDatabase(target: dataform.ITarget): string | undefined {
     // Either may be unset (e.g. no defaultProject in workflow_settings.yaml, or older versions of
     // dataform), in which case BigQuery uses the project of the credentials.
     return target.database || this.graph.projectConfig?.defaultDatabase || undefined;
   }
 
-  private schemaKey(target: dataform.ITarget): string {
-    return `${this.targetDatabase(target)}.${target.schema}`;
+  private schemaKey(schema: IMissingSchema): string {
+    return `${schema.database}.${schema.schema}`;
   }
 
   private async executeAllActionsReadyForExecution() {
@@ -482,8 +500,8 @@ export class Runner {
         // have executed successfully.
         pendingAction.dependencyTargets.every(
           (dependency) =>
-            !this.allActionTargets.has(targetStringifier.stringify(dependency)) ||
-            this.successfullyExecutedActionTargets.has(targetStringifier.stringify(dependency)),
+            !this.allActionTargets.has(targetIdentityKey(dependency)) ||
+            this.successfullyExecutedActionTargets.has(targetIdentityKey(dependency)),
         )
       ) {
         executableActions.push(pendingAction);
@@ -492,8 +510,8 @@ export class Runner {
         // exist in the graph, or have completed execution.
         pendingAction.dependencyTargets.every(
           (dependency) =>
-            !this.allActionTargets.has(targetStringifier.stringify(dependency)) ||
-            this.executedActionTargets.has(targetStringifier.stringify(dependency)),
+            !this.allActionTargets.has(targetIdentityKey(dependency)) ||
+            this.executedActionTargets.has(targetIdentityKey(dependency)),
         )
       ) {
         skippableActions.push(pendingAction);
@@ -514,7 +532,7 @@ export class Runner {
           });
           // A skipped action has completed too, so that the actions depending on it are skipped
           // in turn rather than left pending forever.
-          this.executedActionTargets.add(targetStringifier.stringify(skippableAction.target));
+          this.executedActionTargets.add(targetIdentityKey(skippableAction.target));
         });
         if (skippableActions.length > 0) {
           this.notifyListeners();
@@ -524,11 +542,9 @@ export class Runner {
       Promise.all(
         executableActions.map(async (executableAction) => {
           const actionResult = await this.executeAction(executableAction);
-          this.executedActionTargets.add(targetStringifier.stringify(executableAction.target));
+          this.executedActionTargets.add(targetIdentityKey(executableAction.target));
           if (isSuccessfulAction(actionResult)) {
-            this.successfullyExecutedActionTargets.add(
-              targetStringifier.stringify(executableAction.target),
-            );
+            this.successfullyExecutedActionTargets.add(targetIdentityKey(executableAction.target));
           }
           await this.executeAllActionsReadyForExecution();
         }),
@@ -563,8 +579,9 @@ export class Runner {
       return actionResult;
     }
 
-    const resumedActionResult = this.runResult.actions.find((existingActionResult) =>
-      equals(dataform.Target, existingActionResult.target, action.target),
+    const actionKey = targetIdentityKey(action.target);
+    const resumedActionResult = this.runResult.actions.find(
+      (existingActionResult) => targetIdentityKey(existingActionResult.target) === actionKey,
     );
     if (resumedActionResult) {
       actionResult = resumedActionResult;
@@ -666,7 +683,9 @@ export class Runner {
       action.type === "table"
     ) {
       try {
-        await this.dbadapter.setMetadata(action);
+        await this.dbadapter.setMetadata(action, {
+          bigquery: this.getBigQueryExecutionOptions(action),
+        });
       } catch (e) {
         // TODO: Setting the metadata is not a task itself, so we have nowhere to surface this error cleanly.
         // For now, we can attach the error to the last task in the action so it gets
@@ -681,7 +700,7 @@ export class Runner {
       }
     }
 
-    this.warehouseStateByTarget.delete(targetStringifier.stringify(action.target));
+    this.warehouseStateByTarget.delete(targetIdentityKey(action.target));
 
     if (actionResult.status === dataform.ActionResult.ExecutionStatus.RUNNING) {
       actionResult.status = dataform.ActionResult.ExecutionStatus.SUCCESSFUL;
@@ -703,7 +722,8 @@ export class Runner {
     action: dataform.IExecutionAction,
     task: dataform.IExecutionTask,
   ): IMissingSchema | null {
-    if (!action.target?.schema || !writesToTarget(action)) {
+    const dataset = this.actionDatasetToCreate(action);
+    if (!dataset) {
       return null;
     }
     // Assertion tasks must stay single statements: their result is read from the job's rows,
@@ -711,7 +731,7 @@ export class Runner {
     if (task.type === "assertion") {
       return null;
     }
-    return this.missingSchemas.get(this.schemaKey(action.target)) || null;
+    return this.missingSchemas.get(this.schemaKey(dataset)) || null;
   }
 
   /**
@@ -723,10 +743,11 @@ export class Runner {
     action: dataform.IExecutionAction,
     task: dataform.IExecutionTask,
   ): Promise<void> | undefined {
-    if (!this.missingSchemaToCreate(action, task)) {
+    const missingSchema = this.missingSchemaToCreate(action, task);
+    if (!missingSchema) {
       return undefined;
     }
-    return this.schemaCreations.get(this.schemaKey(action.target));
+    return this.schemaCreations.get(this.schemaKey(missingSchema));
   }
 
   /**
@@ -765,7 +786,7 @@ export class Runner {
 
     // Registered without awaiting anything since `schemaCreationToWaitFor()` returned nothing, so
     // no other task can become the creator in between.
-    const key = this.schemaKey(action.target);
+    const key = this.schemaKey(missingSchema);
     let release: () => void;
     this.schemaCreations.set(key, new Promise<void>((resolve) => (release = resolve)));
     try {
@@ -950,7 +971,7 @@ export class Runner {
       return this.executionSql.createTableTasks(
         table,
         this.graph.runConfig,
-        this.warehouseStateByTarget.get(targetStringifier.stringify(action.target)),
+        this.warehouseStateByTarget.get(targetIdentityKey(action.target)),
       );
     } else if (jitResponse.operation) {
       const operation = dataform.Operation.create({
@@ -976,7 +997,7 @@ export class Runner {
       return this.executionSql.createTableTasks(
         table,
         this.graph.runConfig,
-        this.warehouseStateByTarget.get(targetStringifier.stringify(action.target)),
+        this.warehouseStateByTarget.get(targetIdentityKey(action.target)),
       );
     }
     return [];
