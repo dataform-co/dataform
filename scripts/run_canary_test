@@ -89,7 +89,7 @@ trap cleanup EXIT
 
 # The token is only kept in memory, never written to disk.
 if ! command -v gcloud >/dev/null 2>&1; then
-  echo "Error: Unable to obtain GCP access token." 1>&2
+  echo "Error: gcloud not found. It is needed to obtain a GCP access token." 1>&2
   exit 1
 fi
 if [[ -n "${BUILD_ID:-}" ]]; then

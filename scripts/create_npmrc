@@ -1,7 +1,6 @@
 set -e
-# The file contains a token, so only its owner may read it. chmod covers a file
-# that already exists with wider permissions.
-umask 077
+# The file contains a token, so only its owner may read it. The permissions are
+# set before the token is written, also for a file that already exists.
 touch ~/.npmrc
 chmod 600 ~/.npmrc
 cat > ~/.npmrc <<EOL
