@@ -119,6 +119,7 @@ jobs:
     permissions:
       contents: read # Check out the repo; writes use the GitHub App token.
       issues: write # Create the "toolchain" label (the App can't: no issues permission).
+      pull-requests: write # Add the labels to the PR with GITHUB_TOKEN.
     env:
       BAZEL_IMAGE_FILES: >-
         cloudbuild-canary-test.yaml cloudbuild-publish.yaml cloudbuild-test.yaml
