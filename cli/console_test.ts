@@ -84,6 +84,55 @@ suite("printExecutionGraph", () => {
       ].join("\n"),
     );
   });
+
+  test("printExecutionGraph matches Lakehouse action against warehouse state without targetType", () => {
+    const executionGraph = dataform.ExecutionGraph.create({
+      actions: [
+        {
+          type: "table",
+          tableType: "incremental",
+          target: {
+            database: "proj",
+            schema: "cat.ns",
+            name: "lh_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
+          tasks: [{ type: "statement", statement: "SELECT 1" }],
+        },
+      ],
+      warehouseState: {
+        tables: [
+          {
+            // Warehouse targets built by the adapter do not carry targetType.
+            target: { database: "proj", schema: "cat.ns", name: "lh_orders" },
+            type: dataform.TableMetadata.Type.TABLE,
+            lastUpdatedMillis: timestampMillis,
+          },
+        ],
+      },
+    });
+
+    const chunks: string[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    (process.stdout as any).write = (chunk: string) => {
+      chunks.push(String(chunk));
+      return true;
+    };
+    try {
+      printExecutionGraph(executionGraph, false);
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+
+    const plainOutput = chunks.join("").replace(/\x1b\[[0-9;]*m/g, "");
+    expect(plainOutput).equals(
+      [
+        "1 dataset(s):",
+        "  cat.ns.lh_orders [incremental] (last modified: 2026-11-04 14:08:23 UTC)",
+        "",
+      ].join("\n"),
+    );
+  });
 });
 
 suite("dotRepresentation", () => {

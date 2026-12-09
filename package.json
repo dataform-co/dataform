@@ -8,7 +8,7 @@
     "glob": "14.0.6",
     "google-auth-library": "^11.3.4",
     "google-sql-syntax-ts": "^1.0.3",
-    "ignore": "^7.0.14",
+    "ignore": "^7.0.16",
     "js-beautify": "1.15.4",
     "js-yaml": "^4.3.2",
     "long": "^5.3.2",
@@ -56,5 +56,5 @@
     "webpack": "5.112.2",
     "webpack-cli": "4.10.0"
   },
-  "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0"
+  "packageManager": "pnpm@12.22.0+sha512.894940a3d9a57dfa6fd373990fb4e41e09c2f2d76d982ed1d75275d39267f988fb4e2d40900cbe9921c68d97c67aa1a1096d276633db248f7b34927ac9ddb7a4"
 }
