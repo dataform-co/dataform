@@ -7,7 +7,7 @@ export async function runWithTimeout<T>(
   timeoutFn: () => Promise<T>,
   timeoutMillis: number,
 ): Promise<T> {
-  let timer: NodeJS.Timer;
+  let timer: NodeJS.Timeout;
   try {
     return await Promise.race([
       fn(),
