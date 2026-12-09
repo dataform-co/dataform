@@ -1,7 +1,7 @@
+import { randomUUID } from "crypto";
 import * as fs from "fs";
 import { GoogleSqlDefinition, QueryFormatter } from "google-sql-syntax-ts";
 import * as jsBeautify from "js-beautify";
-import { typeid } from "typeid-js";
 import { promisify } from "util";
 
 import { ErrorWithCause } from "df/common/errors/errors";
@@ -180,9 +180,8 @@ function stripUnformattableText(
 function generatePlaceholderId() {
   // Add a leading character to ensure that the placeholder doesn't start with a number.
   // Identifiers beginning with a number cause errors when formatting.
-  // A shortened UUID is used to facilitate same-line strings.
-  // The last chunk of the UUID is used as it is the most random.
-  const uuid = typeid("p").toString().replace(/-/g, "");
+  // A shortened random UUID is used to facilitate same-line strings.
+  const uuid = randomUUID().replace(/-/g, "");
   return "_" + uuid.substring(uuid.length - 16);
 }
 
