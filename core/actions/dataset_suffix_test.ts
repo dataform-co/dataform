@@ -154,13 +154,13 @@ defaultLocation: US
       namePrefix: "npref_",
     },
   ].forEach(({ label, extraSettings, expectedProject, namePrefix }) => {
-    test(`applies datasetSuffix to dotted defaultDataset while keeping Lakehouse table, incremental, operation, and declarations unsuffixed (${label})`, () => {
+    test(`applies datasetSuffix to plain defaultDataset while keeping Lakehouse table, incremental, operation, and declarations unsuffixed (${label})`, () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
       writeWorkflowSettingsFile(
         projectDir,
         `
 defaultProject: my-project
-defaultDataset: .name
+defaultDataset: plain_ds
 ${extraSettings}
 defaultLocation: US
 `,
@@ -200,7 +200,7 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
       writeDefinitionFile(
         projectDir,
         "decl_std.sqlx",
-        `config { type: "declaration", schema: "ext.ds", name: "ext_std" }`,
+        `config { type: "declaration", schema: "ext_ds", name: "ext_std" }`,
       );
       writeDefinitionFile(
         projectDir,
@@ -218,11 +218,11 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
 
       expect(asPlainObject(stdTbl.target)).deep.equals({
         database: expectedProject,
-        schema: ".name_dev",
+        schema: "plain_ds_dev",
         name: `${namePrefix}std_tbl`,
       });
       expect(stdTbl.query.trim()).equals(
-        `SELECT ".name_dev" AS s FROM \`${expectedProject}.cat.ns.${namePrefix}lh_tbl\``,
+        `SELECT "plain_ds_dev" AS s FROM \`${expectedProject}.cat.ns.${namePrefix}lh_tbl\``,
       );
       expect(asPlainObject(stdTbl.dependencyTargets)).deep.equals([
         {
@@ -250,13 +250,13 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
         targetType: "TARGET_TYPE_LAKEHOUSE",
       });
       expect(lhInc.query.trim()).equals(
-        `SELECT "\`${expectedProject}.cat.ns.${namePrefix}lh_inc\`" AS self_ref, "cat.ns" AS s FROM \`${expectedProject}..name_dev.${namePrefix}std_tbl\``,
+        `SELECT "\`${expectedProject}.cat.ns.${namePrefix}lh_inc\`" AS self_ref, "cat.ns" AS s FROM \`${expectedProject}.plain_ds_dev.${namePrefix}std_tbl\``,
       );
       expect(lhInc.incrementalQuery.trim()).equals(
-        `SELECT "\`${expectedProject}.cat.ns.${namePrefix}lh_inc\`" AS self_ref, "cat.ns" AS s FROM \`${expectedProject}..name_dev.${namePrefix}std_tbl\``,
+        `SELECT "\`${expectedProject}.cat.ns.${namePrefix}lh_inc\`" AS self_ref, "cat.ns" AS s FROM \`${expectedProject}.plain_ds_dev.${namePrefix}std_tbl\``,
       );
       expect(asPlainObject(lhInc.dependencyTargets)).deep.equals([
-        { database: expectedProject, schema: ".name_dev", name: `${namePrefix}std_tbl` },
+        { database: expectedProject, schema: "plain_ds_dev", name: `${namePrefix}std_tbl` },
       ]);
 
       expect(asPlainObject(lhOp.target)).deep.equals({
@@ -281,8 +281,77 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
           name: "ext_lh",
           targetType: "TARGET_TYPE_LAKEHOUSE",
         },
-        { database: "my-project", schema: "ext.ds", name: "ext_std" },
+        { database: "my-project", schema: "ext_ds", name: "ext_std" },
       ]);
+    });
+
+    test(`applies datasetSuffix to dotted defaultDataset and keeps dotted declaration unsuffixed without Lakehouse (${label})`, () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(
+        projectDir,
+        `
+defaultProject: my-project
+defaultDataset: .name
+${extraSettings}
+defaultLocation: US
+`,
+      );
+      writeDefinitionFile(projectDir, "dotted_tbl.sqlx", `config { type: "table" }\nSELECT 1 AS x`);
+      writeDefinitionFile(
+        projectDir,
+        "dotted_inc.sqlx",
+        `config { type: "incremental" }\nSELECT 1 AS x`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "decl_dotted.sqlx",
+        `config { type: "declaration", schema: "ext.ds", name: "ext_std" }`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "ut.js",
+        `
+test("ut_dotted")
+  .dataset("dotted_tbl")
+  .expect("SELECT 1 AS x");
+
+test("ut_dotted_inc")
+  .dataset("dotted_inc")
+  .expect("SELECT 1 AS x");
+`,
+      );
+
+      const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+      expect(graph.graphErrors.compilationErrors).deep.equals([]);
+
+      const dottedTable = graph.tables.find((t) => t.target.name === `${namePrefix}dotted_tbl`)!;
+      expect(asPlainObject(dottedTable.target)).deep.equals({
+        database: expectedProject,
+        schema: ".name_dev",
+        name: `${namePrefix}dotted_tbl`,
+      });
+      expect(asPlainObject(graph.declarations[0].target)).deep.equals({
+        database: "my-project",
+        schema: "ext.ds",
+        name: "ext_std",
+      });
+
+      const testByName = new Map(graph.tests.map((t) => [t.name, t]));
+      expect(asPlainObject(testByName.get("ut_dotted")?.target)).deep.equals({
+        database: expectedProject,
+        schema: ".name_dev",
+        name: `${namePrefix}ut_dotted`,
+      });
+      expect(asPlainObject(testByName.get("ut_dotted")?.canonicalTarget)).deep.equals({
+        database: "my-project",
+        schema: ".name",
+        name: "ut_dotted",
+      });
+      expect(asPlainObject(testByName.get("ut_dotted_inc")?.target)).deep.equals({
+        database: expectedProject,
+        schema: ".name_dev",
+        name: `${namePrefix}ut_dotted_inc`,
+      });
     });
   });
 
@@ -300,13 +369,13 @@ CREATE TABLE \${self()} AS SELECT "\${schema()}" AS s
       namePrefix: "npref_",
     },
   ].forEach(({ label, extraSettings, expectedProject, namePrefix }) => {
-    test(`unit tests of tables and incremental tables keep Lakehouse dataset unsuffixed while applying datasetSuffix to dotted defaultDataset (${label})`, () => {
+    test(`unit tests of tables and incremental tables keep Lakehouse dataset unsuffixed while applying datasetSuffix to plain defaultDataset (${label})`, () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
       writeWorkflowSettingsFile(
         projectDir,
         `
 defaultProject: my-project
-defaultDataset: .name
+defaultDataset: plain_ds
 ${extraSettings}
 defaultLocation: US
 `,
@@ -373,7 +442,7 @@ SELECT 1 AS x
       });
       expect(asPlainObject(plainTable.target)).deep.equals({
         database: expectedProject,
-        schema: ".name_dev",
+        schema: "plain_ds_dev",
         name: `${namePrefix}plain`,
       });
 
@@ -398,12 +467,12 @@ SELECT 1 AS x
       });
       expect(asPlainObject(testByName.get("ut_plain")?.target)).deep.equals({
         database: expectedProject,
-        schema: ".name_dev",
+        schema: "plain_ds_dev",
         name: `${namePrefix}ut_plain`,
       });
       expect(asPlainObject(testByName.get("ut_plain")?.canonicalTarget)).deep.equals({
         database: "my-project",
-        schema: ".name",
+        schema: "plain_ds",
         name: "ut_plain",
       });
       expect(asPlainObject(testByName.get("ut_lh_inc")?.target)).deep.equals({
@@ -414,7 +483,7 @@ SELECT 1 AS x
       });
       expect(asPlainObject(testByName.get("ut_plain_inc")?.target)).deep.equals({
         database: expectedProject,
-        schema: ".name_dev",
+        schema: "plain_ds_dev",
         name: `${namePrefix}ut_plain_inc`,
       });
     });
