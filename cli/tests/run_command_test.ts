@@ -1,12 +1,14 @@
 import { expect } from "chai";
 
+import { targetIdentityKey } from "df/cli/api/utils/targets";
 import {
   createExecutedGraphPrinter,
+  getIncrementallyUpdatedTargets,
   warnAboutOverrideProtectedFullRefresh,
 } from "df/cli/commands/run_command";
 import { targetStringifier } from "df/core/targets";
 import { dataform } from "df/protos/ts";
-import { suite, test } from "df/testing";
+import { captureStreams, suite, test } from "df/testing";
 
 suite("warnAboutOverrideProtectedFullRefresh", ({ beforeEach, afterEach }) => {
   const originalStderrWrite = process.stderr.write;
@@ -316,35 +318,6 @@ suite("warnAboutOverrideProtectedFullRefresh", ({ beforeEach, afterEach }) => {
   });
 });
 
-function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;]*m/g, "");
-}
-
-function captureStreams(fn: () => void): { stdout: string; stderr: string } {
-  const stdoutChunks: string[] = [];
-  const stderrChunks: string[] = [];
-  const origStdoutWrite = process.stdout.write.bind(process.stdout);
-  const origStderrWrite = process.stderr.write.bind(process.stderr);
-  process.stdout.write = ((chunk: string | Uint8Array) => {
-    stdoutChunks.push(String(chunk));
-    return true;
-  }) as typeof process.stdout.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => {
-    stderrChunks.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
-  try {
-    fn();
-  } finally {
-    process.stdout.write = origStdoutWrite;
-    process.stderr.write = origStderrWrite;
-  }
-  return {
-    stdout: stripAnsi(stdoutChunks.join("")),
-    stderr: stripAnsi(stderrChunks.join("")),
-  };
-}
-
 suite("createExecutedGraphPrinter", () => {
   test("prints colliding readable targets with their own action types across separate ticks", () => {
     const viewTarget: dataform.ITarget = { database: "proj", schema: "b", name: "c" };
@@ -393,5 +366,220 @@ suite("createExecutedGraphPrinter", () => {
       printExecutedGraph({ actions: [viewCompleted, assertionCompleted] });
     });
     expect(tick2.stdout.trim()).to.equal("Assertion dry run success:  proj.b.c");
+  });
+
+  test("prints updated for existing incremental tables (including Lakehouse) and created otherwise", () => {
+    const existingIncTarget: dataform.ITarget = { database: "proj", schema: "ds", name: "inc_old" };
+    const newIncTarget: dataform.ITarget = { database: "proj", schema: "ds", name: "inc_new" };
+    const lakehouseIncTarget: dataform.ITarget = {
+      database: "proj",
+      schema: "cat.ns",
+      name: "lh_inc",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    };
+
+    const actions: dataform.IExecutionAction[] = [
+      {
+        type: "table",
+        tableType: "incremental",
+        target: existingIncTarget,
+        tasks: [{ type: "statement", statement: "SELECT 1" }],
+      },
+      {
+        type: "table",
+        tableType: "incremental",
+        target: newIncTarget,
+        tasks: [{ type: "statement", statement: "SELECT 1" }],
+      },
+      {
+        type: "table",
+        tableType: "incremental",
+        target: lakehouseIncTarget,
+        tasks: [{ type: "statement", statement: "SELECT 1" }],
+      },
+    ];
+
+    const executionGraph: dataform.IExecutionGraph = {
+      actions,
+      warehouseState: {
+        tables: [
+          {
+            target: existingIncTarget,
+            type: dataform.TableMetadata.Type.TABLE,
+          },
+          {
+            // Warehouse targets built by the adapter omit targetType.
+            target: { database: "proj", schema: "cat.ns", name: "lh_inc" },
+            type: dataform.TableMetadata.Type.TABLE,
+          },
+        ],
+      },
+    };
+
+    const actionsByTarget = new Map<string, dataform.IExecutionAction>(
+      actions.map((action) => [targetStringifier.stringify(action.target!), action]),
+    );
+    const updatedTargets = getIncrementallyUpdatedTargets(executionGraph);
+    const printExecutedGraph = createExecutedGraphPrinter(actionsByTarget, false, updatedTargets);
+
+    const output = captureStreams(() => {
+      printExecutedGraph({
+        actions: [
+          {
+            target: existingIncTarget,
+            status: dataform.ActionResult.ExecutionStatus.SUCCESSFUL,
+            tasks: [{ status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL }],
+          },
+          {
+            target: newIncTarget,
+            status: dataform.ActionResult.ExecutionStatus.SUCCESSFUL,
+            tasks: [{ status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL }],
+          },
+          {
+            target: lakehouseIncTarget,
+            status: dataform.ActionResult.ExecutionStatus.SUCCESSFUL,
+            tasks: [{ status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL }],
+          },
+        ],
+      });
+    });
+
+    expect(output.stdout).to.equal(
+      [
+        "Table updated:  ds.inc_old [incremental]",
+        "Table created:  ds.inc_new [incremental]",
+        "Table updated:  cat.ns.lh_inc [incremental]",
+        "",
+      ].join("\n"),
+    );
+  });
+});
+
+suite("getIncrementallyUpdatedTargets", () => {
+  const existingIncTarget: dataform.ITarget = { database: "db", schema: "s", name: "inc_existing" };
+  const protectedIncTarget: dataform.ITarget = {
+    database: "db",
+    schema: "s",
+    name: "inc_protected",
+  };
+  const disabledIncTarget: dataform.ITarget = { database: "db", schema: "s", name: "inc_disabled" };
+  const newIncTarget: dataform.ITarget = { database: "db", schema: "s", name: "inc_new" };
+  const viewToIncTarget: dataform.ITarget = { database: "db", schema: "s", name: "inc_was_view" };
+  const regularTableTarget: dataform.ITarget = { database: "db", schema: "s", name: "regular" };
+  const lakehouseTarget: dataform.ITarget = {
+    database: "db",
+    schema: "cat.ns",
+    name: "lh_inc",
+    targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+  };
+
+  const baseActions: dataform.IExecutionAction[] = [
+    {
+      type: "table",
+      tableType: "incremental",
+      target: existingIncTarget,
+      tasks: [{ type: "statement", statement: "SELECT 1" }],
+    },
+    {
+      type: "table",
+      tableType: "incremental",
+      target: protectedIncTarget,
+      tasks: [{ type: "statement", statement: "SELECT 1" }],
+    },
+    {
+      type: "table",
+      tableType: "incremental",
+      target: disabledIncTarget,
+      tasks: [],
+    },
+    {
+      type: "table",
+      tableType: "incremental",
+      target: newIncTarget,
+      tasks: [{ type: "statement", statement: "SELECT 1" }],
+    },
+    {
+      type: "table",
+      tableType: "incremental",
+      target: viewToIncTarget,
+      tasks: [{ type: "statement", statement: "SELECT 1" }],
+    },
+    {
+      type: "table",
+      tableType: "table",
+      target: regularTableTarget,
+      tasks: [{ type: "statement", statement: "SELECT 1" }],
+    },
+    {
+      type: "table",
+      tableType: "incremental",
+      target: lakehouseTarget,
+      tasks: [{ type: "statement", statement: "SELECT 1" }],
+    },
+  ];
+
+  const baseWarehouseState: dataform.IWarehouseState = {
+    tables: [
+      { target: existingIncTarget, type: dataform.TableMetadata.Type.TABLE },
+      { target: protectedIncTarget, type: dataform.TableMetadata.Type.TABLE },
+      { target: disabledIncTarget, type: dataform.TableMetadata.Type.TABLE },
+      { target: viewToIncTarget, type: dataform.TableMetadata.Type.VIEW },
+      { target: regularTableTarget, type: dataform.TableMetadata.Type.TABLE },
+      {
+        target: { database: "db", schema: "cat.ns", name: "lh_inc" },
+        type: dataform.TableMetadata.Type.TABLE,
+      },
+    ],
+  };
+
+  const compiledTables: dataform.ITable[] = [
+    { target: existingIncTarget, protected: false },
+    { target: protectedIncTarget, protected: true },
+    { target: disabledIncTarget, protected: false },
+    { target: lakehouseTarget, protected: true },
+  ];
+
+  test("includes existing non-view incremental tables (including disabled and Lakehouse) on normal run", () => {
+    const updated = getIncrementallyUpdatedTargets(
+      { actions: baseActions, warehouseState: baseWarehouseState },
+      compiledTables,
+    );
+
+    expect(Array.from(updated).sort()).deep.equals(
+      [
+        targetIdentityKey(existingIncTarget),
+        targetIdentityKey(protectedIncTarget),
+        targetIdentityKey(disabledIncTarget),
+        targetIdentityKey(lakehouseTarget),
+      ].sort(),
+    );
+  });
+
+  test("only includes existing protected incremental tables on --full-refresh without --override-protected", () => {
+    const updated = getIncrementallyUpdatedTargets(
+      {
+        actions: baseActions,
+        warehouseState: baseWarehouseState,
+        runConfig: { fullRefresh: true, overrideProtected: false },
+      },
+      compiledTables,
+    );
+
+    expect(Array.from(updated).sort()).deep.equals(
+      [targetIdentityKey(protectedIncTarget), targetIdentityKey(lakehouseTarget)].sort(),
+    );
+  });
+
+  test("returns empty set on --full-refresh with --override-protected", () => {
+    const updated = getIncrementallyUpdatedTargets(
+      {
+        actions: baseActions,
+        warehouseState: baseWarehouseState,
+        runConfig: { fullRefresh: true, overrideProtected: true },
+      },
+      compiledTables,
+    );
+
+    expect(Array.from(updated)).deep.equals([]);
   });
 });
