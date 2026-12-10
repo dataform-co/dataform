@@ -47,7 +47,6 @@ externals = [
     "readline-sync",
     "semver",
     "tmp",
-    "typeid-js",
     "untildify",
     "yargs",
 ]

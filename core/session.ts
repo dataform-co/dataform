@@ -1,4 +1,4 @@
-import { default as TarjanGraphConstructor, Graph as TarjanGraph } from "tarjan-graph";
+import TarjanGraph from "tarjan-graph";
 
 import {
   encode64,
@@ -930,8 +930,7 @@ export class Session {
       actions.map((action) => [targetStringifier.stringify(action.target), action]),
     );
 
-    // Type exports for tarjan-graph are unfortunately wrong, so we have to do this minor hack.
-    const tarjanGraph: TarjanGraph = new (TarjanGraphConstructor as any)();
+    const tarjanGraph = new TarjanGraph();
     actions.forEach((action) => {
       // Declarations cannot have dependencies.
       const cleanedDependencies = (

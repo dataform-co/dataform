@@ -56,9 +56,13 @@ export function createYargsCli(cli: ICli) {
       process.exit(1);
     });
 
-  const parsed = yargsInstance.argv;
-  if (!parsed._[0]) {
-    yargs.showHelp();
+  const parsed = yargsInstance.parse();
+  if (parsed instanceof Promise) {
+    // Running a command returns a promise (command handlers are async). Errors are reported by
+    // .fail() above; don't leave the rejected promise unhandled.
+    parsed.catch((): undefined => undefined);
+  } else if (!parsed._[0]) {
+    yargsInstance.showHelp();
   }
   return yargsInstance;
 }
