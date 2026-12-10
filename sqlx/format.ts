@@ -70,7 +70,7 @@ function formatSqlx(node: SyntaxTreeNode, indent = "") {
   // Second, format all the SQLX statements, replacing any placeholders with their formatted form.
   const formattedSqlxStatements = sqlxStatements.map((sqlxStatement) => {
     const placeholders: {
-      [placeholderId: string]: SyntaxTreeNode | string;
+      [placeholderId: string]: SyntaxTreeNode;
     } = {};
     const unformattedPlaceholderSql = stripUnformattableText(sqlxStatement, placeholders).join("");
     const formattedPlaceholderSql = queryFormatter.formatQuery(unformattedPlaceholderSql);
@@ -147,7 +147,7 @@ function separateSqlxIntoParts(nodeContents: Array<string | SyntaxTreeNode>) {
 function stripUnformattableText(
   sqlxStatementParts: Array<string | SyntaxTreeNode>,
   placeholders: {
-    [placeholderId: string]: SyntaxTreeNode | string;
+    [placeholderId: string]: SyntaxTreeNode;
   },
 ) {
   return sqlxStatementParts.map((part) => {
@@ -188,16 +188,14 @@ function generatePlaceholderId() {
 function replacePlaceholders(
   formattedSql: string,
   placeholders: {
-    [placeholderId: string]: SyntaxTreeNode | string;
+    [placeholderId: string]: SyntaxTreeNode;
   },
 ) {
-  return Object.keys(placeholders).reduce((partiallyFormattedSql, placeholderId) => {
-    const placeholderValue = placeholders[placeholderId];
-    if (typeof placeholderValue === "string") {
-      return partiallyFormattedSql.replace(placeholderId, placeholderValue);
-    }
-    return formatPlaceholderInSqlx(placeholderId, placeholderValue, partiallyFormattedSql);
-  }, formattedSql);
+  return Object.keys(placeholders).reduce(
+    (partiallyFormattedSql, placeholderId) =>
+      formatPlaceholderInSqlx(placeholderId, placeholders[placeholderId], partiallyFormattedSql),
+    formattedSql,
+  );
 }
 
 function formatJavaScript(text: string) {
