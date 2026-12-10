@@ -196,6 +196,8 @@ function loadActionConfigs(session: Session, filePaths: string[]) {
             new Declaration(
               session,
               dataform.ActionConfig.DeclarationConfig.create(actionConfig.declaration),
+              undefined,
+              actionConfigsPath,
             ),
           );
         } else if (actionConfig.notebook) {
