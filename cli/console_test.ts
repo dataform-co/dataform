@@ -7,11 +7,12 @@ import {
   escapeDotString,
   interactiveQuestion,
   printCompiledGraph,
+  printExecutedAction,
   printExecutionGraph,
   resetTestInputState,
 } from "df/cli/console";
 import { dataform } from "df/protos/ts";
-import { suite, test } from "df/testing";
+import { captureStreams, suite, test } from "df/testing";
 
 suite("printExecutionGraph", () => {
   const timestampMillis = Long.fromNumber(Date.UTC(2026, 10, 4, 14, 8, 23));
@@ -334,5 +335,120 @@ suite("interactiveQuestion with DATAFORM_CLI_TEST_INPUTS", ({ beforeEach, afterE
     expect(() => interactiveQuestion("Question:")).to.throw(
       '[EXHAUSTED TEST_INPUT for "Question:"]',
     );
+  });
+});
+
+suite("printExecutedAction", () => {
+  const incrementalAction: dataform.IExecutionAction = {
+    type: "table",
+    tableType: "incremental",
+    target: { database: "proj", schema: "ds", name: "inc_tbl" },
+    tasks: [{ type: "statement", statement: "SELECT 1" }],
+  };
+
+  const disabledIncrementalAction: dataform.IExecutionAction = {
+    type: "table",
+    tableType: "incremental",
+    target: { database: "proj", schema: "ds", name: "inc_tbl" },
+    tasks: [],
+  };
+
+  test("prints created vs updated for SUCCESSFUL incremental tables and preserves dry run", () => {
+    const result: dataform.IActionResult = {
+      target: incrementalAction.target,
+      status: dataform.ActionResult.ExecutionStatus.SUCCESSFUL,
+      tasks: [{ status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL }],
+    };
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, incrementalAction, false, false),
+      ).stdout.trim(),
+    ).equals("Table created:  ds.inc_tbl [incremental]");
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, incrementalAction, false, true),
+      ).stdout.trim(),
+    ).equals("Table updated:  ds.inc_tbl [incremental]");
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, incrementalAction, true, true),
+      ).stdout.trim(),
+    ).equals("Table dry run success:  ds.inc_tbl [incremental]");
+  });
+
+  test("prints creation vs update for FAILED incremental tables and preserves dry run", () => {
+    const result: dataform.IActionResult = {
+      target: incrementalAction.target,
+      status: dataform.ActionResult.ExecutionStatus.FAILED,
+      tasks: [
+        {
+          status: dataform.TaskResult.ExecutionStatus.FAILED,
+          errorMessage: "boom",
+        },
+      ],
+    };
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, incrementalAction, false, false),
+      ).stderr.split("\n")[0],
+    ).equals("Dataset creation failed:  ds.inc_tbl [incremental]");
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, incrementalAction, false, true),
+      ).stderr.split("\n")[0],
+    ).equals("Dataset update failed:  ds.inc_tbl [incremental]");
+
+    expect(
+      captureStreams(() => printExecutedAction(result, incrementalAction, true, true)).stderr.split(
+        "\n",
+      )[0],
+    ).equals("Dataset dry run failed:  ds.inc_tbl [incremental]");
+  });
+
+  test("prints creation vs update for SKIPPED incremental tables", () => {
+    const result: dataform.IActionResult = {
+      target: incrementalAction.target,
+      status: dataform.ActionResult.ExecutionStatus.SKIPPED,
+      tasks: [
+        { status: dataform.TaskResult.ExecutionStatus.SKIPPED, errorMessage: "Run cancelled" },
+      ],
+    };
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, incrementalAction, false, false),
+      ).stdout.trim(),
+    ).equals("Skipping dataset creation:  ds.inc_tbl [incremental] (Run cancelled)");
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, incrementalAction, false, true),
+      ).stdout.trim(),
+    ).equals("Skipping dataset update:  ds.inc_tbl [incremental] (Run cancelled)");
+  });
+
+  test("prints creation vs update for DISABLED incremental tables", () => {
+    const result: dataform.IActionResult = {
+      target: disabledIncrementalAction.target,
+      status: dataform.ActionResult.ExecutionStatus.DISABLED,
+      tasks: [],
+    };
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, disabledIncrementalAction, false, false),
+      ).stdout.trim(),
+    ).equals("Dataset creation disabled:  ds.inc_tbl [incremental] [disabled]");
+
+    expect(
+      captureStreams(() =>
+        printExecutedAction(result, disabledIncrementalAction, false, true),
+      ).stdout.trim(),
+    ).equals("Dataset update disabled:  ds.inc_tbl [incremental] [disabled]");
   });
 });
