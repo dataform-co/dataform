@@ -116,7 +116,7 @@ my-dataform-project/
 | `defaultIcebergConfig` | `object` | — | Project-level defaults for BigQuery Apache Iceberg tables (`bucketName`, `tableFolderRoot`, `tableFolderSubpath`, `connection`). |
 | `extension` | `object` | — | External compilation extension package configuration (`name`, `compilationMode`, `options`). |
 | `lineage` | `object` | — | Knowledge Catalog Data Lineage settings (`lineage: { enabled: true }`). See [Data Lineage guide](https://github.com/dataform-co/dataform/blob/main/docs/lineage.md). |
-| `defaultLakehouseConfig` | `object` | — | Project-level defaults for 4-part Lakehouse targets (`catalog`, `namespace`). |
+| `defaultLakehouseConfig` | `object` | — | Project-level defaults for 4-part Lakehouse targets (`catalog`, `namespace`). See [BigQuery Lakehouse guide](https://github.com/dataform-co/dataform/blob/main/docs/lakehouse.md). |
 <!-- END GENERATED: workflow-settings -->
 
 ---
