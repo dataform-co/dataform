@@ -483,18 +483,20 @@ message ActionConfig {
   }
 
   enum OnSchemaChange {
-    // New columns are ignored. Fails if columns are deleted or renamed.
+    // New columns are ignored. Fails if columns are deleted.
     // _Default value_.
     IGNORE = 0;
-    // Fails if the query would result in a new column(s) being added, deleted,
-    // or renamed.
+    // Fails if the query would result in column being added or deleted.
     FAIL = 1;
     // New columns will be added to the target table. Fails if columns are
-    // deleted or renamed.
+    // deleted.
     EXTEND = 2;
-    // Does not block any new column(s) from being added, deleted or renamed.
+    // Columns can be added and deleted. 
+    // Dataform does not support renaming columns, so changing a name will 
+    // delete the column and create a new one, dropping all data from the old
+    // column.
     // Partitioned or clustered columns and columns of the unique key cannot be
-    // deleted or renamed.
+    // deleted.
     SYNCHRONIZE = 3;
   }
 
