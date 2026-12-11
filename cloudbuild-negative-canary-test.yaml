@@ -1,0 +1,12 @@
+steps:
+  - name: "gcr.io/cloud-builders/gcloud"
+    script: |
+      #!/usr/bin/env bash
+      ./scripts/run_negative_canary_test tools/canary/negative/failed_import
+  - name: "gcr.io/cloud-builders/gcloud"
+    script: |
+      #!/usr/bin/env bash
+      ./scripts/run_negative_canary_test tools/canary/negative/clear_assertions
+options:
+  automapSubstitutions: true
+timeout: 600s
