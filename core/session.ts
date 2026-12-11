@@ -1,4 +1,4 @@
-import { default as TarjanGraphConstructor, Graph as TarjanGraph } from "tarjan-graph";
+import TarjanGraph from "tarjan-graph";
 
 import {
   encode64,
@@ -11,6 +11,11 @@ import { AContextable, Assertion, AssertionContext } from "df/core/actions/asser
 import { DataPreparation, DataPreparationContext } from "df/core/actions/data_preparation";
 import { Declaration } from "df/core/actions/declaration";
 import { IncrementalTable } from "df/core/actions/incremental_table";
+import {
+  projectUsesLakehouse,
+  validateLakehouseDeclarations,
+  validateLakehouseDefaultDatasets,
+} from "df/core/actions/lakehouse";
 import { Notebook } from "df/core/actions/notebook";
 import { Operation, OperationContext } from "df/core/actions/operation";
 import { PropertyGraph } from "df/core/actions/property_graph";
@@ -625,6 +630,21 @@ export class Session {
 
     this.checkPropertyGraphTargetsHaveDataset(compiledGraph.propertyGraphs);
 
+    if (projectUsesLakehouse(this)) {
+      validateLakehouseDefaultDatasets(this);
+      validateLakehouseDeclarations(
+        this,
+        this.actions
+          .filter((action): action is Declaration => action instanceof Declaration)
+          .map((declaration) => ({
+            configuredDataset: declaration.getConfiguredDataset(),
+            fileName: declaration.getErrorFileName(),
+            target: declaration.getTarget(),
+            isLakehouse: declaration.isLakehouse(),
+          })),
+      );
+    }
+
     this.fullyQualifyDependencies(
       [].concat(
         compiledGraph.tables,
@@ -910,8 +930,7 @@ export class Session {
       actions.map((action) => [targetStringifier.stringify(action.target), action]),
     );
 
-    // Type exports for tarjan-graph are unfortunately wrong, so we have to do this minor hack.
-    const tarjanGraph: TarjanGraph = new (TarjanGraphConstructor as any)();
+    const tarjanGraph = new TarjanGraph();
     actions.forEach((action) => {
       // Declarations cannot have dependencies.
       const cleanedDependencies = (

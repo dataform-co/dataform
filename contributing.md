@@ -309,8 +309,9 @@ the `dataform.cmd` launcher), which also works on Linux and macOS.
 
 ### Windows CI on GitHub Actions
 
-All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)` and
-`CLI smoke tests (Windows, Node 24)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
+All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)`,
+`CLI smoke tests (Windows, Node 24)`, and
+`CLI smoke tests (Windows, Node 26)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
 as well as `CLI unsupported Node check (Linux, Node 20.18.3)` on `ubuntu-latest`.
 Each installs the CLI tarball built by the Linux job and runs the smoke tests under both PowerShell
 and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
