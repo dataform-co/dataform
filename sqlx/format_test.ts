@@ -361,6 +361,39 @@ post_operations {
     });
   });
 
+  suite("formatter with template literals", () => {
+    const cases: Array<{ name: string; input: string; expected: string }> = [
+      {
+        name: "multi-line template literal in a placeholder",
+        input: `SELECT\n  \${when(true,\n    \`\n    a\n    \`)}\n`,
+        expected: `SELECT\n  \${\n    when(true,\n      \`\n    a\n    \`)\n  }\n`,
+      },
+      {
+        name: "multi-line template literal in pre_operations",
+        input: `config { type: "incremental" }\n\npre_operations {\n  declare day_start date;\n  set day_start = (\n    \${when(incremental(),\n      \`\n      select cast('2024-01-01' as date) as day_start\n      \`)}\n  );\n}\n\nSELECT id FROM t\n`,
+        expected: `config {\n  type: "incremental"\n}\n\nSELECT\n  id\nFROM\n  t\n\npre_operations {\n  DECLARE\n    day_start date;\n  SET\n    day_start = (\n    \${\n      when(incremental(),\n        \`\n      select cast('2024-01-01' as date) as day_start\n      \`)\n    }\n    );\n}\n`,
+      },
+      {
+        name: "multi-line interpolation inside a template literal",
+        input: `SELECT\n  \${when(true,\n    \`x \${foo(\n      1)} y\n    z\n    \`)}\n`,
+        expected: `SELECT\n  \${\n    when(true,\n      \`x \${foo(\n      1)} y\n    z\n    \`)\n  }\n`,
+      },
+      {
+        name: "single-line template literal in a placeholder",
+        input: `SELECT\n  \${when(true, \`a\`)}\nFROM t\n`,
+        expected: `SELECT\n  \${when(true, \`a\`)}\nFROM\n  t\n`,
+      },
+    ];
+
+    for (const { name, input, expected } of cases) {
+      test(name, () => {
+        const formatted = format(input, "sqlx");
+        expect(formatted).equal(expected);
+        expect(format(formatted, "sqlx")).equal(formatted);
+      });
+    }
+  });
+
   suite("formatter todos", () => {
     test("formats template strings in a string", async () => {
       const fileContents = `
