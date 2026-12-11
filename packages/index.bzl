@@ -67,6 +67,7 @@ def pkg_bundle_dts(name, deps, externals, entry_point = ":index.d.ts", out = "bu
         name = name,
         srcs = deps + [
             entry_point,
+            "//:node_modules/@typescript/typescript6",
             "//:node_modules/rollup-plugin-dts",
             "//packages:rollup_dts_config",
         ],

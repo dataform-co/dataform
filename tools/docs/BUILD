@@ -18,7 +18,7 @@ ts_library(
     srcs = ["ts_extractor.ts"],
     deps = [
         "//:node_modules/@types/node",
-        "//:node_modules/typescript",
+        "//:node_modules/@typescript/typescript6",
         "//core",
     ],
 )
