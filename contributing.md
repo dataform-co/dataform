@@ -181,6 +181,23 @@ Once this file is provided, you can also run the canary test itself on your own 
 ./scripts/run_canary_test
 ```
 
+### Negative canary test
+
+Another script, running on each PR that touches relevant paths as well as periodically on `main`, checks that the canary test fails as expected when provided with a faulty Core bundle. The purpose is to guard against potential false negatives introduced by changes to the tests or the Cloud backend.
+
+The script reuses `./scripts/run_canary_test`, and thus requires the same configuration to run locally.
+
+To run the negative test, provide the path to a test case directory containing the Core bundle (`package.tar.gz`) and one of:
+
+- `expected_error.json`, with the expected compilation error, or
+- `version.txt`, with the expected Core version, if the bundle is expected to compile but return unexpected output.
+
+The existing test cases are described in [`tools/canary/negative/README.md`](tools/canary/negative/README.md). Example:
+
+```bash
+./scripts/run_negative_canary_test tools/canary/negative/failed_import
+```
+
 ### Building
 
 Building the CLI will build most of the required components.
@@ -292,8 +309,9 @@ the `dataform.cmd` launcher), which also works on Linux and macOS.
 
 ### Windows CI on GitHub Actions
 
-All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)` and
-`CLI smoke tests (Windows, Node 24)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
+All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)`,
+`CLI smoke tests (Windows, Node 24)`, and
+`CLI smoke tests (Windows, Node 26)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
 as well as `CLI unsupported Node check (Linux, Node 20.18.3)` on `ubuntu-latest`.
 Each installs the CLI tarball built by the Linux job and runs the smoke tests under both PowerShell
 and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
