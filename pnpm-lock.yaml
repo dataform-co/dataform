@@ -289,7 +289,7 @@ importers:
         specifier: ^0.5.10
         version: 0.5.10
       '@types/node':
-        specifier: 26.6.6
+        specifier: ^26.6.6
         version: 26.6.6
       '@types/readline-sync':
         specifier: ^1.4.8
