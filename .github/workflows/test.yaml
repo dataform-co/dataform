@@ -62,6 +62,9 @@ jobs:
       - name: Run vulnerable deps update script tests
         run: ./scripts/update_vulnerable_deps_test.py
 
+      - name: Run bot PR update script tests
+        run: ./scripts/update_bot_pr_test.py
+
   # Unit and integration tests run on Cloud Build (cloudbuild-test.yaml); this job only
   # builds the packages and the smoke test bundle that the Windows job needs.
   build-linux:

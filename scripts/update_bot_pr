@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Opens, updates or closes the PR of a bot workflow from its working tree.
+
+Used by the Security updates and Toolchain updates workflows after they have
+changed FILES in the checked-out repo. The PR comes from BRANCH of this repo and
+is opened by the repo's GitHub App, whose pushes and PRs (unlike the default
+GITHUB_TOKEN's) trigger the GitHub Actions workflows. The script:
+
+  - closes the App's open PR from BRANCH (and deletes the branch) when FILES
+    are unchanged, i.e. nothing is left to update;
+  - only refreshes the PR's description when the branch already has exactly
+    these changes;
+  - leaves a PR alone when it's approved at its head commit: the reviewer
+    approved these versions, and newer ones follow in a new PR after it's
+    merged. Only the latest review of each user with write access counts
+    (anyone can review a PR on a public repo), as in branch protection;
+  - otherwise commits FILES as the App's bot user, force-pushes BRANCH and
+    opens or updates the PR.
+
+Only an open PR from this repo opened by the App counts as its PR, not one from
+a fork with the same branch name or one opened by somebody else.
+
+Usage:
+  ./scripts/update_bot_pr --branch BRANCH --title TITLE --body-file FILE \
+      --close-comment TEXT [--label LABEL ...] FILE...
+
+Environment:
+  GH_TOKEN           Installation token of the GitHub App (contents and pull
+                     requests: write; required).
+  APP_SLUG           Slug of the GitHub App (required).
+  LABEL_TOKEN        Token to add the labels with (issues or pull requests:
+                     write); the App has no issues permission. Defaults to
+                     GH_TOKEN.
+  GITHUB_REPOSITORY  owner/repo (required).
+  GITHUB_REF_NAME    Base branch of a new PR (default main).
+"""
+
+import argparse
+import base64
+import json
+import os
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+
+API = "https://api.github.com"
+
+APPROVAL_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      latestOpinionatedReviews(first: 100) {
+        nodes { state authorCanPushToRepository commit { oid } }
+      }
+    }
+  }
+}
+"""
+
+
+# --- GitHub API ----------------------------------------------------------------
+
+def request(method, path, body=None, token=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method, headers={
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + (token or os.environ["GH_TOKEN"]),
+        "User-Agent": "update_bot_pr",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    with urllib.request.urlopen(req, timeout=60) as response:
+        payload = response.read()
+    return json.loads(payload) if payload else None
+
+
+def graphql(query, **variables):
+    result = request("POST", "/graphql", {"query": query, "variables": variables})
+    if result.get("errors"):
+        raise RuntimeError("; ".join(e.get("message", str(e)) for e in result["errors"]))
+    return result["data"]
+
+
+# --- Decisions (no side effects; tested) ---------------------------------------
+
+def bot_login(app_slug):
+    return app_slug + "[bot]"
+
+
+def find_own_pr(prs, repo, app_slug):
+    """Returns the number of the App's open PR from this repo, or None."""
+    for pr in prs:
+        if ((pr.get("head", {}).get("repo") or {}).get("full_name") == repo
+                and (pr.get("user") or {}).get("login") == bot_login(app_slug)):
+            return pr["number"]
+    return None
+
+
+def approved_at_head(pull_request):
+    """Returns the head SHA if a writer approved the PR at its head commit and no
+    writer requested changes, else None. pull_request is the GraphQL node."""
+    head = pull_request["headRefOid"]
+    reviews = [r for r in pull_request["latestOpinionatedReviews"]["nodes"]
+               if r.get("authorCanPushToRepository")]
+    if any(r["state"] == "CHANGES_REQUESTED" for r in reviews):
+        return None
+    if any(r["state"] == "APPROVED" and (r.get("commit") or {}).get("oid") == head
+           for r in reviews):
+        return head
+    return None
+
+
+def plan(has_changes, existing, branch_up_to_date, approved):
+    """Returns what to do: "nothing", "close", "describe", "keep" or "push"."""
+    if not has_changes:
+        return "close" if existing else "nothing"
+    if existing and branch_up_to_date:
+        return "describe"
+    if existing and approved:
+        return "keep"
+    return "push"
+
+
+# --- git -----------------------------------------------------------------------
+
+def git(*args, env=None, check=True):
+    return subprocess.run(["git"] + list(args), env=env, check=check)
+
+
+def files_changed(files, base=None):
+    """True if FILES differ from the index (or from base, e.g. FETCH_HEAD)."""
+    args = ["diff", "--quiet"] + ([base] if base else []) + ["--"] + files
+    return git(*args, check=False).returncode != 0
+
+
+def branch_has_changes(branch, files):
+    """True if BRANCH exists and its FILES equal the working tree's."""
+    if git("fetch", "-q", "origin", branch, check=False).returncode != 0:
+        return False
+    return not files_changed(files, "FETCH_HEAD")
+
+
+def auth_env(token):
+    """Environment for git with the token as an HTTP header (not in argv)."""
+    auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
+    print("::add-mask::" + auth)
+    env = dict(os.environ)
+    env.update({
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + auth,
+    })
+    return env
+
+
+def commit_and_push(branch, title, files, app_slug, token):
+    bot = bot_login(app_slug)
+    bot_id = request("GET", "/users/" + urllib.parse.quote(bot))["id"]
+    git("config", "user.name", bot)
+    git("config", "user.email", "%d+%s@users.noreply.github.com" % (bot_id, bot))
+    git("switch", "-c", branch)
+    git("commit", "-q", "-m", title, "--", *files)
+    git("push", "--force", "origin", "HEAD:refs/heads/" + branch, env=auth_env(token))
+
+
+# --- Main ----------------------------------------------------------------------
+
+def add_labels(repo, number, labels):
+    if labels:
+        request("POST", "/repos/%s/issues/%d/labels" % (repo, number), {"labels": labels},
+                token=os.environ.get("LABEL_TOKEN") or None)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--branch", required=True)
+    parser.add_argument("--title", required=True)
+    parser.add_argument("--body-file", required=True)
+    parser.add_argument("--close-comment", required=True)
+    parser.add_argument("--label", action="append", default=[], dest="labels")
+    parser.add_argument("files", nargs="+")
+    args = parser.parse_args(argv)
+
+    repo = os.environ["GITHUB_REPOSITORY"]
+    app_slug = os.environ["APP_SLUG"]
+    token = os.environ["GH_TOKEN"]
+    base = os.environ.get("GITHUB_REF_NAME") or "main"
+    owner, name = repo.split("/")
+    with open(args.body_file) as f:
+        body = f.read()
+
+    prs = request("GET", "/repos/%s/pulls?state=open&per_page=100&head=%s" % (
+        repo, urllib.parse.quote("%s:%s" % (owner, args.branch))))
+    existing = find_own_pr(prs, repo, app_slug)
+    has_changes = files_changed(args.files)
+    up_to_date = bool(existing and has_changes and branch_has_changes(args.branch, args.files))
+    approved = None
+    if existing and has_changes and not up_to_date:
+        data = graphql(APPROVAL_QUERY, owner=owner, name=name, number=existing)
+        approved = approved_at_head(data["repository"]["pullRequest"])
+
+    action = plan(has_changes, existing, up_to_date, approved)
+    if action == "nothing":
+        print("No updates.")
+    elif action == "close":
+        print("No updates; closing #%d." % existing)
+        request("POST", "/repos/%s/issues/%d/comments" % (repo, existing),
+                {"body": args.close_comment})
+        request("PATCH", "/repos/%s/pulls/%d" % (repo, existing), {"state": "closed"})
+        request("DELETE", "/repos/%s/git/refs/heads/%s" % (repo, args.branch))
+    elif action == "describe":
+        print("#%d is up to date; only updating its description." % existing)
+        request("PATCH", "/repos/%s/pulls/%d" % (repo, existing), {"body": body})
+        add_labels(repo, existing, args.labels)
+    elif action == "keep":
+        print("#%d is approved at %s; not updating it until it's merged." % (existing, approved))
+    else:
+        commit_and_push(args.branch, args.title, args.files, app_slug, token)
+        if existing:
+            print("Updated #%d." % existing)
+            request("PATCH", "/repos/%s/pulls/%d" % (repo, existing),
+                    {"title": args.title, "body": body})
+            number = existing
+        else:
+            number = request("POST", "/repos/%s/pulls" % repo, {
+                "title": args.title, "body": body, "head": args.branch, "base": base})["number"]
+            print("Opened #%d." % number)
+        add_labels(repo, number, args.labels)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
