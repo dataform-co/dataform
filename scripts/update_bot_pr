@@ -64,12 +64,15 @@ query($owner: String!, $name: String!, $number: Int!) {
 
 def request(method, path, body=None, token=None):
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(API + path, data=data, method=method, headers={
+    headers = {
         "Accept": "application/vnd.github+json",
         "Authorization": "Bearer " + (token or os.environ["GH_TOKEN"]),
         "User-Agent": "update_bot_pr",
         "X-GitHub-Api-Version": "2022-11-28",
-    })
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(API + path, data=data, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=60) as response:
         payload = response.read()
     return json.loads(payload) if payload else None
@@ -129,9 +132,15 @@ def git(*args, env=None, check=True):
 
 
 def files_changed(files, base=None):
-    """True if FILES differ from the index (or from base, e.g. FETCH_HEAD)."""
+    """True if FILES differ from the index (or from base, e.g. FETCH_HEAD).
+
+    `git diff --quiet` exits with 1 when there are differences; any other
+    non-zero code is an error, not a change."""
     args = ["diff", "--quiet"] + ([base] if base else []) + ["--"] + files
-    return git(*args, check=False).returncode != 0
+    result = git(*args, check=False)
+    if result.returncode > 1:
+        result.check_returncode()
+    return result.returncode == 1
 
 
 def branch_has_changes(branch, files):
@@ -144,7 +153,9 @@ def branch_has_changes(branch, files):
 def auth_env(token):
     """Environment for git with the token as an HTTP header (not in argv)."""
     auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
-    print("::add-mask::" + auth)
+    # Flushed right away: stdout is block-buffered when piped, and the runner
+    # must register the mask before git prints anything.
+    print("::add-mask::" + auth, flush=True)
     env = dict(os.environ)
     env.update({
         "GIT_CONFIG_COUNT": "1",
@@ -208,7 +219,8 @@ def main(argv=None):
         request("POST", "/repos/%s/issues/%d/comments" % (repo, existing),
                 {"body": args.close_comment})
         request("PATCH", "/repos/%s/pulls/%d" % (repo, existing), {"state": "closed"})
-        request("DELETE", "/repos/%s/git/refs/heads/%s" % (repo, args.branch))
+        request("DELETE", "/repos/%s/git/refs/heads/%s" % (
+            repo, urllib.parse.quote(args.branch, safe="/")))
     elif action == "describe":
         print("#%d is up to date; only updating its description." % existing)
         request("PATCH", "/repos/%s/pulls/%d" % (repo, existing), {"body": body})

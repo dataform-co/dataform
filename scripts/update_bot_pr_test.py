@@ -4,6 +4,7 @@
 Usage: ./scripts/update_bot_pr_test.py
 """
 
+import base64
 import importlib.machinery
 import importlib.util
 import os
@@ -107,13 +108,34 @@ class AuthEnvTest(unittest.TestCase):
 
     def test_token_in_header_not_argv(self):
         with mock.patch("builtins.print") as printed:
-            env = tool.auth_env("secret")
+            env = tool.auth_env("test-token")
         self.assertEqual(env["GIT_CONFIG_COUNT"], "1")
         self.assertEqual(env["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
-        # base64("x-access-token:secret")
-        self.assertEqual(env["GIT_CONFIG_VALUE_0"],
-                         "AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46c2VjcmV0")
-        printed.assert_called_once_with("::add-mask::eC1hY2Nlc3MtdG9rZW46c2VjcmV0")
+        scheme, encoded = env["GIT_CONFIG_VALUE_0"].rsplit(" ", 1)
+        self.assertEqual(scheme, "AUTHORIZATION: basic")
+        self.assertEqual(base64.b64decode(encoded).decode(), "x-access-token:test-token")
+        # Masked, and flushed before git can print anything.
+        printed.assert_called_once_with("::add-mask::" + encoded, flush=True)
+
+
+class RequestTest(unittest.TestCase):
+
+    def sent(self, body):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b""
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(tool.urllib.request, "urlopen",
+                                  return_value=response) as urlopen:
+            tool.request("POST" if body is not None else "GET", "/x", body)
+        return urlopen.call_args[0][0]
+
+    def test_json_body_has_content_type(self):
+        req = self.sent({"a": 1})
+        self.assertEqual(req.get_header("Content-type"), "application/json")
+        self.assertEqual(req.data, b'{"a": 1}')
+
+    def test_no_body_no_content_type(self):
+        self.assertIsNone(self.sent(None).get_header("Content-type"))
 
 
 class MainTest(unittest.TestCase):
@@ -131,7 +153,7 @@ class MainTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.calls = []
 
-    def run_main(self, prs, changed, branch_same=False, reviews=(), labels=()):
+    def run_main(self, prs, changed, branch_same=False, reviews=(), labels=(), branch="deps/x"):
         def request(method, path, body=None, token=None):
             self.calls.append((method, path.split("?")[0], body, token))
             if method == "GET" and "/pulls" in path:
@@ -146,7 +168,7 @@ class MainTest(unittest.TestCase):
             self.calls.append(("GRAPHQL", variables["number"]))
             return {"repository": {"pullRequest": pull_request(*reviews)}}
 
-        argv = ["--branch", "deps/x", "--title", "Update x", "--body-file", self.body.name,
+        argv = ["--branch", branch, "--title", "Update x", "--body-file", self.body.name,
                 "--close-comment", "Nothing to update; closing."]
         for label in labels:
             argv += ["--label", label]
@@ -161,7 +183,7 @@ class MainTest(unittest.TestCase):
         self.pushed = push.called
         if push.called:
             self.assertEqual(push.call_args[0],
-                             ("deps/x", "Update x", ["a.json", "b.yaml"], SLUG, "app"))
+                             (branch, "Update x", ["a.json", "b.yaml"], SLUG, "app"))
         return [c for c in self.calls if c[0] != "GET"]
 
     def test_nothing_to_do(self):
@@ -177,6 +199,10 @@ class MainTest(unittest.TestCase):
             ("DELETE", "/repos/%s/git/refs/heads/deps/x" % REPO, None, None),
         ])
         self.assertFalse(self.pushed)
+
+    def test_branch_quoted_when_deleted(self):
+        calls = self.run_main([pr()], changed=False, branch="deps/a#b")
+        self.assertEqual(calls[-1][:2], ("DELETE", "/repos/%s/git/refs/heads/deps/a%%23b" % REPO))
 
     def test_does_not_close_fork_pr(self):
         self.assertEqual(self.run_main([pr(repo="someone/dataform")], changed=False), [])
@@ -266,6 +292,10 @@ class GitTest(unittest.TestCase):
         self.assertFalse(tool.files_changed(["a.json"]))
         self.write("a.json", "2")
         self.assertTrue(tool.files_changed(["a.json"]))
+
+    def test_git_error_is_not_a_change(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            tool.files_changed(["a.json"], "no-such-ref")
 
     def test_branch_missing(self):
         self.write("a.json", "2")
