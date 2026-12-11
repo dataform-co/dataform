@@ -491,6 +491,7 @@ The published `@dataform/core` package includes the canonical `.proto` definitio
 - [Dataform JavaScript `Session` Reference](https://github.com/dataform-co/dataform/blob/main/docs/reference/session.md)
 - [Dataform CLI Reference (`@dataform/cli`)](https://github.com/dataform-co/dataform/blob/main/cli/README.md)
 - [BigQuery Property Graphs Guide (`graph.yaml`)](https://github.com/dataform-co/dataform/blob/main/docs/property_graphs.md)
+- [BigQuery Lakehouse (4-Part Targets) Guide](https://github.com/dataform-co/dataform/blob/main/docs/lakehouse.md)
 - [Knowledge Catalog Data Lineage Guide](https://github.com/dataform-co/dataform/blob/main/docs/lineage.md)
 - [Stateless Installs Guide (`.dataformignore`)](https://github.com/dataform-co/dataform/blob/main/docs/stateless-install.md)
 - [GitHub Repository & Issue Tracker](https://github.com/dataform-co/dataform)
