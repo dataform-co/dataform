@@ -213,6 +213,10 @@ message ActionConfig {
     // General condition(s) which should hold true for all rows in the dataset.
     // If set, the resulting assertion will fail if any row violates any of
     // these condition(s).
+    //
+    // For a manual assertion that checks all conditions in one scan, and when
+    // that costs less, see
+    // [Assertion recipes](https://github.com/dataform-co/dataform/blob/main/docs/assertion-recipes.md#check-several-row-conditions-in-one-scan).
     repeated string row_conditions = 4;
 
     // Optional. The dataset (schema) in which to create the resulting
