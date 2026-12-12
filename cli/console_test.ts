@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import Long from "long";
 
+import { DELETE_TABLE_TASK_TYPE } from "df/cli/api/commands/target_type";
 import {
   compiledGraphOutputType,
   dotRepresentation,
@@ -34,6 +35,13 @@ suite("printExecutionGraph", () => {
         },
         {
           type: "table",
+          tableType: "view",
+          materialized: true,
+          target: { database: "proj", schema: "ds", name: "view_to_mv" },
+          tasks: [{ type: "statement", statement: "SELECT 1" }],
+        },
+        {
+          type: "table",
           tableType: "incremental",
           target: { database: "proj", schema: "ds", name: "missing_table" },
           tasks: [],
@@ -56,6 +64,11 @@ suite("printExecutionGraph", () => {
             type: dataform.TableMetadata.Type.TABLE,
             lastUpdatedMillis: timestampMillis,
           },
+          {
+            target: { database: "proj", schema: "ds", name: "view_to_mv" },
+            type: dataform.TableMetadata.Type.VIEW,
+            lastUpdatedMillis: timestampMillis,
+          },
         ],
       },
     });
@@ -75,9 +88,10 @@ suite("printExecutionGraph", () => {
     const plainOutput = chunks.join("").replace(/\x1b\[[0-9;]*m/g, "");
     expect(plainOutput).equals(
       [
-        "3 dataset(s):",
+        "4 dataset(s):",
         "  ds.existing_table [table] (last modified: 2026-11-04 14:08:23 UTC)",
         "  ds.type_changed_to_view [view] (type: table -> view, last modified: 2026-11-04 14:08:23 UTC)",
+        "  ds.view_to_mv [view] (type: view -> materialized view, last modified: 2026-11-04 14:08:23 UTC)",
         "  ds.missing_table [incremental] [disabled] (does not exist)",
         "1 assertion(s):",
         "  ds.my_assertion",
@@ -130,6 +144,106 @@ suite("printExecutionGraph", () => {
       [
         "1 dataset(s):",
         "  cat.ns.lh_orders [incremental] (last modified: 2026-11-04 14:08:23 UTC)",
+        "",
+      ].join("\n"),
+    );
+  });
+});
+
+suite("printExecutedAction", () => {
+  function captureOutput(fn: () => void) {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const origOut = process.stdout.write.bind(process.stdout);
+    const origErr = process.stderr.write.bind(process.stderr);
+    (process.stdout as any).write = (chunk: string) => {
+      stdout.push(String(chunk));
+      return true;
+    };
+    (process.stderr as any).write = (chunk: string) => {
+      stderr.push(String(chunk));
+      return true;
+    };
+    try {
+      fn();
+    } finally {
+      process.stdout.write = origOut;
+      process.stderr.write = origErr;
+    }
+    const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+    return { stdout: stripAnsi(stdout.join("")), stderr: stripAnsi(stderr.join("")) };
+  }
+
+  test("logs delete_table step beneath successful table creation", () => {
+    const executionAction = dataform.ExecutionAction.create({
+      type: "table",
+      tableType: "table",
+      target: { database: "proj", schema: "ds", name: "orders" },
+      tasks: [
+        { type: "statement", statement: "create or replace table `proj.ds.orders` as select 1" },
+      ],
+    });
+    const executedAction = dataform.ActionResult.create({
+      target: executionAction.target,
+      status: dataform.ActionResult.ExecutionStatus.SUCCESSFUL,
+      tasks: [
+        {
+          type: DELETE_TABLE_TASK_TYPE,
+          status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+          message: "Deleted existing materialized view proj.ds.orders to create table.",
+        },
+        {
+          status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+          compiledSql: executionAction.tasks[0].statement,
+        },
+      ],
+    });
+
+    const { stdout } = captureOutput(() =>
+      printExecutedAction(executedAction, executionAction, false),
+    );
+    expect(stdout).equals(
+      [
+        "Table created:  ds.orders [table]",
+        "  Deleted existing materialized view proj.ds.orders to create table.",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("logs would-delete step in dry-run output", () => {
+    const executionAction = dataform.ExecutionAction.create({
+      type: "table",
+      tableType: "table",
+      target: { database: "proj", schema: "ds", name: "orders" },
+      tasks: [
+        { type: "statement", statement: "create or replace table `proj.ds.orders` as select 1" },
+      ],
+    });
+    const executedAction = dataform.ActionResult.create({
+      target: executionAction.target,
+      status: dataform.ActionResult.ExecutionStatus.SUCCESSFUL,
+      tasks: [
+        {
+          type: DELETE_TABLE_TASK_TYPE,
+          status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+          message:
+            "Would delete existing materialized view proj.ds.orders to create table (dry run: nothing was deleted).",
+        },
+        {
+          status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+          compiledSql: executionAction.tasks[0].statement,
+        },
+      ],
+    });
+
+    const { stdout } = captureOutput(() =>
+      printExecutedAction(executedAction, executionAction, true),
+    );
+    expect(stdout).equals(
+      [
+        "Table dry run success:  ds.orders [table]",
+        "  Would delete existing materialized view proj.ds.orders to create table (dry run: nothing was deleted).",
         "",
       ].join("\n"),
     );

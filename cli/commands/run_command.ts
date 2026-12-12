@@ -54,7 +54,7 @@ const LINEAGE_DRAIN_TIMEOUT_MS = 15_000;
 function getExistingNonViewTargets(executionGraph: dataform.IExecutionGraph): Set<string> {
   return new Set(
     (executionGraph.warehouseState?.tables ?? [])
-      .filter((table) => table.target && table.type !== dataform.TableMetadata.Type.VIEW)
+      .filter((table) => table.target && table.type === dataform.TableMetadata.Type.TABLE)
       .map((table) => targetIdentityKey(table.target!)),
   );
 }

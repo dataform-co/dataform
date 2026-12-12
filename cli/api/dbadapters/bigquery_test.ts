@@ -3,7 +3,7 @@ import { expect } from "chai";
 import { EventEmitter } from "events";
 import { Impersonated } from "google-auth-library";
 import Long from "long";
-import { anything, instance, mock, when } from "ts-mockito";
+import { anything, deepEqual, instance, mock, verify, when } from "ts-mockito";
 
 import { ICatalogClient, KnowledgeCatalogMetadataWriter } from "df/cli/api/catalog/metadata_writer";
 import { IUpdateEntryRequest, OVERVIEW_ASPECT_KEY } from "df/cli/api/catalog/request_builder";
@@ -15,6 +15,7 @@ import {
   createImpersonatedClient,
   DeferredAuthClient,
   getBigQueryClientOptions,
+  mapBigQueryTableType,
 } from "df/cli/api/dbadapters/bigquery";
 import { FakeSourceClient } from "df/cli/api/testing/fake_source_client";
 import { prettyJsonStringify } from "df/cli/api/utils";
@@ -1609,5 +1610,159 @@ suite("BigQueryDbAdapter", () => {
       name: "standard_table",
     });
     expect(deletedWithIgnoreNotFound).to.equal(true);
+  });
+
+  suite("table type mapping and deleteTable", () => {
+    const typeCases: Array<[string | undefined, dataform.TableMetadata.Type]> = [
+      ["TABLE", dataform.TableMetadata.Type.TABLE],
+      ["VIEW", dataform.TableMetadata.Type.VIEW],
+      ["MATERIALIZED_VIEW", dataform.TableMetadata.Type.MATERIALIZED_VIEW],
+      ["EXTERNAL", dataform.TableMetadata.Type.EXTERNAL],
+      ["SNAPSHOT", dataform.TableMetadata.Type.SNAPSHOT],
+      ["FUTURE_BQ_TYPE", dataform.TableMetadata.Type.UNKNOWN],
+      ["", dataform.TableMetadata.Type.UNKNOWN],
+      [undefined, dataform.TableMetadata.Type.UNKNOWN],
+    ];
+
+    for (const [rawType, expectedType] of typeCases) {
+      test(`mapBigQueryTableType(${JSON.stringify(rawType)}) -> ${dataform.TableMetadata.Type[expectedType]}`, () => {
+        expect(mapBigQueryTableType(rawType)).to.equal(expectedType);
+      });
+    }
+
+    for (const [rawType, expectedType] of [
+      ["TABLE", dataform.TableMetadata.Type.TABLE],
+      ["VIEW", dataform.TableMetadata.Type.VIEW],
+      ["MATERIALIZED_VIEW", dataform.TableMetadata.Type.MATERIALIZED_VIEW],
+      ["EXTERNAL", dataform.TableMetadata.Type.EXTERNAL],
+      ["SNAPSHOT", dataform.TableMetadata.Type.SNAPSHOT],
+      ["FUTURE_BQ_TYPE", dataform.TableMetadata.Type.UNKNOWN],
+    ] as const) {
+      test(`table() maps BigQuery type ${rawType} and stores rawType`, async () => {
+        const mockBigQuery = mock<any>();
+        const mockDataset = mock<Dataset>();
+        const mockTable = mock<Table>();
+        const target = { database: "project1", schema: "schema1", name: "obj1" };
+
+        when(mockBigQuery.dataset("schema1")).thenReturn(instance(mockDataset));
+        when(mockDataset.table("obj1")).thenReturn(instance(mockTable));
+        when(mockTable.getMetadata()).thenResolve([
+          {
+            type: rawType,
+            tableReference: {
+              projectId: target.database,
+              datasetId: target.schema,
+              tableId: target.name,
+            },
+            schema: { fields: [{ name: "id", type: "INTEGER" }] },
+            lastModifiedTime: "123456789",
+          },
+        ] as any);
+
+        const adapter = new BigQueryDbAdapter(
+          dataform.BigQuery.create({ projectId: "project1", location: "US" }),
+          { clientProvider: () => instance(mockBigQuery) },
+        );
+
+        const result = await adapter.table(target);
+        expect(result.type).to.equal(expectedType);
+        expect(result.bigquery?.rawType).to.equal(rawType);
+      });
+    }
+
+    test("table() handles missing schema and missing lastModifiedTime", async () => {
+      const mockBigQuery = mock<any>();
+      const mockDataset = mock<Dataset>();
+      const mockTable = mock<Table>();
+      const target = { database: "project1", schema: "schema1", name: "schemaless_obj" };
+
+      when(mockBigQuery.dataset("schema1")).thenReturn(instance(mockDataset));
+      when(mockDataset.table("schemaless_obj")).thenReturn(instance(mockTable));
+      when(mockTable.getMetadata()).thenResolve([
+        {
+          type: "EXTERNAL",
+          tableReference: {
+            projectId: target.database,
+            datasetId: target.schema,
+            tableId: target.name,
+          },
+        },
+      ] as any);
+
+      const adapter = new BigQueryDbAdapter(
+        dataform.BigQuery.create({ projectId: "project1", location: "US" }),
+        { clientProvider: () => instance(mockBigQuery) },
+      );
+
+      const result = await adapter.table(target);
+      expect(result.type).to.equal(dataform.TableMetadata.Type.EXTERNAL);
+      expect(result.bigquery?.rawType).to.equal("EXTERNAL");
+      expect(result.fields).to.deep.equal([]);
+    });
+
+    test("table() returns null when BigQuery reports notFound", async () => {
+      const mockBigQuery = mock<any>();
+      const mockDataset = mock<Dataset>();
+      const mockTable = mock<Table>();
+      const target = { database: "project1", schema: "schema1", name: "missing" };
+
+      when(mockBigQuery.dataset("schema1")).thenReturn(instance(mockDataset));
+      when(mockDataset.table("missing")).thenReturn(instance(mockTable));
+      when(mockTable.getMetadata()).thenReject({
+        errors: [{ reason: "notFound", message: "Not found" }],
+      } as any);
+
+      const adapter = new BigQueryDbAdapter(
+        dataform.BigQuery.create({ projectId: "project1", location: "US" }),
+        { clientProvider: () => instance(mockBigQuery) },
+      );
+
+      expect(await adapter.table(target)).to.equal(null);
+    });
+
+    test("deleteTable() calls BigQuery table.delete with ignoreNotFound", async () => {
+      const mockBigQuery = mock<any>();
+      const mockDataset = mock<Dataset>();
+      const mockTable = mock<Table>();
+      const target = { database: "project1", schema: "schema1", name: "obj1" };
+
+      when(mockBigQuery.dataset("schema1")).thenReturn(instance(mockDataset));
+      when(mockDataset.table("obj1")).thenReturn(instance(mockTable));
+      when(mockTable.delete(anything())).thenResolve([{}] as any);
+
+      const adapter = new BigQueryDbAdapter(
+        dataform.BigQuery.create({ projectId: "project1", location: "US" }),
+        { clientProvider: () => instance(mockBigQuery) },
+      );
+
+      await adapter.deleteTable(target);
+      verify(mockTable.delete(deepEqual({ ignoreNotFound: true }))).once();
+    });
+
+    test("deleteTable() propagates BigQuery errors", async () => {
+      const mockBigQuery = mock<any>();
+      const mockDataset = mock<Dataset>();
+      const mockTable = mock<Table>();
+      const target = { database: "project1", schema: "schema1", name: "obj1" };
+
+      when(mockBigQuery.dataset("schema1")).thenReturn(instance(mockDataset));
+      when(mockDataset.table("obj1")).thenReturn(instance(mockTable));
+      when(mockTable.delete(anything())).thenReject(
+        new Error("Access Denied: bigquery.tables.delete"),
+      );
+
+      const adapter = new BigQueryDbAdapter(
+        dataform.BigQuery.create({ projectId: "project1", location: "US" }),
+        { clientProvider: () => instance(mockBigQuery) },
+      );
+
+      let caught: Error | undefined;
+      try {
+        await adapter.deleteTable(target);
+      } catch (e) {
+        caught = e as Error;
+      }
+      expect(caught?.message).to.include("Access Denied");
+    });
   });
 });

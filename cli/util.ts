@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import untildify from "untildify";
 
+import { isReplaceableTableType } from "df/cli/api/commands/target_type";
 import { setsDatasetId } from "df/cli/api/utils/query_transforms";
 import { interactiveQuestion, print, printError, printSuccess, printWarning } from "df/cli/console";
 import { targetAsReadableString } from "df/core/targets";
@@ -55,23 +56,40 @@ export function formatBytesInHumanReadableFormat(bytes: number): string {
   return `${value} ${units[i]}`;
 }
 
+function warehouseStateTypeLabel(tableMetadata: dataform.ITableMetadata): string {
+  switch (tableMetadata.type) {
+    case dataform.TableMetadata.Type.TABLE:
+      return "table";
+    case dataform.TableMetadata.Type.VIEW:
+      return "view";
+    case dataform.TableMetadata.Type.MATERIALIZED_VIEW:
+      return "materialized view";
+    case dataform.TableMetadata.Type.EXTERNAL:
+      return "external";
+    case dataform.TableMetadata.Type.SNAPSHOT:
+      return "snapshot";
+    default:
+      return tableMetadata.bigquery?.rawType?.toLowerCase() || "unknown";
+  }
+}
+
 export function formatDatasetWarehouseState(
   datasetType: string,
   tableMetadata?: dataform.ITableMetadata,
+  materialized?: boolean,
 ): string {
   if (!tableMetadata) {
     return "(does not exist)";
   }
   const details: string[] = [];
-  const oldBaseType =
-    tableMetadata.type === dataform.TableMetadata.Type.VIEW
-      ? "view"
-      : tableMetadata.type === dataform.TableMetadata.Type.TABLE
-        ? "table"
-        : undefined;
-  const newBaseType = datasetType === "view" ? "view" : "table";
-  if (oldBaseType && oldBaseType !== newBaseType) {
-    details.push(`type: ${oldBaseType} -> ${newBaseType}`);
+  const existingType = tableMetadata.type ?? dataform.TableMetadata.Type.UNKNOWN;
+  const oldTypeLabel = warehouseStateTypeLabel(tableMetadata);
+  const newTypeLabel =
+    datasetType === "view" ? (materialized ? "materialized view" : "view") : "table";
+  if (!isReplaceableTableType(existingType)) {
+    details.push(`type: ${oldTypeLabel}, not replaceable`);
+  } else if (oldTypeLabel !== newTypeLabel) {
+    details.push(`type: ${oldTypeLabel} -> ${newTypeLabel}`);
   }
   const lastUpdatedMillis = tableMetadata.lastUpdatedMillis?.toNumber?.() ?? 0;
   if (lastUpdatedMillis !== 0) {

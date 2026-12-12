@@ -4,8 +4,10 @@ import { anyString, anything, capture, instance, mock, verify, when } from "ts-m
 
 import { Runner, test as runTests } from "df/cli/api";
 import { checkJobLabelLimit, resolveJobLabels } from "df/cli/api/commands/run";
+import { DELETE_TABLE_TASK_TYPE } from "df/cli/api/commands/target_type";
 import { IDbAdapter } from "df/cli/api/dbadapters";
 import { BigQueryDbAdapter } from "df/cli/api/dbadapters/bigquery";
+import { dryRunValidationQueryKey } from "df/cli/api/utils/dry_run_validation";
 import { wrapWithCreateSchemaIfNotExists } from "df/cli/api/utils/query_transforms";
 import { sleep, sleepUntil } from "df/common/promises";
 import { deepClone } from "df/common/protos";
@@ -993,6 +995,508 @@ suite("@dataform/api/run", () => {
     expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
     verify(mockedDbAdapter.setMetadata(anything(), anything())).once();
     verify(mockedDbAdapter.drainMetadataWrites()).once();
+  });
+
+  suite("target type reconciliation via BigQuery API", () => {
+    const baseProjectConfig: dataform.IProjectConfig = {
+      warehouse: "bigquery",
+      defaultDatabase: "proj",
+      defaultSchema: "ds",
+      defaultLocation: "US",
+    };
+
+    test("deletes conflicting object via API before running SQL and logs delete_table step", async () => {
+      const target = { database: "proj", schema: "ds", name: "model" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.model` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const callOrder: string[] = [];
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenCall(async () => {
+        callOrder.push("table");
+        return dataform.TableMetadata.create({
+          target,
+          type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+          bigquery: { rawType: "MATERIALIZED_VIEW" },
+        });
+      });
+      when(mockedDbAdapter.deleteTable(anything(), anything())).thenCall(async () => {
+        callOrder.push("deleteTable");
+      });
+      when(mockedDbAdapter.execute(anything(), anything())).thenCall(async () => {
+        callOrder.push("execute");
+        return { rows: [], metadata: {} };
+      });
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(callOrder).to.deep.equal(["table", "deleteTable", "execute"]);
+      expect(result.actions[0].tasks.length).to.equal(2);
+      expect(result.actions[0].tasks[0].type).to.equal(DELETE_TABLE_TASK_TYPE);
+      expect(result.actions[0].tasks[0].status).to.equal(
+        dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+      );
+      expect(result.actions[0].tasks[0].message).to.equal(
+        "Deleted existing materialized view proj.ds.model to create table.",
+      );
+      expect(result.actions[0].tasks[1].status).to.equal(
+        dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+      );
+      expect(result.actions[0].tasks[1].compiledSql).to.equal(
+        "create or replace table `proj.ds.model` as select 1",
+      );
+    });
+
+    test("does not delete when existing object has the same type (MV -> MV)", async () => {
+      const target = { database: "proj", schema: "ds", name: "my_mv" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "view",
+            materialized: true,
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace materialized view `proj.ds.my_mv` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({
+          target,
+          type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+          bigquery: { rawType: "MATERIALIZED_VIEW" },
+        }),
+      );
+      when(mockedDbAdapter.execute(anything(), anything())).thenResolve({ rows: [], metadata: {} });
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+      expect(result.actions[0].tasks.length).to.equal(1);
+    });
+
+    test("fails loudly without deleting or running SQL for unsupported existing types and skips dependents", async () => {
+      const target = { database: "proj", schema: "ds", name: "ext_model" };
+      const downstreamTarget = { database: "proj", schema: "ds", name: "downstream" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.ext_model` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+          {
+            type: "table",
+            tableType: "table",
+            target: downstreamTarget,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.downstream` as select 1",
+              },
+            ],
+            dependencyTargets: [target],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({
+          target,
+          type: dataform.TableMetadata.Type.EXTERNAL,
+          bigquery: { rawType: "EXTERNAL" },
+        }),
+      );
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.FAILED);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+      expect(result.actions[0].status).to.equal(dataform.ActionResult.ExecutionStatus.FAILED);
+      expect(result.actions[0].tasks.length).to.equal(1);
+      expect(result.actions[0].tasks[0].type).to.equal(undefined);
+      expect(result.actions[0].tasks[0].errorMessage).to.include("proj.ds.ext_model");
+      expect(result.actions[0].tasks[0].errorMessage).to.include("external table");
+      expect(result.actions[0].tasks[0].errorMessage).to.include("Nothing was deleted.");
+      expect(result.actions[1].status).to.equal(dataform.ActionResult.ExecutionStatus.SKIPPED);
+    });
+
+    test("fails without deleting when AoT incremental plan became stale mid-run", async () => {
+      const target = { database: "proj", schema: "ds", name: "inc_model" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: {
+          tables: [
+            {
+              target,
+              type: dataform.TableMetadata.Type.TABLE,
+            },
+          ],
+        },
+        actions: [
+          {
+            type: "table",
+            tableType: "incremental",
+            target,
+            tasks: [{ type: "statement", statement: "insert into `proj.ds.inc_model` select 1" }],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      // Object changed from TABLE (at build time) to VIEW (at execution time).
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({
+          target,
+          type: dataform.TableMetadata.Type.VIEW,
+          bigquery: { rawType: "VIEW" },
+        }),
+      );
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.FAILED);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+      expect(result.actions[0].tasks[0].errorMessage).to.include("out of date");
+      expect(result.actions[0].tasks[0].errorMessage).to.include("Nothing was deleted.");
+    });
+
+    test("dry-run never deletes, logs would-delete step, and validates via validation query keeping DDL in compiledSql", async () => {
+      const target = { database: "proj", schema: "ds", name: "model" };
+      const ddl = "create or replace table `proj.ds.model` as select 1 as a";
+      const validationSql = "select 1 as a";
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [{ type: "statement", statement: ddl }],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const executedQueries: string[] = [];
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({
+          target,
+          type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+          bigquery: { rawType: "MATERIALIZED_VIEW" },
+        }),
+      );
+      when(mockedDbAdapter.execute(anything(), anything())).thenCall(async (sql: string) => {
+        executedQueries.push(sql);
+        return {
+          rows: [],
+          metadata: {
+            bigquery: {
+              jobId: "dry-job-1",
+              totalBytesProcessed: Long.fromNumber(1024),
+              totalBytesBilled: Long.fromNumber(0),
+            },
+          },
+        };
+      });
+
+      const validationQueries = new Map([[dryRunValidationQueryKey(target), validationSql]]);
+      const result = await new Runner(instance(mockedDbAdapter), graph, {
+        bigquery: { dryRun: true },
+        dryRunValidationQueries: validationQueries,
+      })
+        .execute()
+        .result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+      expect(executedQueries).to.deep.equal([validationSql]);
+      expect(result.actions[0].tasks.length).to.equal(2);
+      expect(result.actions[0].tasks[0].type).to.equal(DELETE_TABLE_TASK_TYPE);
+      expect(result.actions[0].tasks[0].message).to.include(
+        "Would delete existing materialized view",
+      );
+      expect(result.actions[0].tasks[1].compiledSql).to.equal(ddl);
+      expect(result.actions[0].tasks[1].metadata?.bigquery?.jobId).to.equal("dry-job-1");
+    });
+
+    test("dry-run still fails loudly for unsupported existing types", async () => {
+      const target = { database: "proj", schema: "ds", name: "snap" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.snap` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({
+          target,
+          type: dataform.TableMetadata.Type.SNAPSHOT,
+          bigquery: { rawType: "SNAPSHOT" },
+        }),
+      );
+
+      const result = await new Runner(instance(mockedDbAdapter), graph, {
+        bigquery: { dryRun: true },
+      })
+        .execute()
+        .result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.FAILED);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+      expect(result.actions[0].tasks[0].errorMessage).to.include("table snapshot");
+    });
+
+    test("does not skip SQL task when resuming after delete_table step", async () => {
+      const target = { database: "proj", schema: "ds", name: "resumed_model" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.resumed_model` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      const runner = new Runner(instance(mockedDbAdapter), graph);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({
+          target,
+          type: dataform.TableMetadata.Type.VIEW,
+        }),
+      );
+      when(mockedDbAdapter.deleteTable(anything(), anything())).thenCall(async () => {
+        runner.stop();
+      });
+      when(mockedDbAdapter.execute(anything(), anything())).thenResolve({ rows: [], metadata: {} });
+
+      const stoppedResult = await runner.execute().result();
+      expect(stoppedResult.actions[0].tasks.length).to.equal(1);
+      expect(stoppedResult.actions[0].tasks[0].type).to.equal(DELETE_TABLE_TASK_TYPE);
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+
+      const resumedResult = await new Runner(instance(mockedDbAdapter), graph, {}, stoppedResult)
+        .execute()
+        .result();
+
+      expect(resumedResult.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).once();
+      verify(mockedDbAdapter.execute(anything(), anything())).once();
+      expect(resumedResult.actions[0].tasks.length).to.equal(2);
+    });
+
+    test("checks fresh table() before each action, not only initial warehouseState", async () => {
+      const opTarget = { database: "proj", schema: "ds", name: "create_view_op" };
+      const mvTarget = { database: "proj", schema: "ds", name: "target_mv" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "operation",
+            target: opTarget,
+            tasks: [
+              { type: "statement", statement: "create view `proj.ds.target_mv` as select 1" },
+            ],
+            dependencyTargets: [],
+          },
+          {
+            type: "table",
+            tableType: "view",
+            materialized: true,
+            target: mvTarget,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace materialized view `proj.ds.target_mv` as select 1",
+              },
+            ],
+            dependencyTargets: [opTarget],
+          },
+        ],
+      });
+
+      let viewCreated = false;
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.execute(anything(), anything())).thenCall(async (sql: string) => {
+        if (sql.startsWith("create view")) {
+          viewCreated = true;
+        }
+        return { rows: [], metadata: {} };
+      });
+      when(mockedDbAdapter.table(anything())).thenCall(async () =>
+        viewCreated
+          ? dataform.TableMetadata.create({
+              target: mvTarget,
+              type: dataform.TableMetadata.Type.VIEW,
+            })
+          : null,
+      );
+      when(mockedDbAdapter.deleteTable(anything(), anything())).thenResolve();
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      // Operation should not trigger table() check; MV action should see the view created mid-run and delete it.
+      verify(mockedDbAdapter.table(anything())).once();
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).once();
+    });
+
+    test("fails action without running SQL when deleteTable throws", async () => {
+      const target = { database: "proj", schema: "ds", name: "model" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.model` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({ target, type: dataform.TableMetadata.Type.VIEW }),
+      );
+      when(mockedDbAdapter.deleteTable(anything(), anything())).thenReject(
+        new Error("Access Denied: bigquery.tables.delete"),
+      );
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.FAILED);
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+      expect(result.actions[0].tasks.length).to.equal(1);
+      expect(result.actions[0].tasks[0].type).to.equal(DELETE_TABLE_TASK_TYPE);
+      expect(result.actions[0].tasks[0].status).to.equal(
+        dataform.TaskResult.ExecutionStatus.FAILED,
+      );
+      expect(result.actions[0].tasks[0].errorMessage).to.include("Access Denied");
+    });
+
+    test("fails action without deleting or running SQL when table() throws", async () => {
+      const target = { database: "proj", schema: "ds", name: "model" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.model` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenReject(
+        new Error("Access Denied: bigquery.tables.get"),
+      );
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.FAILED);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+      expect(result.actions[0].tasks.length).to.equal(1);
+      expect(result.actions[0].tasks[0].type).to.equal(undefined);
+      expect(result.actions[0].tasks[0].errorMessage).to.include("Access Denied");
+    });
   });
 });
 

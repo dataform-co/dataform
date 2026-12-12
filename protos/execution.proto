@@ -64,6 +64,9 @@ message ExecutionAction {
   // Lakehouse table needs the scratch dataset.
   OnSchemaChange on_schema_change = 14;
 
+  // Whether a `table_type == "view"` action creates a materialized view.
+  bool materialized = 15;
+
   reserved 1, 3, 7;
 }
 
@@ -140,6 +143,11 @@ message TaskResult {
   // runtime wrapper such as `CREATE SCHEMA IF NOT EXISTS`. Set for all tasks that reached
   // execution (missing for skipped tasks and failed JiT compilation).
   string compiled_sql = 5;
+  // Set for steps the runner performs through the warehouse API rather than SQL
+  // (currently only "delete_table"). Such results have no counterpart in ExecutionAction.tasks.
+  string type = 6;
+  // Human-readable summary of what a non-SQL step did, or would do in a dry run.
+  string message = 7;
 }
 
 message TestResult {

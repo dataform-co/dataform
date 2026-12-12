@@ -81,6 +81,7 @@ export class Builder {
       ...this.toPartialExecutionAction(table),
       type: "table",
       tableType: utils.tableTypeEnumToString(table.enumType),
+      ...(table.materialized ? { materialized: true } : {}),
       tasks: this.executionSql.createTableTasks(table, runConfig, tableMetadata),
       hermeticity: table.hermeticity || dataform.ActionHermeticity.HERMETIC,
       ...(table.onSchemaChange ? { onSchemaChange: table.onSchemaChange } : {}),
