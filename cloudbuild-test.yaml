@@ -23,9 +23,35 @@ steps:
   - name: gcr.io/bazel-public/bazel:9.3.3
     id: tests
     waitFor: ["verify-npm-from-ci-registry"]
+    env:
+      - "DEFER_TEST_FAILURE=true"
     script: |
       #!/usr/bin/env bash
       ./scripts/run_tests_on_cloudbuild
+  - name: "gcr.io/cloud-builders/gcloud"
+    id: report-failure
+    waitFor: ["tests"]
+    timeout: 120s
+    env:
+      - "BUILD_ID=$BUILD_ID"
+      - "COMMIT_SHA=$COMMIT_SHA"
+      - "PROJECT_ID=$PROJECT_ID"
+      - "LOCATION=$LOCATION"
+      - "BRANCH_NAME=$BRANCH_NAME"
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if ! python3 ./scripts/post_submit_failure_alerts.py \
+        --cloudbuild --dry-run; then
+        echo "WARNING: Alert reporting failed; preserving test status." >&2
+      fi
+  - name: gcr.io/bazel-public/bazel:9.3.3
+    id: restore-test-status
+    waitFor: ["report-failure"]
+    script: |
+      #!/usr/bin/env bash
+      ./scripts/restore_cloudbuild_test_status
 options:
   machineType: E2_HIGHCPU_8
 timeout: 3600s
