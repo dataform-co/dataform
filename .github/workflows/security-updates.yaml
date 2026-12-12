@@ -1,7 +1,7 @@
 name: Security updates
 
 # Updates npm dependencies affected by security advisories to the latest
-# compatible version (at least the fixed version) released at least 14 days ago
+# compatible version (at least the fixed version) released at least 21 days ago
 # (see scripts/update_vulnerable_deps) and opens or updates a PR from the
 # deps/security-updates branch. The branch is rewritten when the updates change,
 # so don't push changes to it. The run summary lists the updated packages and
@@ -51,7 +51,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Update vulnerable dependencies
         env:
