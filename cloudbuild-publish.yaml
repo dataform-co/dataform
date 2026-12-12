@@ -24,6 +24,7 @@ steps:
     script: |
       #!/usr/bin/env bash
       set -euo pipefail
+      ./scripts/merge_junit_xml bazel-testlogs test-results/junit.xml
       packages_to_delete=$(gcloud artifacts packages list \
         --project=dataform-open-source \
         --location=us \
@@ -47,6 +48,10 @@ artifacts:
       packagePath: './npm_packages/cli'
     - repository: 'https://us-npm.pkg.dev/dataform-open-source/dataform-npm-staging'
       packagePath: './npm_packages/core'
+  testResults:
+    bucketUri: 'gs://dataform-open-source-test-results/npm-test-results'
+    paths: ['test-results/junit.xml']
+    format: JUNIT
 options:
   machineType: E2_HIGHCPU_8
   requestedVerifyOption: VERIFIED
