@@ -372,8 +372,8 @@ export const LAKEHOUSE_NAMESPACE_PROMPT_QUESTION = "Enter the default Lakehouse 
 /**
  * Returns the table's type for its label in the DOT and Mermaid outputs. For graphs that only set
  * the string `type`, prune() normally converts it to `enumType`; but prune() only runs with
- * --output-actions or --output-tags, so this does the same conversion, on a copy so the caller's
- * graph is unchanged.
+ * --output-actions, --output-tags or --output-filter, so this does the same conversion, on a copy
+ * so the caller's graph is unchanged.
  */
 export function tableTypeLabel(table: dataform.ITable) {
   const normalized: dataform.ITable = { type: table.type, enumType: table.enumType };
