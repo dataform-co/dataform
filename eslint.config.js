@@ -8,7 +8,7 @@
 // from testing/resolver-patch.js).
 const Module = require('module');
 const TS6_PATCH_KEY = Symbol.for('dataform.eslintTs6Patch');
-if (!Module._resolveFilename[TS6_PATCH_KEY]) {
+if (!Module[TS6_PATCH_KEY]) {
   const originalResolveFilename = Module._resolveFilename;
   const patchedResolveFilename = function (request, parent, isMain, options) {
     if (request === 'typescript' || request.startsWith('typescript/')) {
@@ -16,11 +16,13 @@ if (!Module._resolveFilename[TS6_PATCH_KEY]) {
         request === 'typescript'
           ? '@typescript/typescript6'
           : '@typescript/typescript6/' + request.slice('typescript/'.length);
-      return originalResolveFilename.call(this, rewritten, module, false, options);
+      const nextOptions =
+        options && 'paths' in options ? { ...options, paths: undefined } : options;
+      return originalResolveFilename.call(this, rewritten, module, false, nextOptions);
     }
     return originalResolveFilename.call(this, request, parent, isMain, options);
   };
-  patchedResolveFilename[TS6_PATCH_KEY] = true;
+  Module[TS6_PATCH_KEY] = true;
   Module._resolveFilename = patchedResolveFilename;
 }
 

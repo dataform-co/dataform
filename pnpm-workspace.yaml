@@ -33,4 +33,4 @@ overrides:
 # while eslint.config.js redirects its TypeScript API imports to @typescript/typescript6.
 peerDependencyRules:
   allowedVersions:
-    "typescript": "7"
+    "typescript-eslint@8>typescript": "7"
