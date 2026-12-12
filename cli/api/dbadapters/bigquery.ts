@@ -81,6 +81,7 @@ export function getBigQueryClientOptions(
     // Unset proto string fields read as "", which BigQuery rejects as a job location. Pass
     // undefined instead so that BigQuery auto-selects the location.
     location: credentials.location || undefined,
+    universeDomain: credentials.universeDomain || undefined,
     ...getGoogleAuthOptions(credentials, authClient),
   };
 }
