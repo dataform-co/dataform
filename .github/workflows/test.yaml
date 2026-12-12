@@ -117,8 +117,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Minimum supported Node.js version and the current LTS (also used by the Bazel toolchain).
-        node-version: ["22.12.0", 24]
+        # Minimum supported Node.js version, previous LTS, and current Bazel toolchain major.
+        node-version: ["22.12.0", 24, 26]
     permissions:
       contents: read
     steps:
