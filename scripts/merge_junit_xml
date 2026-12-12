@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Merges Bazel JUnit XML test logs into a single <testsuites> report.
+
+Cloud Build's artifacts.testResults does not expand globs and the worker
+rejects symlinks resolving outside /workspace, so bazel-testlogs/**/test.xml
+cannot be listed directly. This script follows symlinks under bazel-testlogs,
+deduplicates resolved test.xml targets, merges all <testsuite> elements into one
+<testsuites> XML file, strips <system-out>/<system-err> elements, and asserts
+that at least one <testsuite> is present with zero failures, errors, or skips
+(Cloud Build marks any suite with skipped > 0 as INCOMPLETE).
+
+Usage: ./scripts/merge_junit_xml <bazel-testlogs-dir> <output-xml-path>
+"""
+
+import argparse
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+STRIPPED_TAGS = ("system-out", "system-err")
+
+
+class MergeError(ValueError):
+    """Raised when JUnit XML discovery, parsing, or validation fails."""
+
+
+def find_test_xml_files(root_dir):
+    """Returns sorted, deduplicated test.xml paths under root_dir, following symlinks."""
+    if not os.path.isdir(root_dir):
+        raise MergeError("Input directory does not exist: %s" % root_dir)
+
+    visited_dirs = set()
+    seen_files = set()
+    found = []
+
+    for dirpath, dirnames, filenames in os.walk(root_dir, followlinks=True):
+        dir_stat = os.stat(dirpath)
+        dir_key = (dir_stat.st_dev, dir_stat.st_ino)
+        if dir_key in visited_dirs:
+            dirnames[:] = []
+            continue
+        visited_dirs.add(dir_key)
+        dirnames.sort()
+
+        if "test.xml" in filenames:
+            candidate = os.path.join(dirpath, "test.xml")
+            try:
+                os.stat(candidate)
+            except OSError as err:
+                raise MergeError("Failed to read %s: %s" % (candidate, err)) from err
+            resolved = os.path.realpath(candidate)
+            if resolved not in seen_files:
+                seen_files.add(resolved)
+                found.append(candidate)
+
+    return sorted(found)
+
+
+def _strip_logs(element):
+    for child in list(element):
+        if child.tag in STRIPPED_TAGS:
+            element.remove(child)
+        else:
+            _strip_logs(child)
+
+
+def _parse_count(suite, attr, source):
+    raw = suite.attrib.get(attr)
+    if raw is None or raw == "":
+        return 0
+    try:
+        value = int(raw)
+    except ValueError as err:
+        raise MergeError(
+            "%s: testsuite %r has non-integer %s=%r"
+            % (source, suite.attrib.get("name", ""), attr, raw)
+        ) from err
+    if value < 0:
+        raise MergeError(
+            "%s: testsuite %r has negative %s=%d"
+            % (source, suite.attrib.get("name", ""), attr, value)
+        )
+    return value
+
+
+def _parse_time(suite, source):
+    raw = suite.attrib.get("time")
+    if raw is None or raw == "":
+        return 0.0
+    try:
+        return float(raw)
+    except ValueError as err:
+        raise MergeError(
+            "%s: testsuite %r has non-numeric time=%r"
+            % (source, suite.attrib.get("name", ""), raw)
+        ) from err
+
+
+def _extract_suites(path):
+    try:
+        tree = ET.parse(path)
+    except ET.ParseError as err:
+        raise MergeError("Invalid XML in %s: %s" % (path, err)) from err
+    except OSError as err:
+        raise MergeError("Failed to read %s: %s" % (path, err)) from err
+
+    root = tree.getroot()
+    if root.tag == "testsuites":
+        return root.findall("testsuite")
+    if root.tag == "testsuite":
+        return [root]
+    raise MergeError(
+        "%s: expected root element <testsuites> or <testsuite>, got <%s>"
+        % (path, root.tag)
+    )
+
+
+def _validate_suite(suite, source):
+    name = suite.attrib.get("name", "")
+    for attr in ("failures", "errors", "skipped"):
+        count = _parse_count(suite, attr, source)
+        if count > 0:
+            raise MergeError(
+                "%s: testsuite %r has %s=%d (expected 0)"
+                % (source, name, attr, count)
+            )
+    for testcase in suite.findall("testcase"):
+        tc_name = testcase.attrib.get("name", "")
+        for tag in ("failure", "error", "skipped"):
+            if testcase.find(tag) is not None:
+                raise MergeError(
+                    "%s: testsuite %r testcase %r contains <%s> (expected none)"
+                    % (source, name, tc_name, tag)
+                )
+
+
+def merge_junit_xml(root_dir, output_path):
+    """Merges all test.xml files under root_dir into output_path.
+
+    Returns a tuple of (file_count, suite_count, test_count).
+    """
+    xml_files = find_test_xml_files(root_dir)
+    if not xml_files:
+        raise MergeError("No test.xml files found under %s" % root_dir)
+
+    merged_root = ET.Element("testsuites")
+    suite_count = 0
+    total_tests = 0
+    total_time = 0.0
+
+    for path in xml_files:
+        for suite in _extract_suites(path):
+            _strip_logs(suite)
+            _validate_suite(suite, path)
+            tests_attr = suite.attrib.get("tests")
+            if tests_attr is None or tests_attr == "":
+                total_tests += len(suite.findall("testcase"))
+            else:
+                total_tests += _parse_count(suite, "tests", path)
+            total_time += _parse_time(suite, path)
+            merged_root.append(suite)
+            suite_count += 1
+
+    if suite_count < 1:
+        raise MergeError("No <testsuite> elements found under %s" % root_dir)
+
+    merged_root.set("tests", str(total_tests))
+    merged_root.set("failures", "0")
+    merged_root.set("errors", "0")
+    merged_root.set("skipped", "0")
+    merged_root.set("time", "%.3f" % total_time)
+
+    tree = ET.ElementTree(merged_root)
+    if hasattr(ET, "indent"):
+        ET.indent(tree, space="  ")
+
+    output_dir = os.path.dirname(output_path)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+    tree.write(output_path, encoding="utf-8", xml_declaration=True)
+    return len(xml_files), suite_count, total_tests
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Merge Bazel JUnit XML test.xml files into one <testsuites> report."
+    )
+    parser.add_argument("input_dir", help="Directory to scan (e.g. bazel-testlogs)")
+    parser.add_argument("output_path", help="Destination XML path (e.g. test-results/junit.xml)")
+    args = parser.parse_args(argv)
+
+    try:
+        file_count, suite_count, test_count = merge_junit_xml(
+            args.input_dir, args.output_path
+        )
+    except MergeError as err:
+        sys.exit("ERROR: %s" % err)
+
+    print(
+        "Merged %d test.xml file(s) (%d testsuite(s), %d test(s)) into %s."
+        % (file_count, suite_count, test_count, args.output_path)
+    )
+
+
+if __name__ == "__main__":
+    main()
