@@ -1,6 +1,31 @@
 /**
  * ESLint flat config for the Dataform repository.
  */
+// TypeScript 7.0 ships without the legacy JS Compiler API that typescript-eslint
+// still requires until native TS 7.1+ support lands. Redirect `typescript`
+// imports inside ESLint to Microsoft's `@typescript/typescript6` compatibility
+// package (resolved relative to this config file, with Bazel runfiles fallback
+// from testing/resolver-patch.js).
+const Module = require('module');
+const TS6_PATCH_KEY = Symbol.for('dataform.eslintTs6Patch');
+if (!Module[TS6_PATCH_KEY]) {
+  const originalResolveFilename = Module._resolveFilename;
+  const patchedResolveFilename = function (request, parent, isMain, options) {
+    if (request === 'typescript' || request.startsWith('typescript/')) {
+      const rewritten =
+        request === 'typescript'
+          ? '@typescript/typescript6'
+          : '@typescript/typescript6/' + request.slice('typescript/'.length);
+      const nextOptions =
+        options && 'paths' in options ? { ...options, paths: undefined } : options;
+      return originalResolveFilename.call(this, rewritten, module, false, nextOptions);
+    }
+    return originalResolveFilename.call(this, request, parent, isMain, options);
+  };
+  Module[TS6_PATCH_KEY] = true;
+  Module._resolveFilename = patchedResolveFilename;
+}
+
 const tseslint = require('typescript-eslint');
 const noNodeBuiltins = require('./eslint-rules/no-node-builtins');
 const orderedImports = require('./eslint-rules/ordered-imports');
