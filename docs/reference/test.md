@@ -51,6 +51,7 @@ This is where `input` and `expect` come from.
 
 * [dataset](#dataset)
 * [expect](#expect)
+* [ignoreRowOrder](#ignoreroworder)
 * [input](#input)
 * [jobLabels](#joblabels)
 
@@ -83,6 +84,27 @@ Sets the expected output of the query to being tested against.
 | Name               | Type                                  |
 | ------------------ | ------------------------------------- |
 | `contextableQuery` | `Contextable<IActionContext, string>` |
+
+**Returns:** `this`
+
+___
+
+### ignoreRowOrder
+
+▸ **ignoreRowOrder**(`ignoreRowOrder?`: `boolean`): `this`
+
+Compares rows regardless of their order, for a tested query without `ORDER BY`. Each distinct
+row must still appear the same number of times in both results. Only the Dataform CLI supports
+this so far, starting with the release that adds it. Earlier CLI releases and Dataform Cloud
+ignore it and compare rows by position, so upgrading `@dataform/core` alone isn't enough.
+
+In a SQLX file, set `ignoreRowOrder: true` in the config block.
+
+**Parameters:**
+
+| Name              | Type      |
+| ----------------- | --------- |
+| `ignoreRowOrder?` | `boolean` |
 
 **Returns:** `this`
 

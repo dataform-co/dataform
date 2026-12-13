@@ -376,6 +376,11 @@ message Test {
   repeated Target dependency_targets = 9;
 
   ActionDescriptor action_descriptor = 11;
+
+  // If true, the test runner compares the rows of the test query and the expected output query as
+  // a multiset: row order is ignored, but each distinct row must appear the same number of times.
+  // Only the Dataform CLI reads this field so far.
+  bool ignore_row_order = 12;
 }
 
 message Notebook {

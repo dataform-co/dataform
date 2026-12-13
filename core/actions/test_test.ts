@@ -1026,4 +1026,82 @@ test("js_defaults_test")
       },
     });
   });
+
+  suite("ignoreRowOrder", () => {
+    function compileProject(files: { [path: string]: string }) {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      const definitionsDir = path.join(projectDir, "definitions");
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(definitionsDir);
+      Object.entries(files).forEach(([filename, contents]) =>
+        fs.writeFileSync(path.join(definitionsDir, filename), contents),
+      );
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+      return {
+        errors: result.compile.compiledGraph.graphErrors.compilationErrors,
+        tests: new Map(result.compile.compiledGraph.tests.map((t) => [t.name, t])),
+      };
+    }
+
+    test(`sqlx config sets the field and leaves the queries unchanged`, () => {
+      const { errors, tests } = compileProject({
+        "action.sqlx": `
+config { type: "view" }
+SELECT 1 AS id`,
+        "on_test.sqlx": `
+config { type: "test", dataset: "action", ignoreRowOrder: true }
+SELECT 1 AS id`,
+        "off_test.sqlx": `
+config { type: "test", dataset: "action", ignoreRowOrder: false }
+SELECT 1 AS id`,
+        "unset_test.sqlx": `
+config { type: "test", dataset: "action" }
+SELECT 1 AS id`,
+      });
+
+      expect(errors).deep.equals([]);
+      expect(tests.get("on_test").ignoreRowOrder).equals(true);
+      expect(tests.get("off_test").ignoreRowOrder).equals(false);
+      expect(tests.get("unset_test").ignoreRowOrder).equals(false);
+      // The option doesn't change the compiled queries, so a test without it compiles as before.
+      for (const name of ["on_test", "off_test", "unset_test"]) {
+        expect(tests.get(name).testQuery).equals("\n\nSELECT 1 AS id");
+        expect(tests.get(name).expectedOutputQuery).equals("\n\nSELECT 1 AS id");
+      }
+      expect(asPlainObject(tests.get("unset_test"))).not.to.have.property("ignoreRowOrder");
+    });
+
+    test(`js api method sets and clears the field`, () => {
+      const { errors, tests } = compileProject({
+        "file.js": `
+publish("action", { type: "view" }).query("SELECT 1 AS id");
+test("on_test").dataset("action").ignoreRowOrder().expect("SELECT 1 AS id");
+test("off_test").dataset("action").ignoreRowOrder().ignoreRowOrder(false).expect("SELECT 1 AS id");`,
+      });
+
+      expect(errors).deep.equals([]);
+      expect(tests.get("on_test").ignoreRowOrder).equals(true);
+      expect(tests.get("off_test").ignoreRowOrder).equals(false);
+      expect(tests.get("on_test").testQuery).equals("SELECT 1 AS id");
+    });
+
+    test(`a non-boolean value is a compile error`, () => {
+      const { errors, tests } = compileProject({
+        "action.sqlx": `
+config { type: "view" }
+SELECT 1 AS id`,
+        "string_test.sqlx": `
+config { type: "test", dataset: "action", ignoreRowOrder: "true" }
+SELECT 1 AS id`,
+      });
+
+      expect(errors.map((e) => [e.fileName, e.message])).deep.equals([
+        ["definitions/string_test.sqlx", "ignoreRowOrder must be true or false."],
+      ]);
+      expect(tests.get("string_test").ignoreRowOrder).equals(false);
+    });
+  });
 });
