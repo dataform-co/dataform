@@ -363,8 +363,7 @@ SELECT 1
           \`
 
 SELECT 1
-\${__dataformSqlPlaceholder("when(incremental(), \\"WHERE 1=1\\")", (when(incremental(), "WHERE 1=1")
-))}\`
+\${__dataformSqlPlaceholder("when(incremental(), \\"WHERE 1=1\\")", (when(incremental(), "WHERE 1=1")))}\`
         ),
         postOps: (
           undefined
@@ -441,8 +440,7 @@ post_operations {
           \`
 
 SELECT 1
-\${__dataformSqlPlaceholder("when(incremental(), \\"WHERE 1=1\\")", (when(incremental(), "WHERE 1=1")
-))};
+\${__dataformSqlPlaceholder("when(incremental(), \\"WHERE 1=1\\")", (when(incremental(), "WHERE 1=1")))};
 
 \`
         ),

@@ -499,8 +499,11 @@ function escapeNode(node: string | SyntaxTreeNode) {
 
 /** Rewrites `${expression}` so that the generated code fails if the expression is undefined. */
 function checkedPlaceholder(node: SyntaxTreeNode) {
+  if (!node.isClosed()) {
+    // A placeholder without its closing brace is left as written, so that the generated code
+    // fails with a syntax error instead of being completed here.
+    return node.concatenate();
+  }
   const expression = node.concatenate().slice("${".length, "}".length * -1);
-  // The line break keeps a trailing `//` comment in the expression from commenting out the
-  // closing brackets.
-  return `\${${SQL_PLACEHOLDER_CHECK_NAME}(${JSON.stringify(expression.trim())}, (${expression}\n))}`;
+  return `\${${SQL_PLACEHOLDER_CHECK_NAME}(${JSON.stringify(expression.trim())}, (${expression}))}`;
 }

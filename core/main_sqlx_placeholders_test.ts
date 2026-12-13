@@ -13,10 +13,13 @@ import {
 suite("sqlx placeholders", ({ afterEach }) => {
   const tmpDirFixture = new TmpDirFixture(afterEach);
 
-  function compile(sqlx: string) {
+  function compile(sqlx: string, otherFiles: { [fileName: string]: string } = {}) {
     const projectDir = tmpDirFixture.createNewTmpDir();
     writeWorkflowSettingsFile(projectDir, WorkflowSettingsTemplates.bigquery);
     writeDefinitionFile(projectDir, "file.sqlx", sqlx);
+    Object.entries(otherFiles).forEach(([fileName, contents]) =>
+      writeDefinitionFile(projectDir, fileName, contents),
+    );
     return runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
   }
 
@@ -32,6 +35,10 @@ SELECT \${info.missing} AS a`,
 config { type: "table" }
 js { const info = { column: "a" }; }
 SELECT '\${info.missing}' AS a`,
+      "multiline string literal": `
+config { type: "table" }
+js { const info = { column: "a" }; }
+SELECT '''\${info.missing}''' AS a`,
       pre_operations: `
 config { type: "table" }
 js { const info = { column: "a" }; }
@@ -69,6 +76,64 @@ SELECT \${info.missing}`,
           undefinedPlaceholderMessage,
         ]);
         expect(compilationErrors[0].fileName).equals("definitions/file.sqlx");
+      });
+    });
+  });
+
+  test("that evaluate to undefined fail compilation in a test input", () => {
+    const compilationErrors = compile(
+      `
+config { type: "test", dataset: "dataset" }
+js { const info = { column: "a" }; }
+input "upstream" {
+  SELECT \${info.missing} AS a
+}
+SELECT 1 AS a`,
+      {
+        "upstream.sqlx": `config { type: "table" } SELECT 1 AS a`,
+        "dataset.sqlx": `config { type: "table" } SELECT a FROM \${ref("upstream")}`,
+      },
+    ).graphErrors.compilationErrors;
+
+    expect(compilationErrors.map((error) => error.message)).deep.equals([
+      undefinedPlaceholderMessage,
+    ]);
+  });
+
+  test("a comma expression is checked as a whole", () => {
+    const compiledGraph = compile(`
+config { type: "table" }
+js { const info = { column: "a" }; }
+SELECT \${1, info.column} AS a`);
+    expect(compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(compiledGraph.tables[0].query.trim()).equals("SELECT a AS a");
+
+    const compilationErrors = compile(`
+config { type: "table" }
+js { const info = { column: "a" }; }
+SELECT \${1, info.missing} AS a`).graphErrors.compilationErrors;
+    expect(compilationErrors.map((error) => error.message)).deep.equals([
+      "SQL placeholder ${1, info.missing} evaluated to undefined.",
+    ]);
+  });
+
+  suite("that are not closed fail compilation", () => {
+    const unclosedSql: { [name: string]: string } = {
+      "at the end of the file": "SELECT ${info.column\n",
+      "in a string literal": "SELECT '${info.column'",
+      "after a number": "SELECT ${12",
+      "with the closing brace in a comment": "SELECT ${info.column // }",
+      "with an object literal": "SELECT ${ { a: info.column }",
+    };
+
+    Object.entries(unclosedSql).forEach(([name, sql]) => {
+      test(name, () => {
+        const compiledGraph = compile(
+          `config { type: "table" }\njs { const info = { column: "a" }; }\n${sql}`,
+        );
+
+        expect(compiledGraph.graphErrors.compilationErrors.length).equals(1);
+        expect(compiledGraph.tables).deep.equals([]);
       });
     });
   });

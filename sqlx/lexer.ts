@@ -215,6 +215,7 @@ export class SyntaxTreeNode {
         currentNode = newCurrentNode;
       } else if (CLOSE_TOKEN_TYPES.has(token.type)) {
         currentNode.push(token.value);
+        currentNode.closed = true;
         nodeStack.pop();
         currentNode = nodeStack[nodeStack.length - 1];
       } else if (WHOLE_TOKEN_NODE_MAPPINGS.has(token.type)) {
@@ -232,10 +233,18 @@ export class SyntaxTreeNode {
     return typeof node !== "string";
   }
 
+  // Set when the lexer reaches the token that closes this node. A node that is opened but never
+  // closed, such as a `${` without a matching `}`, stays unclosed.
+  private closed = false;
+
   public constructor(
     public readonly type: SyntaxTreeNodeType,
     private allChildren: Array<string | SyntaxTreeNode> = [],
   ) {}
+
+  public isClosed() {
+    return this.closed;
+  }
 
   public children() {
     return this.allChildren.slice();
