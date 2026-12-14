@@ -3,10 +3,9 @@ import EventEmitter from "events";
 import { buildCatalogAspects } from "df/cli/api/catalog/request_builder";
 import { JitCompileChildProcess, JitCompiler } from "df/cli/api/commands/jit/compiler";
 import {
-  decideTargetCleanup,
   DELETE_TABLE_TASK_TYPE,
+  prepareTarget,
   targetTypeOf,
-  typeLabel,
 } from "df/cli/api/commands/target_type";
 import * as dbadapters from "df/cli/api/dbadapters";
 import {
@@ -628,11 +627,18 @@ export class Runner {
     }
 
     try {
-      const { ready, dryRunTypeConflict } = await this.prepareTarget(
+      const { ready, dryRunTypeConflict } = await prepareTarget({
         action,
         actionResult,
-        existingFromJit,
-      );
+        dbadapter: this.dbadapter,
+        bigqueryOptions: this.getBigQueryExecutionOptions(action),
+        dryRun: this.executionOptions.bigquery?.dryRun,
+        plannedType: this.plannedTypeIfSqlDependsOnIt(action),
+        existingMetadata: existingFromJit,
+        isStopped: () => this.stopped,
+        isCancelled: () => this.cancelled,
+        notifyListeners: () => this.notifyListeners(),
+      });
       if (!ready) {
         actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
       }
@@ -756,99 +762,6 @@ export class Runner {
       return undefined;
     }
     return this.warehouseStateByTarget.get(targetIdentityKey(action.target))?.type;
-  }
-
-  /**
-   * Checks the live BigQuery object type right before running a table/view/materialized-view
-   * action. Deletes replaceable conflicting objects via BigQuery API (or reports what would be
-   * deleted in `--dry-run`), and fails loudly for unsupported existing object types or stale
-   * incremental plans without deleting anything.
-   */
-  private async prepareTarget(
-    action: dataform.IExecutionAction,
-    actionResult: dataform.IActionResult,
-    existingFromJit?: dataform.ITableMetadata | null,
-  ): Promise<{ ready: boolean; dryRunTypeConflict: boolean }> {
-    const wanted = targetTypeOf(action);
-    // A resumed action has already been through this step.
-    if (wanted === undefined || actionResult.tasks.length > 0 || this.stopped || this.cancelled) {
-      return { ready: true, dryRunTypeConflict: false };
-    }
-    const timer = Timer.start();
-    const fail = (errorMessage: string) => {
-      actionResult.tasks.push({
-        status: dataform.TaskResult.ExecutionStatus.FAILED,
-        errorMessage,
-        timing: timer.end(),
-      });
-      return { ready: false, dryRunTypeConflict: false };
-    };
-
-    let existing: dataform.ITableMetadata | null | undefined;
-    try {
-      existing =
-        existingFromJit !== undefined ? existingFromJit : await this.dbadapter.table(action.target);
-    } catch (e) {
-      return fail(
-        `Could not check the existing object before running the action: ${e?.message || String(e)}`,
-      );
-    }
-
-    if (this.stopped || this.cancelled) {
-      return { ready: true, dryRunTypeConflict: false };
-    }
-
-    const decision = decideTargetCleanup({
-      target: action.target,
-      wanted,
-      existing,
-      plannedType: this.plannedTypeIfSqlDependsOnIt(action),
-    });
-    if (decision.kind === "proceed") {
-      return { ready: true, dryRunTypeConflict: false };
-    }
-    if (decision.kind === "fail") {
-      return fail(decision.message);
-    }
-
-    const targetName = targetAsReadableString(action.target);
-    const existingDesc = typeLabel(decision.existingType);
-    const wantedDesc = typeLabel(wanted);
-
-    if (this.executionOptions.bigquery?.dryRun) {
-      actionResult.tasks.push({
-        type: DELETE_TABLE_TASK_TYPE,
-        status: dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
-        timing: timer.end(),
-        message: `Would delete existing ${existingDesc} ${targetName} to create ${wantedDesc} (dry run: nothing was deleted).`,
-      });
-      this.notifyListeners();
-      return { ready: true, dryRunTypeConflict: true };
-    }
-
-    const deleteTaskResult: dataform.ITaskResult = {
-      type: DELETE_TABLE_TASK_TYPE,
-      status: dataform.TaskResult.ExecutionStatus.RUNNING,
-      timing: timer.current(),
-    };
-    actionResult.tasks.push(deleteTaskResult);
-    this.notifyListeners();
-    try {
-      await this.dbadapter.deleteTable(action.target, {
-        bigquery: this.getBigQueryExecutionOptions(action),
-      });
-      deleteTaskResult.status = dataform.TaskResult.ExecutionStatus.SUCCESSFUL;
-      deleteTaskResult.message = `Deleted existing ${existingDesc} ${targetName} to create ${wantedDesc}.`;
-      deleteTaskResult.timing = timer.end();
-      this.notifyListeners();
-      return { ready: true, dryRunTypeConflict: false };
-    } catch (e) {
-      deleteTaskResult.status = dataform.TaskResult.ExecutionStatus.FAILED;
-      deleteTaskResult.errorMessage = `Failed to delete existing ${existingDesc} "${targetName}": ${e?.message || String(e)}`;
-      deleteTaskResult.timing = timer.end();
-      this.notifyListeners();
-      return { ready: false, dryRunTypeConflict: false };
-    }
   }
 
   /**
