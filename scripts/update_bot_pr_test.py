@@ -7,11 +7,13 @@ Usage: ./scripts/update_bot_pr_test.py
 import base64
 import importlib.machinery
 import importlib.util
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -136,6 +138,19 @@ class RequestTest(unittest.TestCase):
 
     def test_no_body_no_content_type(self):
         self.assertIsNone(self.sent(None).get_header("Content-type"))
+
+    def test_http_error_includes_response_body(self):
+        error = urllib.error.HTTPError(
+            "https://api.github.com/x", 422, "Unprocessable Entity", {},
+            io.BytesIO(b'{"message": "Validation Failed"}'))
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(tool.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(RuntimeError) as raised:
+                tool.request("POST", "/x", {"a": 1})
+        self.assertEqual(str(raised.exception),
+                         'POST /x failed: HTTP 422 Unprocessable Entity: '
+                         '{"message": "Validation Failed"}')
+        self.assertIs(raised.exception.__cause__, error)
 
 
 class MainTest(unittest.TestCase):
@@ -292,6 +307,12 @@ class GitTest(unittest.TestCase):
         self.assertFalse(tool.files_changed(["a.json"]))
         self.write("a.json", "2")
         self.assertTrue(tool.files_changed(["a.json"]))
+
+    def test_git_killed_by_signal_is_not_a_change(self):
+        killed = subprocess.CompletedProcess(["git"], -9)
+        with mock.patch.object(tool, "git", return_value=killed):
+            with self.assertRaises(subprocess.CalledProcessError):
+                tool.files_changed(["a.json"])
 
     def test_git_error_is_not_a_change(self):
         with self.assertRaises(subprocess.CalledProcessError):

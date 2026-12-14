@@ -41,6 +41,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -73,8 +74,15 @@ def request(method, path, body=None, token=None):
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(API + path, data=data, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as response:
-        payload = response.read()
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            payload = response.read()
+    except urllib.error.HTTPError as error:
+        # Keep GitHub's error message: the status line alone (e.g. "422
+        # Unprocessable Entity") doesn't say why the request was rejected.
+        raise RuntimeError("%s %s failed: HTTP %d %s: %s" % (
+            method, path, error.code, error.reason,
+            error.read().decode(errors="replace"))) from error
     return json.loads(payload) if payload else None
 
 
@@ -135,10 +143,11 @@ def files_changed(files, base=None):
     """True if FILES differ from the index (or from base, e.g. FETCH_HEAD).
 
     `git diff --quiet` exits with 1 when there are differences; any other
-    non-zero code is an error, not a change."""
+    code (including a negative one, when git is killed by a signal) is an
+    error, not a change."""
     args = ["diff", "--quiet"] + ([base] if base else []) + ["--"] + files
     result = git(*args, check=False)
-    if result.returncode > 1:
+    if result.returncode not in (0, 1):
         result.check_returncode()
     return result.returncode == 1
 
