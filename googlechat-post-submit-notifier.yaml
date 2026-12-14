@@ -1,0 +1,23 @@
+# Draft configuration only. Do not deploy before maintainer approval.
+# Replace TRIGGER_ID with the ID of push-to-main-test-only-trigger.
+# The Google Chat webhook must be stored in Secret Manager, not in this file.
+apiVersion: cloud-build-notifiers/v1
+kind: GoogleChatNotifier
+metadata:
+  name: dataform-post-submit-googlechat
+spec:
+  notification:
+    filter: >-
+      build.build_trigger_id == 'TRIGGER_ID' &&
+      build.substitutions['BRANCH_NAME'] == 'main' &&
+      build.status == Build.Status.FAILURE &&
+      build.steps.exists(step,
+        step.id == 'tests' &&
+        step.status == Build.Status.FAILURE
+      )
+    delivery:
+      webhookUrl:
+        secretRef: google-chat-webhook
+  secrets:
+    - name: google-chat-webhook
+      value: projects/dataform-open-source/secrets/dataform-post-submit-chat-webhook/versions/latest
