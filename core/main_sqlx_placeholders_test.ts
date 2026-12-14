@@ -164,6 +164,51 @@ SELECT \${
     );
   });
 
+  test("expressions with regex literals and division compile and still check later placeholders", async () => {
+    const aotGraph = compile(`
+config { type: "table" }
+js {
+  const s = "a}b'c";
+  const a = 10;
+  const b = 20;
+  const obj = { return: 6 };
+}
+SELECT '\${s.replace(/}/g, "")}' AS a, '\${s.replace(/\\}/g, "")}' AS b, '\${s.replace(/'/g, "''")}' AS c, \${a / 2} AS d, \${b / 2} AS e, \${obj.return / 2} AS f`);
+    expect(aotGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(aotGraph.tables[0].query.trim()).equals(
+      "SELECT 'ab'c' AS a, 'ab'c' AS b, 'a}b''c' AS c, 5 AS d, 10 AS e, 3 AS f",
+    );
+
+    const undefinedAfterRegex = compile(`
+config { type: "table" }
+js {
+  const s = "a'b";
+  const info = { column: "a" };
+}
+SELECT '\${s.replace(/'/g, "''")}', \${info.missing}`).graphErrors.compilationErrors;
+    expect(undefinedAfterRegex.map((error) => error.message)).deep.equals([
+      undefinedPlaceholderMessage,
+    ]);
+
+    const jitGraph = compile(`
+config { type: "operations", compilation_mode: "jit" }
+js { const s = "a}b"; }
+SELECT '\${s.replace(/}/g, "")}' AS a, '\${s.replace(/\\}/g, "")}' AS b`);
+    expect(jitGraph.graphErrors.compilationErrors).deep.equals([]);
+    const operation = jitGraph.operations[0];
+    const jitResult = await jitCompile(
+      dataform.JitCompilationRequest.create({
+        jitCode: operation.jitCode,
+        target: operation.target,
+        dependencies: operation.dependencyTargets,
+        compilationTargetType:
+          dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_OPERATION,
+      }),
+      (_method, _request, callback) => callback(null, new Uint8Array()),
+    );
+    expect(jitResult.operation.queries[0].trim()).equals("SELECT 'ab' AS a, 'ab' AS b");
+  });
+
   test("that evaluate to undefined fail JiT compilation", async () => {
     const compiledGraph = compile(`
 config { type: "operations", compilation_mode: "jit" }
@@ -185,7 +230,7 @@ SELECT \${info.missing}`);
         (_method, _request, callback) => callback(null, new Uint8Array()),
       );
     } catch (e) {
-      errorMessage = e.message;
+      errorMessage = e instanceof Error ? e.message : String(e);
     }
 
     expect(errorMessage).equals(undefinedPlaceholderMessage);
