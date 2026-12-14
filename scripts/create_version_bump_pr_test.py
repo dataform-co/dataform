@@ -40,16 +40,21 @@ def make_pr(number, branch, user=USER, repo=REPO, auto_merge=None):
     }
 
 
+def make_commit(sha, message):
+    return {"sha": sha, "commit": {"message": message}}
+
+
 class FakeGitHub:
     """Answers the GitHub API calls of the script and records the mutations."""
 
     def __init__(self, version="3.1.10", prs=(), last_bump_sha="older-sha",
-                 behind_by=0, existing_branches=()):
+                 behind_by=0, existing_branches=(), commits=()):
         self.version = version
         self.prs = list(prs)
         self.last_bump_sha = last_bump_sha
         self.behind_by = behind_by
         self.existing_branches = set(existing_branches)
+        self.commits = list(commits)
         self.branch_prs = []
         self.pr_files = ["version.bzl"]
         self.gets = []
@@ -92,7 +97,7 @@ class FakeGitHub:
             page = int(re.search(r"[?&]page=(\d+)", path).group(1))
             return self.prs[(page - 1) * 100:page * 100]
         if path.startswith("/compare/"):
-            return {"behind_by": self.behind_by}
+            return {"behind_by": self.behind_by, "commits": self.commits}
         raise AssertionError("Unexpected GET " + path)
 
     def graphql(self, query, variables):
@@ -121,10 +126,44 @@ class NextVersionTest(unittest.TestCase):
     def test_keeps_label(self):
         self.assertEqual(bump.next_version("3.0.0-alpha.1"), "3.0.1-alpha.1")
 
+    def test_increments_minor_and_resets_patch_on_breaking(self):
+        self.assertEqual(bump.next_version("3.2.1", breaking=True), "3.3.0")
+        self.assertEqual(bump.next_version("3.9.12", breaking=True), "3.10.0")
+        self.assertEqual(bump.next_version("3.0.5-alpha.1", breaking=True), "3.1.0-alpha.1")
+
     def test_rejects_other_formats(self):
         for version in ("3.1", "3.1.x", "v3.1.1", "3.1.1\n"):
             with self.assertRaises(ValueError):
                 bump.next_version(version)
+
+
+class BreakingCommitTest(unittest.TestCase):
+    def test_detects_breaking_subject(self):
+        for message in (
+            "feat!: drop Node 20",
+            "chore(deps)!: upgrade protobufjs to 8 (#2568)",
+            "fix(core/api)!: remove legacy field\n\nDetails",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(bump.is_breaking_commit(message))
+
+    def test_detects_breaking_footer(self):
+        for message in (
+            "chore: update deps\n\nBREAKING CHANGE: proto3 defaults omitted",
+            "feat(cli): change output\n\nBREAKING-CHANGE: removed flag",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(bump.is_breaking_commit(message))
+
+    def test_ignores_non_breaking_commits(self):
+        for message in (
+            "",
+            "feat(cli): support 4-part Lakehouse targets (#2445)",
+            "fix: handle ! in SQL comments",
+            "docs: mention BREAKING CHANGE: in guide",
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(bump.is_breaking_commit(message))
 
 
 class GraphqlTest(unittest.TestCase):
@@ -475,6 +514,76 @@ class RunTest(unittest.TestCase):
         self.assertEqual(github.auto_merge, [])
         self.assertIn("Closing stale PR #7", output)
         self.assertIn("chore: bump DF_VERSION from 3.1.10 to 3.1.11 (automated)", output)
+
+    def test_bumps_minor_on_breaking_commit_subject(self):
+        github = FakeGitHub(
+            version="3.2.1",
+            commits=[
+                make_commit("d5db2b2d1234", "feat(cli): support 4-part targets (#2445)"),
+                make_commit("a60ec8371234", "chore(deps)!: upgrade protobufjs to 8 (#2568)"),
+            ],
+        )
+        status, _ = self.run_job(github)
+
+        self.assertEqual(status, "created")
+        self.assertEqual(github.body("POST", "/git/refs"),
+                         {"ref": "refs/heads/npm_version_3.3.0", "sha": BASE_SHA})
+        commit = github.body("PUT", "/contents/version.bzl")
+        self.assertEqual(base64.b64decode(commit["content"]).decode(), 'DF_VERSION = "3.3.0"\n')
+        pr = github.body("POST", "/pulls")
+        self.assertEqual(pr["title"], "chore: bump DF_VERSION from 3.2.1 to 3.3.0 (automated)")
+        self.assertIn("Bumped minor version because unreleased commits include breaking changes:",
+                      pr["body"])
+        self.assertIn("- a60ec837 chore(deps)!: upgrade protobufjs to 8 (#2568)", pr["body"])
+
+    def test_bumps_minor_on_breaking_change_footer(self):
+        github = FakeGitHub(
+            version="3.2.1",
+            commits=[
+                make_commit("12345678abcd", "chore: upgrade parser\n\nBREAKING CHANGE: output changed"),
+            ],
+        )
+        status, _ = self.run_job(github)
+
+        self.assertEqual(status, "created")
+        pr = github.body("POST", "/pulls")
+        self.assertEqual(pr["head"], "npm_version_3.3.0")
+        self.assertIn("- 12345678 chore: upgrade parser", pr["body"])
+
+    def test_replaces_open_patch_pr_when_breaking_commit_lands(self):
+        github = FakeGitHub(
+            version="3.2.1",
+            prs=[make_pr(2603, "npm_version_3.2.2")],
+            commits=[make_commit("a60ec8371234", "chore(deps)!: upgrade protobufjs to 8 (#2568)")],
+        )
+        status, _ = self.run_job(github)
+
+        self.assertEqual(status, "created")
+        self.assertEqual(github.mutations(), [
+            ("PATCH", "/pulls/2603"),
+            ("POST", "/issues/2603/comments"),
+            ("DELETE", "/git/refs/heads/npm_version_3.2.2"),
+            ("POST", "/git/refs"),
+            ("PUT", "/contents/version.bzl"),
+            ("POST", "/pulls"),
+        ])
+        self.assertIn("3.3.0", github.body("POST", "/issues/2603/comments")["body"])
+        self.assertEqual(github.body("POST", "/pulls")["head"], "npm_version_3.3.0")
+
+    def test_keeps_patch_bump_for_non_breaking_feat_commits(self):
+        github = FakeGitHub(
+            version="3.2.1",
+            commits=[
+                make_commit("d5db2b2d1234", "feat(cli): support 4-part targets (#2445)"),
+                make_commit("afcf81d01234", "feat(core): validate default dataset names (#2558)"),
+            ],
+        )
+        status, _ = self.run_job(github)
+
+        self.assertEqual(status, "created")
+        pr = github.body("POST", "/pulls")
+        self.assertEqual(pr["head"], "npm_version_3.2.2")
+        self.assertNotIn("breaking changes", pr["body"])
 
 
 if __name__ == "__main__":

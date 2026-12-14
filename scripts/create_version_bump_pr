@@ -3,7 +3,8 @@
 
 Merging a change of DF_VERSION in version.bzl to the base branch publishes the
 npm packages. This script keeps at most one open automated PR that bumps the
-patch version:
+patch version (or bumps the minor version and resets patch to 0 when unreleased
+commits include a breaking change):
 
   1. Automated bump PRs that no longer target the next version (for example
      after a manual version bump was merged) are closed and their branches are
@@ -57,6 +58,8 @@ VERSION_LINE = re.compile(r'DF_VERSION = "([^"]*)"')
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(-.+)?")
 BRANCH_PREFIX = "npm_version_"
 BUMP_BRANCH = re.compile(r"^npm_ver(?:sion|iosn)_(.+)$")
+BREAKING_SUBJECT = re.compile(r"^[a-zA-Z0-9_-]+(?:\([^)\n]+\))?!:")
+BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
 
 ENABLE_AUTO_MERGE = """
 mutation($id: ID!, $head: GitObjectID!) {
@@ -121,13 +124,31 @@ def warn(message):
     print("WARNING: " + message, file=sys.stderr)
 
 
-def next_version(version):
-    """Returns the version with the patch number increased by one."""
+def next_version(version, breaking=False):
+    """Returns the next version: minor + 1 (patch 0) if breaking, else patch + 1."""
     match = VERSION.fullmatch(version)
     if not match:
         raise ValueError("Unsupported version: %r" % version)
     major, minor, patch, label = match.groups()
+    if breaking:
+        return "%s.%d.0%s" % (major, int(minor) + 1, label or "")
     return "%s.%s.%d%s" % (major, minor, int(patch) + 1, label or "")
+
+
+def is_breaking_commit(message):
+    """True if a commit message indicates a Conventional Commits breaking change."""
+    if not message:
+        return False
+    subject = message.splitlines()[0]
+    return bool(BREAKING_SUBJECT.match(subject) or BREAKING_FOOTER.search(message))
+
+
+def breaking_commits(commits):
+    """Returns commits whose messages indicate a breaking change."""
+    return [
+        commit for commit in commits
+        if is_breaking_commit((commit.get("commit") or {}).get("message", ""))
+    ]
 
 
 def bump_title(current, new):
@@ -144,10 +165,16 @@ def head_sha(branch):
     return api("GET", "/commits?sha=%s&per_page=1" % branch)[0]["sha"]
 
 
-def has_unreleased_commits(base_sha):
-    """True if the base branch has commits after the last change of version.bzl."""
+def unreleased_commits(base_sha):
+    """Returns (has_unreleased, commits) since the last change of version.bzl."""
     last_bump = api("GET", "/commits?sha=%s&path=%s&per_page=1" % (base_sha, VERSION_FILE))
-    return not last_bump or last_bump[0]["sha"] != base_sha
+    if not last_bump:
+        return True, []
+    last_bump_sha = last_bump[0]["sha"]
+    if last_bump_sha == base_sha:
+        return False, []
+    comparison = api("GET", "/compare/%s...%s" % (last_bump_sha, base_sha))
+    return True, comparison.get("commits") or []
 
 
 def automated_bump_prs(user):
@@ -249,7 +276,32 @@ def create_branch(branch, sha):
         api("PATCH", "/git/refs/heads/%s" % branch, {"sha": sha, "force": True})
 
 
-def create(current, new, text, blob_sha, base_sha, user, email):
+def pr_body(current, new, breaking=()):
+    """Builds the description for an automated version bump PR."""
+    lines = ["Automated version bump from %s to %s." % (current, new)]
+    if breaking:
+        lines.append("")
+        lines.append("Bumped minor version because unreleased commits include breaking changes:")
+        for commit in breaking:
+            sha = (commit.get("sha") or "")[:8]
+            subject = ((commit.get("commit") or {}).get("message") or "").splitlines()[0]
+            lines.append("- %s %s" % (sha, subject) if sha else "- %s" % subject)
+    lines.extend([
+        "",
+        "Merging this PR publishes the npm packages. Auto-merge is enabled, "
+        "so it merges once a maintainer approves it, the required checks "
+        "pass and the branch is up to date with %s. If %s moves ahead, the "
+        "next run of the job updates the branch." % (BASE_BRANCH, BASE_BRANCH),
+        "",
+        "Auto-merge is enabled before the review because this PR only "
+        "changes the version in version.bzl and cannot merge without a "
+        "maintainer's approval. Check that the diff is that one line "
+        "before approving.",
+    ])
+    return "\n".join(lines)
+
+
+def create(current, new, text, blob_sha, base_sha, user, email, breaking=()):
     """Opens the bump PR and returns it."""
     branch, title = BRANCH_PREFIX + new, bump_title(current, new)
     print("Opening a PR from %s: %s" % (branch, title))
@@ -270,15 +322,7 @@ def create(current, new, text, blob_sha, base_sha, user, email):
         "title": title,
         "head": branch,
         "base": BASE_BRANCH,
-        "body": "Automated version bump from %s to %s.\n\n"
-                "Merging this PR publishes the npm packages. Auto-merge is enabled, "
-                "so it merges once a maintainer approves it, the required checks "
-                "pass and the branch is up to date with %s. If %s moves ahead, the "
-                "next run of the job updates the branch.\n\n"
-                "Auto-merge is enabled before the review because this PR only "
-                "changes the version in version.bzl and cannot merge without a "
-                "maintainer's approval. Check that the diff is that one line "
-                "before approving." % (current, new, BASE_BRANCH, BASE_BRANCH),
+        "body": pr_body(current, new, breaking),
     })
     print("Opened PR #%d" % pr["number"])
     enable_auto_merge(pr)
@@ -296,7 +340,9 @@ def run():
     if not match:
         raise ValueError("DF_VERSION not found in %s" % VERSION_FILE)
     current = match.group(1)
-    new = next_version(current)
+    has_unreleased, commits = unreleased_commits(base_sha)
+    breaking = breaking_commits(commits)
+    new = next_version(current, breaking=bool(breaking))
     print("Version on %s: %s, next version: %s" % (BASE_BRANCH, current, new))
 
     kept = []
@@ -310,10 +356,10 @@ def run():
             print("Keeping PR #%d, which already bumps the version to %s" % (pr["number"], new))
             refresh(pr)
         return "kept"
-    if not has_unreleased_commits(base_sha):
+    if not has_unreleased:
         print("No commits on %s since the last version bump; nothing to release" % BASE_BRANCH)
         return "skipped"
-    create(current, new, text, blob_sha, base_sha, user, email)
+    create(current, new, text, blob_sha, base_sha, user, email, breaking)
     return "created"
 
 
