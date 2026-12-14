@@ -166,6 +166,12 @@ function skippedTaskResults(
   );
 }
 
+interface IDryRunValidation {
+  query: string;
+  skipPrimary?: boolean;
+  lineOffset: number;
+}
+
 /** A target dataset that doesn't exist yet. */
 interface IMissingSchema {
   // Unset if the action's target has no database and there's no default database, in which case
@@ -898,9 +904,7 @@ export class Runner {
         actionResult,
         options,
         undefined,
-        validationQuery,
-        !!validationQuery,
-        0,
+        validationQuery ? { query: validationQuery, skipPrimary: true, lineOffset: 0 } : undefined,
       );
     }
     const statement = wrapWithCreateSchemaIfNotExists(
@@ -918,9 +922,13 @@ export class Runner {
         actionResult,
         options,
         statement,
-        validationQuery,
-        dryRunTypeConflict && !!validationQuery,
-        CREATE_SCHEMA_WRAPPER_LINE_OFFSET,
+        validationQuery
+          ? {
+              query: validationQuery,
+              skipPrimary: dryRunTypeConflict,
+              lineOffset: CREATE_SCHEMA_WRAPPER_LINE_OFFSET,
+            }
+          : undefined,
       );
     }
 
@@ -953,11 +961,11 @@ export class Runner {
    * Executes the given task. If set, `statementOverride` is executed instead of the task's
    * statement, and reported as its compiled SQL, so that error positions refer to what is shown.
    *
-   * If `dryRunValidationQuery` is also set (in dry runs, either for tasks wrapped in a script
-   * creating a missing dataset or when `skipPrimaryExecution` is true because a conflicting target
-   * type was intentionally not deleted), it is dry-run to validate the action's SELECT query
-   * within the same task timing, metadata, and status update while keeping `compiledSql` set to
-   * the action's real DDL statement.
+   * If `dryRunValidation` is also set (in dry runs, either for tasks wrapped in a script creating a
+   * missing dataset or when `dryRunValidation.skipPrimary` is true because a conflicting target
+   * type was intentionally not deleted), `dryRunValidation.query` is dry-run to validate the
+   * action's SELECT query within the same task timing, metadata, and status update while keeping
+   * `compiledSql` set to the action's real DDL statement.
    */
   private async executeTask(
     client: dbadapters.IDbClient,
@@ -965,9 +973,7 @@ export class Runner {
     parentAction: dataform.IActionResult,
     options: { bigquery?: dataform.IBigQueryOptions & IBigQueryExecutionOptions },
     statementOverride?: string,
-    dryRunValidationQuery?: string,
-    skipPrimaryExecution = false,
-    validationLineOffset = CREATE_SCHEMA_WRAPPER_LINE_OFFSET,
+    dryRunValidation?: IDryRunValidation,
   ): Promise<dataform.TaskResult.ExecutionStatus> {
     const timer = Timer.start();
     const taskResult: dataform.ITaskResult = {
@@ -987,7 +993,7 @@ export class Runner {
       try {
         let rows: any[] = [];
         let metadata: dataform.IExecutionMetadata | undefined;
-        if (!skipPrimaryExecution) {
+        if (!dryRunValidation?.skipPrimary) {
           // Retry this function a given number of times, configurable by user
           const primaryResult = await retry(
             () =>
@@ -1001,11 +1007,11 @@ export class Runner {
           rows = primaryResult.rows;
           metadata = primaryResult.metadata;
         }
-        if (dryRunValidationQuery) {
+        if (dryRunValidation) {
           errorFromValidationQuery = true;
           const validationResult = await retry(
             () =>
-              client.execute(dryRunValidationQuery, {
+              client.execute(dryRunValidation.query, {
                 onCancel: (handleCancel) => this.eEmitter.on(CANCEL_EVENT, handleCancel),
                 rowLimit: 1,
                 bigquery: options.bigquery,
@@ -1030,17 +1036,18 @@ export class Runner {
           ? dataform.TaskResult.ExecutionStatus.CANCELLED
           : dataform.TaskResult.ExecutionStatus.FAILED;
         // The validation query has the same lines as the task's statement, shifted by
-        // `validationLineOffset` (0 when unwrapped, or the wrapper line offset when wrapped in
-        // `create schema`), except for the `create or replace … as ` prefix before the start of
+        // `dryRunValidation.lineOffset` (0 when unwrapped, or the wrapper line offset when wrapped
+        // in `create schema`), except for the `create or replace … as ` prefix before the start of
         // the query. Map positions in its error to the compiled SQL shown.
-        const message = errorFromValidationQuery
-          ? mapErrorPositions(
-              e.message,
-              dryRunValidationQuery,
-              statementOverride ?? task.statement,
-              validationLineOffset,
-            )
-          : e.message;
+        const message =
+          errorFromValidationQuery && dryRunValidation
+            ? mapErrorPositions(
+                e.message,
+                dryRunValidation.query,
+                statementOverride ?? task.statement,
+                dryRunValidation.lineOffset,
+              )
+            : e.message;
         taskResult.errorMessage = `${this.graph.projectConfig?.warehouse} error: ${message}`;
         if (e.metadata?.bigquery?.jobId) {
           taskResult.metadata = {
