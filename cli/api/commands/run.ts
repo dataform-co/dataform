@@ -748,6 +748,13 @@ export class Runner {
     if (action.type !== "table" || action.tableType !== "incremental" || action.jitCode) {
       return undefined;
     }
+    // When both fullRefresh and overrideProtected are enabled, ExecutionSql unconditionally emits
+    // CREATE OR REPLACE TABLE regardless of prior warehouse state or `protected`.
+    // When only fullRefresh is set (without overrideProtected), stay conservative because
+    // ExecutionAction does not carry `protected`, so a protected table may still have DML SQL.
+    if (this.graph.runConfig?.fullRefresh && this.graph.runConfig?.overrideProtected) {
+      return undefined;
+    }
     return this.warehouseStateByTarget.get(targetIdentityKey(action.target))?.type;
   }
 

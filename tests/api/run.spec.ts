@@ -1497,6 +1497,85 @@ suite("@dataform/api/run", () => {
       expect(result.actions[0].tasks[0].type).to.equal(undefined);
       expect(result.actions[0].tasks[0].errorMessage).to.include("Access Denied");
     });
+
+    test("allows mid-run type change on AoT incremental when fullRefresh and overrideProtected are both set", async () => {
+      const target = { database: "proj", schema: "ds", name: "inc_full_refresh_override" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        runConfig: { fullRefresh: true, overrideProtected: true },
+        warehouseState: {
+          tables: [{ target, type: dataform.TableMetadata.Type.TABLE }],
+        },
+        actions: [
+          {
+            type: "table",
+            tableType: "incremental",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement:
+                  "create or replace table `proj.ds.inc_full_refresh_override` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({ target, type: dataform.TableMetadata.Type.VIEW }),
+      );
+      when(mockedDbAdapter.deleteTable(anything(), anything())).thenResolve();
+      when(mockedDbAdapter.execute(anything(), anything())).thenResolve({ rows: [], metadata: {} });
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).once();
+      verify(mockedDbAdapter.execute(anything(), anything())).once();
+    });
+
+    test("keeps stale-plan guard on AoT incremental when fullRefresh is set without overrideProtected", async () => {
+      const target = { database: "proj", schema: "ds", name: "inc_full_refresh_only" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        runConfig: { fullRefresh: true },
+        warehouseState: {
+          tables: [{ target, type: dataform.TableMetadata.Type.TABLE }],
+        },
+        actions: [
+          {
+            type: "table",
+            tableType: "incremental",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "insert into `proj.ds.inc_full_refresh_only` select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({ target, type: dataform.TableMetadata.Type.VIEW }),
+      );
+
+      const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.FAILED);
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+      expect(result.actions[0].tasks[0].errorMessage).to.include("out of date");
+      expect(result.actions[0].tasks[0].errorMessage).to.include("Nothing was deleted.");
+    });
   });
 });
 
