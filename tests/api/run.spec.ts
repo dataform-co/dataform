@@ -1361,6 +1361,72 @@ suite("@dataform/api/run", () => {
       expect(resumedResult.actions[0].tasks.length).to.equal(2);
     });
 
+    test("retries target cleanup when resuming a snapshot taken mid-delete", async () => {
+      const target = { database: "proj", schema: "ds", name: "mid_delete_model" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.mid_delete_model` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const midDeleteSnapshot: dataform.IRunResult = {
+        status: dataform.RunResult.ExecutionStatus.RUNNING,
+        actions: [
+          {
+            target,
+            status: dataform.ActionResult.ExecutionStatus.RUNNING,
+            tasks: [
+              {
+                type: DELETE_TABLE_TASK_TYPE,
+                status: dataform.TaskResult.ExecutionStatus.RUNNING,
+              },
+            ],
+          },
+        ],
+      };
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({
+          target,
+          type: dataform.TableMetadata.Type.VIEW,
+        }),
+      );
+      when(mockedDbAdapter.deleteTable(anything(), anything())).thenResolve();
+      when(mockedDbAdapter.execute(anything(), anything())).thenResolve({ rows: [], metadata: {} });
+
+      const resumedResult = await Runner.resume(instance(mockedDbAdapter), graph, midDeleteSnapshot)
+        .execute()
+        .result();
+
+      expect(resumedResult.status).to.equal(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      verify(mockedDbAdapter.table(anything())).once();
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).once();
+      verify(mockedDbAdapter.execute(anything(), anything())).once();
+      expect(resumedResult.actions[0].tasks.length).to.equal(2);
+      expect(resumedResult.actions[0].tasks[0].type).to.equal(DELETE_TABLE_TASK_TYPE);
+      expect(resumedResult.actions[0].tasks[0].status).to.equal(
+        dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+      );
+      expect(resumedResult.actions[0].tasks[1].status).to.equal(
+        dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+      );
+    });
+
     test("checks fresh table() before each action, not only initial warehouseState", async () => {
       const opTarget = { database: "proj", schema: "ds", name: "create_view_op" };
       const mvTarget = { database: "proj", schema: "ds", name: "target_mv" };

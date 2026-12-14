@@ -169,9 +169,25 @@ export async function prepareTarget(
   } = params;
 
   const wanted = targetTypeOf(action);
-  // A resumed action has already been through this step.
-  if (wanted === undefined || actionResult.tasks.length > 0 || isStopped() || isCancelled()) {
+  // Skip only if a SQL task has already run or a delete_table step already succeeded.
+  // Any non-SUCCESSFUL delete_table entry (e.g. RUNNING from a mid-delete snapshot) is dropped
+  // and retried; BigQueryDbAdapter.deleteTable() uses ignoreNotFound: true.
+  const hasCompletedPreparation = actionResult.tasks.some(
+    (taskResult) =>
+      taskResult.type !== DELETE_TABLE_TASK_TYPE ||
+      taskResult.status === dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
+  );
+  if (wanted === undefined || hasCompletedPreparation || isStopped() || isCancelled()) {
     return { ready: true, dryRunTypeConflict: false };
+  }
+
+  while (
+    actionResult.tasks.length > 0 &&
+    actionResult.tasks[actionResult.tasks.length - 1].type === DELETE_TABLE_TASK_TYPE &&
+    actionResult.tasks[actionResult.tasks.length - 1].status !==
+      dataform.TaskResult.ExecutionStatus.SUCCESSFUL
+  ) {
+    actionResult.tasks.pop();
   }
   const timer = Timer.start();
 
@@ -246,7 +262,6 @@ export async function prepareTarget(
     deleteTaskResult.status = dataform.TaskResult.ExecutionStatus.FAILED;
     deleteTaskResult.errorMessage = `Failed to delete existing ${existingDesc} "${targetName}": ${e?.message || String(e)}`;
     deleteTaskResult.timing = timer.end();
-    notifyListeners();
     return { ready: false, dryRunTypeConflict: false };
   }
 }
