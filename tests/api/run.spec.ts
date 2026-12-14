@@ -1642,6 +1642,91 @@ suite("@dataform/api/run", () => {
       expect(result.actions[0].tasks[0].errorMessage).to.include("out of date");
       expect(result.actions[0].tasks[0].errorMessage).to.include("Nothing was deleted.");
     });
+
+    test("reports CANCELLED when table() rejects after cancellation", async () => {
+      const target = { database: "proj", schema: "ds", name: "cancel_on_table" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.cancel_on_table` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      const runner = new Runner(instance(mockedDbAdapter), graph);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenCall(async () => {
+        runner.cancel();
+        throw new Error("request aborted");
+      });
+
+      const result = await runner.execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.CANCELLED);
+      expect(result.actions[0].status).to.equal(dataform.ActionResult.ExecutionStatus.CANCELLED);
+      expect(result.actions[0].tasks.length).to.equal(1);
+      expect(result.actions[0].tasks[0].status).to.equal(
+        dataform.TaskResult.ExecutionStatus.CANCELLED,
+      );
+      verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+    });
+
+    test("reports CANCELLED when deleteTable() rejects after cancellation", async () => {
+      const target = { database: "proj", schema: "ds", name: "cancel_on_delete" };
+      const graph = dataform.ExecutionGraph.create({
+        projectConfig: baseProjectConfig,
+        warehouseState: { tables: [] },
+        actions: [
+          {
+            type: "table",
+            tableType: "table",
+            target,
+            tasks: [
+              {
+                type: "statement",
+                statement: "create or replace table `proj.ds.cancel_on_delete` as select 1",
+              },
+            ],
+            dependencyTargets: [],
+          },
+        ],
+      });
+
+      const mockedDbAdapter = mock(BigQueryDbAdapter);
+      const runner = new Runner(instance(mockedDbAdapter), graph);
+      when(mockedDbAdapter.schemas(anything())).thenResolve(["ds"]);
+      when(mockedDbAdapter.table(anything())).thenResolve(
+        dataform.TableMetadata.create({ target, type: dataform.TableMetadata.Type.VIEW }),
+      );
+      when(mockedDbAdapter.deleteTable(anything(), anything())).thenCall(async () => {
+        runner.cancel();
+        throw new Error("request aborted");
+      });
+
+      const result = await runner.execute().result();
+
+      expect(result.status).to.equal(dataform.RunResult.ExecutionStatus.CANCELLED);
+      expect(result.actions[0].status).to.equal(dataform.ActionResult.ExecutionStatus.CANCELLED);
+      expect(result.actions[0].tasks.length).to.equal(1);
+      expect(result.actions[0].tasks[0].type).to.equal(DELETE_TABLE_TASK_TYPE);
+      expect(result.actions[0].tasks[0].status).to.equal(
+        dataform.TaskResult.ExecutionStatus.CANCELLED,
+      );
+      verify(mockedDbAdapter.execute(anything(), anything())).never();
+    });
   });
 });
 

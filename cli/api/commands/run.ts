@@ -627,7 +627,7 @@ export class Runner {
     }
 
     try {
-      const { ready, dryRunTypeConflict } = await prepareTarget({
+      const prepareResult = await prepareTarget({
         action,
         actionResult,
         dbadapter: this.dbadapter,
@@ -639,8 +639,12 @@ export class Runner {
         isCancelled: () => this.cancelled,
         notifyListeners: () => this.notifyListeners(),
       });
-      if (!ready) {
+      const ready = prepareResult.status === "ready";
+      const dryRunTypeConflict = ready && prepareResult.dryRunTypeConflict;
+      if (prepareResult.status === "failed") {
         actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
+      } else if (prepareResult.status === "cancelled") {
+        actionResult.status = dataform.ActionResult.ExecutionStatus.CANCELLED;
       }
       // Results of API steps (e.g. delete_table) have no counterpart in action.tasks.
       const sqlTasksDone = actionResult.tasks.filter(

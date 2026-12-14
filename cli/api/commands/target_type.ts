@@ -107,16 +107,18 @@ export function decideTargetCleanup(input: {
 
 export type FetchExistingTargetResult =
   | { status: "ok"; existing: dataform.ITableMetadata | null }
-  | { status: "failed" };
+  | { status: "failed" }
+  | { status: "cancelled" };
 
 /**
- * Fetches live metadata for `target` via `dbadapter.table()`. On failure, appends a `FAILED` task
- * result with uniform wording.
+ * Fetches live metadata for `target` via `dbadapter.table()`. On failure, appends a `FAILED` or
+ * `CANCELLED` task result with uniform wording (shared by AoT `prepareTarget` and JiT actions).
  */
 export async function fetchExistingTarget(params: {
   target: dataform.ITarget;
   dbadapter: IDbAdapter;
   actionResult: dataform.IActionResult;
+  isCancelled: () => boolean;
   timer?: Timer;
 }): Promise<FetchExistingTargetResult> {
   const timer = params.timer ?? Timer.start();
@@ -124,14 +126,20 @@ export async function fetchExistingTarget(params: {
     const existing = await params.dbadapter.table(params.target);
     return { status: "ok", existing: existing ?? null };
   } catch (e) {
+    const cancelled = params.isCancelled();
     params.actionResult.tasks.push({
-      status: dataform.TaskResult.ExecutionStatus.FAILED,
+      status: cancelled
+        ? dataform.TaskResult.ExecutionStatus.CANCELLED
+        : dataform.TaskResult.ExecutionStatus.FAILED,
       errorMessage: `Could not check the existing object before running the action: ${e?.message || String(e)}`,
       timing: timer.end(),
     });
-    return { status: "failed" };
+    return { status: cancelled ? "cancelled" : "failed" };
   }
 }
+
+export type PrepareTargetResult =
+  { status: "ready"; dryRunTypeConflict: boolean } | { status: "failed" } | { status: "cancelled" };
 
 export interface IPrepareTargetParams {
   action: dataform.IExecutionAction;
@@ -152,9 +160,7 @@ export interface IPrepareTargetParams {
  * `--dry-run`), and fails loudly for unsupported existing object types or stale incremental plans
  * without deleting anything.
  */
-export async function prepareTarget(
-  params: IPrepareTargetParams,
-): Promise<{ ready: boolean; dryRunTypeConflict: boolean }> {
+export async function prepareTarget(params: IPrepareTargetParams): Promise<PrepareTargetResult> {
   const {
     action,
     actionResult,
@@ -178,7 +184,7 @@ export async function prepareTarget(
       taskResult.status === dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
   );
   if (wanted === undefined || hasCompletedPreparation || isStopped() || isCancelled()) {
-    return { ready: true, dryRunTypeConflict: false };
+    return { status: "ready", dryRunTypeConflict: false };
   }
 
   while (
@@ -189,8 +195,8 @@ export async function prepareTarget(
   ) {
     actionResult.tasks.pop();
   }
-  const timer = Timer.start();
 
+  const timer = Timer.start();
   let existing: dataform.ITableMetadata | null;
   if (existingMetadata !== undefined) {
     existing = existingMetadata;
@@ -199,16 +205,17 @@ export async function prepareTarget(
       target: action.target,
       dbadapter,
       actionResult,
+      isCancelled,
       timer,
     });
     if (lookup.status !== "ok") {
-      return { ready: false, dryRunTypeConflict: false };
+      return { status: lookup.status };
     }
     existing = lookup.existing;
   }
 
   if (isStopped() || isCancelled()) {
-    return { ready: true, dryRunTypeConflict: false };
+    return { status: "ready", dryRunTypeConflict: false };
   }
 
   const decision = decideTargetCleanup({
@@ -218,7 +225,7 @@ export async function prepareTarget(
     plannedType,
   });
   if (decision.kind === "proceed") {
-    return { ready: true, dryRunTypeConflict: false };
+    return { status: "ready", dryRunTypeConflict: false };
   }
   if (decision.kind === "fail") {
     actionResult.tasks.push({
@@ -226,7 +233,7 @@ export async function prepareTarget(
       errorMessage: decision.message,
       timing: timer.end(),
     });
-    return { ready: false, dryRunTypeConflict: false };
+    return { status: "failed" };
   }
 
   const targetName = targetAsReadableString(action.target);
@@ -241,7 +248,7 @@ export async function prepareTarget(
       message: `Would delete existing ${existingDesc} ${targetName} to create ${wantedDesc} (dry run: nothing was deleted).`,
     });
     notifyListeners();
-    return { ready: true, dryRunTypeConflict: true };
+    return { status: "ready", dryRunTypeConflict: true };
   }
 
   const deleteTaskResult: dataform.ITaskResult = {
@@ -257,11 +264,14 @@ export async function prepareTarget(
     deleteTaskResult.message = `Deleted existing ${existingDesc} ${targetName} to create ${wantedDesc}.`;
     deleteTaskResult.timing = timer.end();
     notifyListeners();
-    return { ready: true, dryRunTypeConflict: false };
+    return { status: "ready", dryRunTypeConflict: false };
   } catch (e) {
-    deleteTaskResult.status = dataform.TaskResult.ExecutionStatus.FAILED;
+    const cancelled = isCancelled();
+    deleteTaskResult.status = cancelled
+      ? dataform.TaskResult.ExecutionStatus.CANCELLED
+      : dataform.TaskResult.ExecutionStatus.FAILED;
     deleteTaskResult.errorMessage = `Failed to delete existing ${existingDesc} "${targetName}": ${e?.message || String(e)}`;
     deleteTaskResult.timing = timer.end();
-    return { ready: false, dryRunTypeConflict: false };
+    return { status: cancelled ? "cancelled" : "failed" };
   }
 }
