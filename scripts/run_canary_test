@@ -1,14 +1,39 @@
-# By default, this script uses the dataform-open-source GCP project,
-# taking the configuration from tools/canary/config.env. If you want to 
-# run this test manually on your own project, create a file 
-# tools/canary/config.local.env and provide overrides for each variable. 
-
 #!/bin/bash
 set -euo pipefail
 
+# By default, this script uses the dataform-open-source GCP project,
+# taking the configuration from tools/canary/config.env. If you want to
+# run this test manually on your own project, create a file
+# tools/canary/config.local.env and provide overrides for each variable.
+#
 # Usage: scripts/run_canary_test [--regenerate]
 #   --regenerate: instead of comparing the compilation result actions against the baseline,
 #                 overwrite the baseline with them. Prefer scripts/regenerate_canary_baseline.
+#
+# Optional environment variables:
+#   CANARY_TARBALL   - Path to the Core tarball to test, instead of the one built by bazel.
+#                      Used by scripts/run_negative_canary_test to check that this script
+#                      fails when given a broken bundle.
+#   CANARY_ID_SUFFIX - Suffix appended to the temporary workspace ID and the uploaded tarball
+#                      name, so that several runs within one build do not collide.
+#   CANARY_VERSION   - Core version the compilation result is expected to report, instead of the
+#                      one derived from version.bzl (and, on Cloud Build, the PR number and build
+#                      ID). Set it together with CANARY_TARBALL when testing a prebuilt bundle,
+#                      whose version does not match the generated one.
+#   CANARY_ERROR_RESPONSE_FILE - Path to write the response body to, if compilationResults.create
+#                      returns an error. Used by scripts/run_negative_canary_test to check that
+#                      a broken bundle is rejected with the expected error.
+#
+# Exit codes:
+#   0   - the test passed (or, with --regenerate, the baseline was written).
+#   110 - the canary project failed to compile with the tested Core bundle.
+#   111 - the canary project compiled, but the compilation result actions do not match the
+#         baseline.
+#   any other non-zero code - any other failure (infra, configuration, version mismatch...).
+# scripts/run_negative_canary_test relies on 110 and 111. Keep the two in sync.
+EXIT_COMPILATION_FAILED=110
+EXIT_OUTPUT_MISMATCH=111
+
 MODE="test"
 if [[ "${1:-}" == "--regenerate" ]]; then
   MODE="regenerate"
@@ -42,12 +67,17 @@ CURRENT_VERSION=$(grep -oP '(?<=DF_VERSION = ")[^"]+' version.bzl)
 if [[ -n "${BUILD_ID:-}" ]]; then
   # On Cloud Build, the tarball was built by scripts/build_canary_core_bundle with this version.
   RUN_ID="${BUILD_ID}"
-  CANARY_VERSION="${CURRENT_VERSION}-${_PR_NUMBER}-${BUILD_ID}"
+  DEFAULT_CANARY_VERSION="${CURRENT_VERSION}-${_PR_NUMBER}-${BUILD_ID}"
 else
   # When run manually, assume the tarball was built from the current version.bzl:
   #   bazel build //packages/@dataform/core:package_tar
   RUN_ID=$(date +%s)
-  CANARY_VERSION="${CURRENT_VERSION}"
+  DEFAULT_CANARY_VERSION="${CURRENT_VERSION}"
+fi
+if [[ -n "${CANARY_VERSION:-}" ]]; then
+  echo "Expecting Core version ${CANARY_VERSION} (from CANARY_VERSION) instead of ${DEFAULT_CANARY_VERSION}"
+else
+  CANARY_VERSION="${DEFAULT_CANARY_VERSION}"
 fi
 
 EXPECTED_ACTIONS_FILE="${CANARY_DIR}/expected-compilation-result-actions.json"
@@ -56,18 +86,25 @@ if [[ "${MODE}" == "test" && ! -f "${EXPECTED_ACTIONS_FILE}" ]]; then
   exit 1
 fi
 
-LOCAL_TARBALL="bazel-bin/packages/@dataform/core/package.tar.gz"
+DEFAULT_TARBALL="bazel-bin/packages/@dataform/core/package.tar.gz"
+LOCAL_TARBALL="${CANARY_TARBALL:-${DEFAULT_TARBALL}}"
 if [[ ! -f "${LOCAL_TARBALL}" ]]; then
-  echo "Error: ${LOCAL_TARBALL} not found. Build it with: bazel build //packages/@dataform/core:package_tar" 1>&2
+  if [[ "${LOCAL_TARBALL}" == "${DEFAULT_TARBALL}" ]]; then
+    echo "Error: ${LOCAL_TARBALL} not found. Build it with: bazel build //packages/@dataform/core:package_tar" 1>&2
+  else
+    echo "Error: ${LOCAL_TARBALL} (from CANARY_TARBALL) not found." 1>&2
+  fi
   exit 1
 fi
+echo "Testing Core tarball: ${LOCAL_TARBALL}"
 
 PROJECT_LOCATION_PATH="projects/${_CANARY_GCP_PROJECT}/locations/${_CANARY_LOCATION}"
 REPO_PATH="${PROJECT_LOCATION_PATH}/repositories/${_CANARY_REPO}"
 REPO_URL="https://dataform.googleapis.com/v1/${REPO_PATH}"
-WORKSPACE_ID="pr-${_PR_NUMBER}-${RUN_ID}"
+CANARY_ID_SUFFIX="${CANARY_ID_SUFFIX:-}"
+WORKSPACE_ID="pr-${_PR_NUMBER}-${RUN_ID}${CANARY_ID_SUFFIX}"
 WORKSPACE_CREATED=false
-TARBALL_NAME="build-${_PR_NUMBER}-${RUN_ID}.tar.gz"
+TARBALL_NAME="build-${_PR_NUMBER}-${RUN_ID}${CANARY_ID_SUFFIX}.tar.gz"
 TMP_DIR=$(mktemp -d)
 
 # Runs curl with the GCP access token passed on stdin so it doesn't appear in
@@ -219,16 +256,21 @@ COMPILE_HTTP_CODE=$(gcp_curl --retry 3 --retry-all-errors --retry-delay 5 -s -o 
 if [[ "$COMPILE_HTTP_CODE" -lt 200 || "$COMPILE_HTTP_CODE" -ge 300 ]]; then
   echo "Error calling compilationResults.create (HTTP ${COMPILE_HTTP_CODE}):" 1>&2
   cat "${TMP_DIR}/compile_response.json" 1>&2
-  exit 1
+  echo 1>&2
+  if [[ -n "${CANARY_ERROR_RESPONSE_FILE:-}" ]]; then
+    cp "${TMP_DIR}/compile_response.json" "${CANARY_ERROR_RESPONSE_FILE}"
+  fi
+  exit "${EXIT_COMPILATION_FAILED}"
 fi
 
-python3 - "${TMP_DIR}/compile_response.json" "${CANARY_VERSION}" <<'EOF'
+python3 - "${TMP_DIR}/compile_response.json" "${CANARY_VERSION}" "${EXIT_COMPILATION_FAILED}" <<'EOF'
 import json
 import sys
 
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     resp = json.load(f)
 expected_version = sys.argv[2]
+exit_compilation_failed = int(sys.argv[3])
 
 errors = resp.get("compilationErrors", [])
 if errors:
@@ -240,7 +282,7 @@ if errors:
         sys.stderr.write(f"  - [{path}] {msg}\n")
         if stack:
             sys.stderr.write(f"    {stack}\n")
-    sys.exit(1)
+    sys.exit(exit_compilation_failed)
 
 actual_version = resp.get("dataformCoreVersion")
 if actual_version != expected_version:
@@ -302,12 +344,13 @@ EOF
 fi
 
 echo "Comparing compilation result actions against ${EXPECTED_ACTIONS_FILE}..."
-python3 - "${TMP_DIR}/query_response.json" "${EXPECTED_ACTIONS_FILE}" "${_CANARY_GCP_PROJECT}" <<'EOF'
+python3 - "${TMP_DIR}/query_response.json" "${EXPECTED_ACTIONS_FILE}" "${_CANARY_GCP_PROJECT}" "${EXIT_OUTPUT_MISMATCH}" <<'EOF'
 import difflib
 import json
 import sys
 
 actual_path, expected_path, project = sys.argv[1:4]
+exit_output_mismatch = int(sys.argv[4])
 
 with open(actual_path, "r", encoding="utf-8") as f:
     actual = json.load(f)
@@ -349,7 +392,7 @@ if actual_actions != expected_actions:
     sys.stderr.write("If the changes in the output are expected, make sure to regenerate the baseline by running ./scripts/regenerate_canary_baseline\n")
     sys.stderr.write("\nFull actual response:\n")
     sys.stderr.write(json.dumps(actual, indent=2) + "\n")
-    sys.exit(1)
+    sys.exit(exit_output_mismatch)
 
 print(f"Canary compilation result actions match the expected baseline ({len(actual_actions)} actions).")
 EOF

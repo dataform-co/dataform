@@ -24,7 +24,7 @@ updates:
         update-types: ["version-update:semver-major"]
       # Keep @types/node at the major of the Node.js toolchain in MODULE.bazel.
       - dependency-name: "@types/node"
-        versions: [">=25"]
+        versions: [">=27"]
     groups:
       npm-security-updates:
         applies-to: security-updates

@@ -117,13 +117,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Minimum supported Node.js version and the current LTS (also used by the Bazel toolchain).
-        node-version: ["22.12.0", 24]
+        # Minimum supported Node.js version, previous LTS, and current Bazel toolchain major.
+        node-version: ["22.12.0", 24, 26]
     permissions:
       contents: read
     steps:
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
 
@@ -166,7 +166,7 @@ jobs:
       contents: read
     steps:
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20.18.3"
 
