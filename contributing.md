@@ -181,6 +181,23 @@ Once this file is provided, you can also run the canary test itself on your own 
 ./scripts/run_canary_test
 ```
 
+### Negative canary test
+
+Another script, running on each PR that touches relevant paths as well as periodically on `main`, checks that the canary test fails as expected when provided with a faulty Core bundle. The purpose is to guard against potential false negatives introduced by changes to the tests or the Cloud backend.
+
+The script reuses `./scripts/run_canary_test`, and thus requires the same configuration to run locally.
+
+To run the negative test, provide the path to a test case directory containing the Core bundle (`package.tar.gz`) and one of:
+
+- `expected_error.json`, with the expected compilation error, or
+- `version.txt`, with the expected Core version, if the bundle is expected to compile but return unexpected output.
+
+The existing test cases are described in [`tools/canary/negative/README.md`](tools/canary/negative/README.md). Example:
+
+```bash
+./scripts/run_negative_canary_test tools/canary/negative/failed_import
+```
+
 ### Building
 
 Building the CLI will build most of the required components.
