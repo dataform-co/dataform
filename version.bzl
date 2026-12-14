@@ -1,1 +1,1 @@
-DF_VERSION = "3.2.2-alpha.0"
+DF_VERSION = "3.2.1"
