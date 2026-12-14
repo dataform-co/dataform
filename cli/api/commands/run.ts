@@ -4,6 +4,7 @@ import { buildCatalogAspects } from "df/cli/api/catalog/request_builder";
 import { JitCompileChildProcess, JitCompiler } from "df/cli/api/commands/jit/compiler";
 import {
   DELETE_TABLE_TASK_TYPE,
+  fetchExistingTarget,
   prepareTarget,
   targetTypeOf,
 } from "df/cli/api/commands/target_type";
@@ -607,10 +608,10 @@ export class Runner {
     }
     this.notifyListeners();
 
-    let existingFromJit: dataform.ITableMetadata | null | undefined;
+    let jitResponse: dataform.IJitCompilationResponse | undefined;
     if (action.jitCode) {
       try {
-        existingFromJit = await this.compileJitAction(action, this.dbadapter);
+        jitResponse = await this.compileJitAction(action, this.dbadapter);
       } catch (e) {
         actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
         actionResult.tasks.push({
@@ -626,25 +627,89 @@ export class Runner {
       }
     }
 
+    if (this.stopped) {
+      return actionResult;
+    }
+
     try {
-      const prepareResult = await prepareTarget({
-        action,
-        actionResult,
-        dbadapter: this.dbadapter,
-        bigqueryOptions: this.getBigQueryExecutionOptions(action),
-        dryRun: this.executionOptions.bigquery?.dryRun,
-        plannedType: this.plannedTypeIfSqlDependsOnIt(action),
-        existingMetadata: existingFromJit,
-        isStopped: () => this.stopped,
-        isCancelled: () => this.cancelled,
-        notifyListeners: () => this.notifyListeners(),
-      });
-      const ready = prepareResult.status === "ready";
-      const dryRunTypeConflict = ready && prepareResult.dryRunTypeConflict;
-      if (prepareResult.status === "failed") {
-        actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
-      } else if (prepareResult.status === "cancelled") {
-        actionResult.status = dataform.ActionResult.ExecutionStatus.CANCELLED;
+      let existingFromJit: dataform.ITableMetadata | null | undefined;
+      let ready = true;
+      let dryRunTypeConflict = false;
+
+      if (jitResponse) {
+        if (this.cancelled) {
+          actionResult.status = dataform.ActionResult.ExecutionStatus.CANCELLED;
+          actionResult.tasks.push({
+            status: dataform.TaskResult.ExecutionStatus.SKIPPED,
+            errorMessage: this.skipReason || "Task skipped after cancellation",
+          });
+          ready = false;
+        } else {
+          if (targetTypeOf(action) !== undefined) {
+            const lookup = await fetchExistingTarget({
+              target: action.target,
+              dbadapter: this.dbadapter,
+              actionResult,
+              isCancelled: () => this.cancelled,
+            });
+            if (lookup.status !== "ok") {
+              actionResult.status =
+                lookup.status === "cancelled"
+                  ? dataform.ActionResult.ExecutionStatus.CANCELLED
+                  : dataform.ActionResult.ExecutionStatus.FAILED;
+              ready = false;
+            } else {
+              existingFromJit = lookup.existing;
+            }
+          }
+          if (this.stopped) {
+            return actionResult;
+          }
+          if (ready) {
+            try {
+              action.tasks = this.createTasksFromJitResponse(action, jitResponse, existingFromJit);
+              const query = actionDryRunValidationQuery(
+                jitResponse.table || jitResponse.incrementalTable?.regular || jitResponse.assertion,
+              );
+              if (query) {
+                this.jitDryRunValidationQueries.set(dryRunValidationQueryKey(action.target), query);
+              }
+            } catch (e) {
+              // Building the tasks is still part of JiT compilation, as it was inside
+              // compileJitAction(): keep the same error wording.
+              actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
+              actionResult.tasks.push({
+                status: dataform.TaskResult.ExecutionStatus.FAILED,
+                errorMessage: `JiT compilation error: ${e?.message || String(e)}`,
+              });
+              ready = false;
+            }
+          }
+        }
+      }
+
+      if (ready) {
+        const prepareResult = await prepareTarget({
+          action,
+          actionResult,
+          dbadapter: this.dbadapter,
+          bigqueryOptions: this.getBigQueryExecutionOptions(action),
+          dryRun: this.executionOptions.bigquery?.dryRun,
+          plannedType: this.plannedTypeIfSqlDependsOnIt(action),
+          existingMetadata: existingFromJit,
+          isStopped: () => this.stopped,
+          isCancelled: () => this.cancelled,
+          notifyListeners: () => this.notifyListeners(),
+        });
+        if (prepareResult.status === "failed") {
+          actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
+          ready = false;
+        } else if (prepareResult.status === "cancelled") {
+          actionResult.status = dataform.ActionResult.ExecutionStatus.CANCELLED;
+          ready = false;
+        } else {
+          dryRunTypeConflict = prepareResult.dryRunTypeConflict;
+        }
       }
       // Results of API steps (e.g. delete_table) have no counterpart in action.tasks.
       const sqlTasksDone = actionResult.tasks.filter(
@@ -990,7 +1055,7 @@ export class Runner {
   private async compileJitAction(
     action: dataform.IExecutionAction,
     client: dbadapters.IDbClient,
-  ): Promise<dataform.ITableMetadata | null | undefined> {
+  ): Promise<dataform.IJitCompilationResponse> {
     let compilationTargetType =
       dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_UNSPECIFIED;
     if (action.type === "table") {
@@ -1016,7 +1081,7 @@ export class Runner {
 
     let cancelHandler: ((...args: any[]) => void) | undefined;
     try {
-      const jitResponse = await this.executionOptions.jitCompiler({
+      return await this.executionOptions.jitCompiler({
         request: jitRequest,
         projectDir: this.executionOptions.projectDir,
         dbadapter: this.dbadapter,
@@ -1029,16 +1094,6 @@ export class Runner {
         },
         expectedCoreVersion: this.executionOptions.expectedCoreVersion,
       });
-      const existingMetadata =
-        targetTypeOf(action) !== undefined ? await this.dbadapter.table(action.target) : undefined;
-      action.tasks = this.createTasksFromJitResponse(action, jitResponse, existingMetadata);
-      const query = actionDryRunValidationQuery(
-        jitResponse.table || jitResponse.incrementalTable?.regular || jitResponse.assertion,
-      );
-      if (query) {
-        this.jitDryRunValidationQueries.set(dryRunValidationQueryKey(action.target), query);
-      }
-      return existingMetadata;
     } finally {
       if (cancelHandler) {
         this.eEmitter.removeListener(CANCEL_EVENT, cancelHandler);

@@ -367,6 +367,107 @@ suite("run", ({ afterEach }) => {
     );
   });
 
+  test("JiT metadata lookup failure uses the AoT wording instead of JiT compilation error", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "jit_meta_err" };
+    when(mockAdapter.table(anything())).thenReject(new Error("Access Denied: bigquery.tables.get"));
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "table",
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: inProcessJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    const errorMessage = result.actions[0].tasks[0].errorMessage;
+    expect(errorMessage).to.include(
+      "Could not check the existing object before running the action:",
+    );
+    expect(errorMessage).to.include("Access Denied");
+    expect(errorMessage).to.not.include("JiT compilation error");
+    verify(mockAdapter.execute(anything(), anything())).never();
+  });
+
+  test("JiT skips table() lookup when cancelled while JiT compilation is running", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "jit_cancel" };
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "table",
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: async () => {
+        runner.cancel();
+        return dataform.JitCompilationResponse.create({ table: { query: "SELECT 1 AS id" } });
+      },
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.CANCELLED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.CANCELLED);
+    verify(mockAdapter.table(anything())).never();
+    verify(mockAdapter.execute(anything(), anything())).never();
+  });
+
+  test("JiT preserves JiT compilation error prefix when task construction throws", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target: dataform.ITarget = {
+      database: "db",
+      schema: "catalog.ns",
+      name: "jit_lh_missing_fields",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    };
+    when(mockAdapter.table(anything())).thenResolve(
+      dataform.TableMetadata.create({
+        target,
+        type: dataform.TableMetadata.Type.TABLE,
+      }),
+    );
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "incremental",
+        jitCode: "/* compiled by mock jitCompiler */",
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: async () =>
+        dataform.JitCompilationResponse.create({
+          incrementalTable: {
+            regular: { query: "SELECT 1 AS id" },
+            incremental: { query: "SELECT 2 AS id" },
+          },
+        }),
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].tasks[0].errorMessage).to.include("JiT compilation error:");
+    expect(result.actions[0].tasks[0].errorMessage).to.include("missing schema fields");
+    verify(mockAdapter.execute(anything(), anything())).never();
+  });
+
   test("JiT compilation with RPC calls (ListTables, GetTable, DeleteTable)", async () => {
     const { mockAdapter, adapterInstance } = createMocks();
 
