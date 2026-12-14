@@ -1,0 +1,26 @@
+steps:
+  - name: gcr.io/cloud-builders/gcloud:latest
+    id: scan-post-submit-failures
+    env:
+      - 'POST_SUBMIT_TRIGGER_ID=${_POST_SUBMIT_TRIGGER_ID}'
+      - 'SCAN_HOURS=${_SCAN_HOURS}'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [[ -z "${POST_SUBMIT_TRIGGER_ID}" ]]; then
+        echo "ERROR: Post-submit trigger ID is required" >&2
+        exit 1
+      fi
+
+      CLOUD_BUILD_ACCESS_TOKEN="$(gcloud auth print-access-token)" \
+        python3 scripts/post_submit_failure_tracker.py \
+          --trigger-id "${POST_SUBMIT_TRIGGER_ID}" \
+          --hours "${SCAN_HOURS}" \
+          --scan
+
+substitutions:
+  _POST_SUBMIT_TRIGGER_ID: ""
+  _SCAN_HOURS: "24"
+
+timeout: 600s
