@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import untildify from "untildify";
 
-import { isReplaceableTableType } from "df/cli/api/commands/target_type";
+import { isReplaceableTableType, shortTypeLabel } from "df/cli/api/commands/target_type";
 import { setsDatasetId } from "df/cli/api/utils/query_transforms";
 import { interactiveQuestion, print, printError, printSuccess, printWarning } from "df/cli/console";
 import { targetAsReadableString } from "df/core/targets";
@@ -56,23 +56,6 @@ export function formatBytesInHumanReadableFormat(bytes: number): string {
   return `${value} ${units[i]}`;
 }
 
-function warehouseStateTypeLabel(tableMetadata: dataform.ITableMetadata): string {
-  switch (tableMetadata.type) {
-    case dataform.TableMetadata.Type.TABLE:
-      return "table";
-    case dataform.TableMetadata.Type.VIEW:
-      return "view";
-    case dataform.TableMetadata.Type.MATERIALIZED_VIEW:
-      return "materialized view";
-    case dataform.TableMetadata.Type.EXTERNAL:
-      return "external";
-    case dataform.TableMetadata.Type.SNAPSHOT:
-      return "snapshot";
-    default:
-      return tableMetadata.bigquery?.rawType?.toLowerCase() || "unknown";
-  }
-}
-
 export function formatDatasetWarehouseState(
   datasetType: string,
   tableMetadata?: dataform.ITableMetadata,
@@ -83,7 +66,7 @@ export function formatDatasetWarehouseState(
   }
   const details: string[] = [];
   const existingType = tableMetadata.type ?? dataform.TableMetadata.Type.UNKNOWN;
-  const oldTypeLabel = warehouseStateTypeLabel(tableMetadata);
+  const oldTypeLabel = shortTypeLabel(existingType, tableMetadata.bigquery?.rawType);
   const newTypeLabel =
     datasetType === "view" ? (materialized ? "materialized view" : "view") : "table";
   if (!isReplaceableTableType(existingType)) {

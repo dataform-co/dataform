@@ -301,14 +301,14 @@ suite("formatDatasetWarehouseState", () => {
         type: dataform.TableMetadata.Type.EXTERNAL,
         lastUpdatedMillis: timestampMillis,
       }),
-    ).equals("(type: external, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
+    ).equals("(type: external table, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
       formatDatasetWarehouseState("view", {
         type: dataform.TableMetadata.Type.SNAPSHOT,
         lastUpdatedMillis: timestampMillis,
       }),
-    ).equals("(type: snapshot, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
+    ).equals("(type: table snapshot, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
       formatDatasetWarehouseState("table", {
@@ -317,6 +317,13 @@ suite("formatDatasetWarehouseState", () => {
         lastUpdatedMillis: timestampMillis,
       }),
     ).equals("(type: future_type, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
+
+    expect(
+      formatDatasetWarehouseState("table", {
+        type: dataform.TableMetadata.Type.UNKNOWN,
+        lastUpdatedMillis: timestampMillis,
+      }),
+    ).equals("(type: unknown, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
   });
 });
 

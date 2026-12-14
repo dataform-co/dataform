@@ -15,8 +15,7 @@ export function isReplaceableTableType(type: dataform.TableMetadata.Type): boole
   return REPLACEABLE_TYPES.has(type);
 }
 
-/** Human-readable label for a BigQuery `TableMetadata.Type`. */
-export function typeLabel(type: dataform.TableMetadata.Type, rawType?: string): string {
+function knownTypeLabel(type: dataform.TableMetadata.Type): string | undefined {
   switch (type) {
     case TableType.TABLE:
       return "table";
@@ -29,8 +28,18 @@ export function typeLabel(type: dataform.TableMetadata.Type, rawType?: string): 
     case TableType.SNAPSHOT:
       return "table snapshot";
     default:
-      return rawType ? `object of type "${rawType}"` : "unknown object type";
+      return undefined;
   }
+}
+
+/** Human-readable label for a BigQuery `TableMetadata.Type` in log and error messages. */
+export function typeLabel(type: dataform.TableMetadata.Type, rawType?: string): string {
+  return knownTypeLabel(type) ?? (rawType ? `object of type "${rawType}"` : "unknown object type");
+}
+
+/** Compact label for a BigQuery `TableMetadata.Type` in CLI summaries (e.g. `type: ...`). */
+export function shortTypeLabel(type: dataform.TableMetadata.Type, rawType?: string): string {
+  return knownTypeLabel(type) ?? (rawType ? rawType.toLowerCase() : "unknown");
 }
 
 /** The warehouse object type the action creates, or undefined if the runner doesn't manage it. */
