@@ -30,14 +30,17 @@ EMAIL = "dataform-team@google.com"
 BASE_SHA = "base-sha"
 
 
-def make_pr(number, branch, user=USER, repo=REPO, auto_merge=None):
-    return {
+def make_pr(number, branch, user=USER, repo=REPO, auto_merge=None, body=None):
+    pr = {
         "number": number,
         "node_id": "node-%d" % number,
         "user": {"login": user},
         "head": {"ref": branch, "sha": "head-%d" % number, "repo": {"full_name": repo}},
         "auto_merge": auto_merge,
     }
+    if body is not None:
+        pr["body"] = body
+    return pr
 
 
 def make_commit(sha, message):
@@ -48,13 +51,14 @@ class FakeGitHub:
     """Answers the GitHub API calls of the script and records the mutations."""
 
     def __init__(self, version="3.1.10", prs=(), last_bump_sha="older-sha",
-                 behind_by=0, existing_branches=(), commits=()):
+                 behind_by=0, existing_branches=(), commits=(), total_commits=None):
         self.version = version
         self.prs = list(prs)
         self.last_bump_sha = last_bump_sha
         self.behind_by = behind_by
         self.existing_branches = set(existing_branches)
         self.commits = list(commits)
+        self.total_commits = total_commits
         self.branch_prs = []
         self.pr_files = ["version.bzl"]
         self.gets = []
@@ -96,8 +100,16 @@ class FakeGitHub:
         if path.startswith("/pulls?"):
             page = int(re.search(r"[?&]page=(\d+)", path).group(1))
             return self.prs[(page - 1) * 100:page * 100]
-        if path.startswith("/compare/"):
-            return {"behind_by": self.behind_by, "commits": self.commits}
+        compare_prefix = "/compare/%s...%s?" % (self.last_bump_sha, BASE_SHA)
+        if path.startswith(compare_prefix):
+            page = int(re.search(r"[?&]page=(\d+)", path).group(1))
+            total = len(self.commits) if self.total_commits is None else self.total_commits
+            return {
+                "commits": self.commits[(page - 1) * 100:page * 100],
+                "total_commits": total,
+            }
+        if path.startswith("/compare/main..."):
+            return {"behind_by": self.behind_by}
         raise AssertionError("Unexpected GET " + path)
 
     def graphql(self, query, variables):
@@ -151,6 +163,9 @@ class BreakingCommitTest(unittest.TestCase):
         for message in (
             "chore: update deps\n\nBREAKING CHANGE: proto3 defaults omitted",
             "feat(cli): change output\n\nBREAKING-CHANGE: removed flag",
+            "chore: update deps\r\n\r\nBREAKING CHANGE: CRLF line endings",
+            "chore: update deps\n\n\nBREAKING CHANGE: extra blank lines",
+            "chore: update deps\n\nSome summary.\n\nRefs #123\nBREAKING CHANGE: after trailer\nCo-authored-by: Alice <a@b.c>",
         ):
             with self.subTest(message=message):
                 self.assertTrue(bump.is_breaking_commit(message))
@@ -161,6 +176,9 @@ class BreakingCommitTest(unittest.TestCase):
             "feat(cli): support 4-part Lakehouse targets (#2445)",
             "fix: handle ! in SQL comments",
             "docs: mention BREAKING CHANGE: in guide",
+            "chore: no blank line\nBREAKING CHANGE: missing separator",
+            "chore: wrapped prose\n\nThis commit mentions\nBREAKING CHANGE: mid-paragraph",
+            "chore: missing space\n\nBREAKING CHANGE:no-space",
         ):
             with self.subTest(message=message):
                 self.assertFalse(bump.is_breaking_commit(message))
@@ -584,6 +602,62 @@ class RunTest(unittest.TestCase):
         pr = github.body("POST", "/pulls")
         self.assertEqual(pr["head"], "npm_version_3.2.2")
         self.assertNotIn("breaking changes", pr["body"])
+
+    def test_updates_kept_minor_pr_body_when_second_breaking_commit_lands(self):
+        first = make_commit("a60ec8371234", "chore(deps)!: upgrade protobufjs to 8 (#2568)")
+        second = make_commit("b71fd9485678", "feat(cli)!: drop legacy flag (#2620)")
+        old_body = bump.pr_body("3.2.1", "3.3.0", [first])
+        github = FakeGitHub(
+            version="3.2.1",
+            prs=[make_pr(2603, "npm_version_3.3.0", auto_merge={"x": 1}, body=old_body)],
+            behind_by=1,
+            commits=[first, second],
+        )
+        status, _ = self.run_job(github)
+
+        self.assertEqual(status, "kept")
+        self.assertEqual(github.mutations(), [
+            ("PATCH", "/pulls/2603"),
+            ("PUT", "/pulls/2603/update-branch"),
+        ])
+        updated_body = github.body("PATCH", "/pulls/2603")["body"]
+        self.assertIn("- a60ec837 chore(deps)!: upgrade protobufjs to 8 (#2568)", updated_body)
+        self.assertIn("- b71fd948 feat(cli)!: drop legacy flag (#2620)", updated_body)
+
+    def test_skips_body_patch_when_kept_minor_pr_body_is_up_to_date(self):
+        first = make_commit("a60ec8371234", "chore(deps)!: upgrade protobufjs to 8 (#2568)")
+        current_body = bump.pr_body("3.2.1", "3.3.0", [first])
+        github = FakeGitHub(
+            version="3.2.1",
+            prs=[make_pr(2603, "npm_version_3.3.0", auto_merge={"x": 1}, body=current_body)],
+            commits=[first],
+        )
+        status, _ = self.run_job(github)
+
+        self.assertEqual(status, "kept")
+        self.assertEqual(github.mutations(), [])
+
+    def test_paginates_compare_commits_and_finds_breaking_on_later_page(self):
+        commits = [make_commit("c%07d" % i, "fix: change %d" % i) for i in range(100)]
+        commits.append(make_commit("deadbeef1234", "feat!: breaking on page 2"))
+        github = FakeGitHub(version="3.2.1", commits=commits)
+        status, _ = self.run_job(github)
+
+        self.assertEqual(status, "created")
+        self.assertEqual(github.body("POST", "/pulls")["head"], "npm_version_3.3.0")
+        self.assertIn("/compare/older-sha...base-sha?per_page=100&page=1", github.gets)
+        self.assertIn("/compare/older-sha...base-sha?per_page=100&page=2", github.gets)
+
+    def test_warns_when_compare_commits_are_truncated(self):
+        github = FakeGitHub(
+            version="3.2.1",
+            commits=[make_commit("c0000001", "fix: small change")],
+            total_commits=260,
+        )
+        status, output = self.run_job(github)
+
+        self.assertEqual(status, "created")
+        self.assertIn("WARNING: compare older-sh...base-sha returned 1 of 260 commits", output)
 
 
 if __name__ == "__main__":

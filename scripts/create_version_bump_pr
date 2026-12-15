@@ -59,7 +59,8 @@ VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(-.+)?")
 BRANCH_PREFIX = "npm_version_"
 BUMP_BRANCH = re.compile(r"^npm_ver(?:sion|iosn)_(.+)$")
 BREAKING_SUBJECT = re.compile(r"^[a-zA-Z0-9_-]+(?:\([^)\n]+\))?!:")
-BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
+BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:\s")
+TRAILER_LINE = re.compile(r"^[A-Za-z0-9-]+(?::\s|\s#)")
 
 ENABLE_AUTO_MERGE = """
 mutation($id: ID!, $head: GitObjectID!) {
@@ -139,8 +140,17 @@ def is_breaking_commit(message):
     """True if a commit message indicates a Conventional Commits breaking change."""
     if not message:
         return False
-    subject = message.splitlines()[0]
-    return bool(BREAKING_SUBJECT.match(subject) or BREAKING_FOOTER.search(message))
+    normalized = message.replace("\r\n", "\n")
+    subject = normalized.split("\n", 1)[0]
+    if BREAKING_SUBJECT.match(subject):
+        return True
+    for paragraph in re.split(r"\n[ \t]*\n+", normalized)[1:]:
+        for line in paragraph.split("\n"):
+            if BREAKING_FOOTER.match(line):
+                return True
+            if not TRAILER_LINE.match(line):
+                break
+    return False
 
 
 def breaking_commits(commits):
@@ -173,8 +183,22 @@ def unreleased_commits(base_sha):
     last_bump_sha = last_bump[0]["sha"]
     if last_bump_sha == base_sha:
         return False, []
-    comparison = api("GET", "/compare/%s...%s" % (last_bump_sha, base_sha))
-    return True, comparison.get("commits") or []
+    commits, total_commits, page = [], 0, 1
+    while True:
+        comparison = api(
+            "GET",
+            "/compare/%s...%s?per_page=100&page=%d" % (last_bump_sha, base_sha, page),
+        )
+        batch = comparison.get("commits") or []
+        commits.extend(batch)
+        total_commits = max(total_commits, comparison.get("total_commits") or 0)
+        if len(batch) < 100:
+            break
+        page += 1
+    if total_commits > len(commits):
+        warn("compare %s...%s returned %d of %d commits; breaking commits may be missed" % (
+            last_bump_sha[:8], base_sha[:8], len(commits), total_commits))
+    return True, commits
 
 
 def automated_bump_prs(user):
@@ -235,8 +259,8 @@ def changes_only_version_file(pr):
     return [changed["filename"] for changed in files] == [VERSION_FILE]
 
 
-def refresh(pr):
-    """Enables auto-merge on a kept PR and brings it up to date with the base branch."""
+def refresh(pr, expected_body=None):
+    """Enables auto-merge on a kept PR, syncs its description and updates its branch."""
     number = pr["number"]
     if not changes_only_version_file(pr):
         # Auto-merge is only safe for the one-file bump this job creates; an
@@ -245,6 +269,14 @@ def refresh(pr):
         if pr.get("auto_merge"):
             disable_auto_merge(pr)
         return
+    if expected_body is not None and pr.get("body") != expected_body:
+        print("Updating the description of PR #%d" % number)
+        if not DRY_RUN:
+            try:
+                api("PATCH", "/pulls/%d" % number, {"body": expected_body})
+            except urllib.error.URLError as error:
+                warn("could not update the description of PR #%d: %s" % (
+                    number, describe(error)))
     # Before the branch update: the mutation expects the head the PR has now.
     if not pr.get("auto_merge"):
         enable_auto_merge(pr)
@@ -352,9 +384,10 @@ def run():
         else:
             close_stale(pr, new)
     if kept:
+        expected_body = pr_body(current, new, breaking) if breaking else None
         for pr in kept:
             print("Keeping PR #%d, which already bumps the version to %s" % (pr["number"], new))
-            refresh(pr)
+            refresh(pr, expected_body)
         return "kept"
     if not has_unreleased:
         print("No commits on %s since the last version bump; nothing to release" % BASE_BRANCH)
