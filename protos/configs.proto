@@ -107,6 +107,10 @@ message WorkflowSettings {
   map<string, string> default_job_labels = 20;
 
   // Optional. Project-level defaults for 4-part Lakehouse targets.
+  //
+  // Actions target Lakehouse only when they specify a `lakehouse` block.
+  //
+  // See [BigQuery Lakehouse guide](https://github.com/dataform-co/dataform/blob/main/docs/lakehouse.md).
   DefaultLakehouseConfig default_lakehouse_config = 21;
 
   // Project-level defaults for BigQuery Apache Iceberg tables.
@@ -128,12 +132,13 @@ message WorkflowSettings {
     string connection = 4;
   }
 
-  // Project-level defaults for 4-part Lakehouse targets.
+  // Project-level defaults for 4-part Lakehouse targets. See the
+  // [BigQuery Lakehouse guide](https://github.com/dataform-co/dataform/blob/main/docs/lakehouse.md).
   message DefaultLakehouseConfig {
-    // Optional. Default Lakehouse catalog name.
+    // Optional. Default Lakehouse catalog name. Cannot contain `.`.
     string catalog = 1;
 
-    // Optional. Default Lakehouse namespace name.
+    // Optional. Default Lakehouse namespace name. Cannot contain `.`.
     string namespace = 2;
   }
 }
@@ -168,7 +173,9 @@ message ActionConfig {
     // dependency_targets as well.
     optional bool include_dependent_assertions = 5;
 
-    // Configuration options for a Lakehouse (4-part) target.
+    // Configuration options for a Lakehouse (4-part) target. Use instead of
+    // `dataset` (takes precedence if both are set). Missing fields fall back to
+    // `defaultLakehouseConfig`.
     LakehouseConfig lakehouse = 6;
   }
 
@@ -268,11 +275,14 @@ message ActionConfig {
     string table_folder_subpath = 5;
   }
 
+  // Configuration for a 4-part BigQuery Lakehouse (`project.catalog.namespace.table`) target.
+  // Fields omitted here fall back to `defaultLakehouseConfig` in `workflow_settings.yaml`. See
+  // the [BigQuery Lakehouse guide](https://github.com/dataform-co/dataform/blob/main/docs/lakehouse.md).
   message LakehouseConfig {
-    // The Lakehouse catalog name.
+    // The Lakehouse catalog name. Cannot contain `.`. Overrides `defaultLakehouseConfig.catalog`.
     string catalog = 1;
 
-    // The Lakehouse namespace name.
+    // The Lakehouse namespace name. Cannot contain `.`. Overrides `defaultLakehouseConfig.namespace`.
     string namespace = 2;
   }
 
@@ -377,7 +387,8 @@ message ActionConfig {
     // the allowed keys and values.
     map<string, string> job_labels = 26;
 
-    // Configuration options for a Lakehouse (4-part) table.
+    // Configuration options for a Lakehouse (4-part) table. Cannot be combined
+    // with `dataset` or `iceberg`.
     LakehouseConfig lakehouse = 27;
   }
 
@@ -636,7 +647,9 @@ message ActionConfig {
     // See `defaultJobLabels` for the allowed keys and values.
     map<string, string> job_labels = 31;
 
-    // Configuration options for a Lakehouse (4-part) incremental table.
+    // Configuration options for a Lakehouse (4-part) incremental table. Cannot
+    // be combined with `dataset` or `iceberg`. Requires `defaultDataset` in
+    // `workflow_settings.yaml`.
     LakehouseConfig lakehouse = 32;
   }
 
@@ -750,7 +763,8 @@ message ActionConfig {
     // for the allowed keys and values.
     map<string, string> job_labels = 14;
 
-    // Configuration options for a Lakehouse (4-part) operation target.
+    // Configuration options for a Lakehouse (4-part) operation target. Requires
+    // `hasOutput: true` and cannot be combined with `dataset`.
     LakehouseConfig lakehouse = 15;
   }
 
@@ -776,7 +790,8 @@ message ActionConfig {
     // A list of user-defined tags with which the action should be labeled.
     repeated string tags = 7;
 
-    // Configuration options for a Lakehouse (4-part) declaration target.
+    // Configuration options for a Lakehouse (4-part) declaration target. Cannot
+    // be combined with `dataset`.
     LakehouseConfig lakehouse = 8;
   }
 
