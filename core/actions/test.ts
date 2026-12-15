@@ -51,10 +51,6 @@ export interface ITestConfig extends INamedConfig {
    * Rows are matched as a multiset: each distinct row must appear the same number of times in both
    * results. Values are compared the same way as when order matters, and column names are still
    * matched regardless of case. Elements of an `ARRAY` column are still compared in order.
-   *
-   * Only the Dataform CLI supports this so far, starting with the release that adds it. Earlier CLI
-   * releases and Dataform Cloud ignore it and compare rows by position, so upgrading
-   * `@dataform/core` alone isn't enough.
    */
   ignoreRowOrder?: boolean;
 }
@@ -217,9 +213,7 @@ export class Test extends ActionBuilder<dataform.Test> {
 
   /**
    * Compares rows regardless of their order, for a tested query without `ORDER BY`. Each distinct
-   * row must still appear the same number of times in both results. Only the Dataform CLI supports
-   * this so far, starting with the release that adds it. Earlier CLI releases and Dataform Cloud
-   * ignore it and compare rows by position, so upgrading `@dataform/core` alone isn't enough.
+   * row must still appear the same number of times in both results.
    *
    * In a SQLX file, set `ignoreRowOrder: true` in the config block.
    */

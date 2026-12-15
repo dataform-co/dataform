@@ -1,4 +1,3 @@
-import { BigQuery } from "@google-cloud/bigquery";
 import { expect } from "chai";
 
 import { test as runTests } from "df/cli/api/commands/test";
@@ -203,20 +202,16 @@ suite("test command", () => {
     });
 
     test("distinguishes decimal objects from strings", async () => {
-      for (const type of ["NUMERIC", "BIGNUMERIC"]) {
-        const actualRows = BigQuery.mergeSchemaWithRows_(
-          { fields: [{ name: "v", type }] },
-          [{ f: [{ v: "1.1" }] }],
-          { wrapIntegers: false },
-        );
-        const result = await runOne(actualRows, [{ v: "1.1" }], true);
+      // The BigQuery client returns NUMERIC and BIGNUMERIC values as objects whose JSON is the
+      // decimal string.
+      const decimal = { toJSON: () => "1.1" };
+      const result = await runOne([{ v: decimal }], [{ v: "1.1" }], true);
 
-        expect(result.messages, type).deep.equals([
-          "Ignoring row order, 1 expected row was missing and 1 unexpected row was found.",
-          'Missing row (expected 1, saw 0): {"v": "1.1"}',
-          'Unexpected row (expected 0, saw 1): {"v": object("1.1")}',
-        ]);
-      }
+      expect(result.messages).deep.equals([
+        "Ignoring row order, 1 expected row was missing and 1 unexpected row was found.",
+        'Missing row (expected 1, saw 0): {"v": "1.1"}',
+        'Unexpected row (expected 0, saw 1): {"v": object("1.1")}',
+      ]);
     });
 
     test("shows each row as its own side returned it", async () => {

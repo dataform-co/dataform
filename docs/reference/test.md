@@ -94,9 +94,7 @@ ___
 ▸ **ignoreRowOrder**(`ignoreRowOrder?`: `boolean`): `this`
 
 Compares rows regardless of their order, for a tested query without `ORDER BY`. Each distinct
-row must still appear the same number of times in both results. Only the Dataform CLI supports
-this so far, starting with the release that adds it. Earlier CLI releases and Dataform Cloud
-ignore it and compare rows by position, so upgrading `@dataform/core` alone isn't enough.
+row must still appear the same number of times in both results.
 
 In a SQLX file, set `ignoreRowOrder: true` in the config block.
 

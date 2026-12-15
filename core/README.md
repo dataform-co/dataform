@@ -356,7 +356,7 @@ input "stg_orders" {
 SELECT DATE("2026-01-01") AS order_date, "PL" AS country_code, 2 AS total_orders
 ```
 
-Rows are compared by position, so a dataset query without `ORDER BY` can fail only because the rows came back in another order. Set `ignoreRowOrder: true` in the config block (or call `.ignoreRowOrder()` in JavaScript) to compare them as a multiset instead: order is ignored, but each distinct row must appear the same number of times. Only the Dataform CLI supports this so far, starting with the release that adds it; earlier CLI releases and Dataform Cloud ignore it and still compare by position.
+Rows are compared by position, so a dataset query without `ORDER BY` can fail only because the rows came back in another order. Set `ignoreRowOrder: true` in the config block (or call `.ignoreRowOrder()` in JavaScript) to compare them as a multiset instead: order is ignored, but each distinct row must appear the same number of times.
 
 ---
 
