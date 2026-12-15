@@ -25,7 +25,8 @@ overrides:
   linkify-it: "^5.0.2"
   "@eslint/plugin-kit": "^0.7.2"
   fast-uri: "^3.1.7"
-  "minimatch@>=7.0.0 <11.0.10": "^11.0.10"
+# Pin minimatch to registry-available versions while preserving compatibility with dependencies requiring older major versions.
+  "minimatch@": "11.0.10"
   "glob@<14.0.6": "^14.0.6"
 # Temporary pins to registry-available versions; safe to remove once newer versions are available.
   "@rollup/plugin-commonjs>@rollup/pluginutils": "5.5.1"
