@@ -184,6 +184,35 @@ class MergeJunitXmlTest(unittest.TestCase):
             with self.assertRaisesRegex(merger.MergeError, "expected root element"):
                 merger.merge_junit_xml(logs, os.path.join(tmp, "out.xml"))
 
+    def test_fails_on_negative_or_non_finite_time(self):
+        for raw_time in ("-1", "nan", "inf", "-inf"):
+            with self.subTest(time=raw_time):
+                with tempfile.TemporaryDirectory() as tmp:
+                    logs = os.path.join(tmp, "bazel-testlogs")
+                    out = os.path.join(tmp, "out.xml")
+                    write_file(
+                        os.path.join(logs, "a/test.xml"),
+                        f'<testsuite name="//a:t" tests="1" time="{raw_time}">'
+                        '<testcase name="x"/></testsuite>',
+                    )
+                    with self.assertRaisesRegex(merger.MergeError, "invalid time="):
+                        merger.merge_junit_xml(logs, out)
+                    self.assertFalse(os.path.exists(out))
+
+    def test_fails_when_zero_tests_reported(self):
+        for xml in (
+            '<testsuite name="//a:t" tests="0"></testsuite>',
+            '<testsuite name="//a:t"></testsuite>',
+        ):
+            with self.subTest(xml=xml):
+                with tempfile.TemporaryDirectory() as tmp:
+                    logs = os.path.join(tmp, "bazel-testlogs")
+                    out = os.path.join(tmp, "out.xml")
+                    write_file(os.path.join(logs, "a/test.xml"), xml)
+                    with self.assertRaisesRegex(merger.MergeError, "No test cases found"):
+                        merger.merge_junit_xml(logs, out)
+                    self.assertFalse(os.path.exists(out))
+
 
 if __name__ == "__main__":
     unittest.main()

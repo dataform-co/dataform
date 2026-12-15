@@ -6,13 +6,14 @@ rejects symlinks resolving outside /workspace, so bazel-testlogs/**/test.xml
 cannot be listed directly. This script follows symlinks under bazel-testlogs,
 deduplicates resolved test.xml targets, merges all <testsuite> elements into one
 <testsuites> XML file, strips <system-out>/<system-err> elements, and asserts
-that at least one <testsuite> is present with zero failures, errors, or skips
-(Cloud Build marks any suite with skipped > 0 as INCOMPLETE).
+that at least one <testsuite> and one test are present with zero failures,
+errors, or skips (Cloud Build marks any suite with skipped > 0 as INCOMPLETE).
 
 Usage: ./scripts/merge_junit_xml <bazel-testlogs-dir> <output-xml-path>
 """
 
 import argparse
+import math
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -88,12 +89,18 @@ def _parse_time(suite, source):
     if raw is None or raw == "":
         return 0.0
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError as err:
         raise MergeError(
             "%s: testsuite %r has non-numeric time=%r"
             % (source, suite.attrib.get("name", ""), raw)
         ) from err
+    if not math.isfinite(value) or value < 0:
+        raise MergeError(
+            "%s: testsuite %r has invalid time=%r"
+            % (source, suite.attrib.get("name", ""), raw)
+        )
+    return value
 
 
 def _extract_suites(path):
@@ -163,6 +170,8 @@ def merge_junit_xml(root_dir, output_path):
 
     if suite_count < 1:
         raise MergeError("No <testsuite> elements found under %s" % root_dir)
+    if total_tests < 1:
+        raise MergeError("No test cases found under %s (tests=0)" % root_dir)
 
     merged_root.set("tests", str(total_tests))
     merged_root.set("failures", "0")
