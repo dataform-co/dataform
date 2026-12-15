@@ -35,6 +35,15 @@ const JIT_CONTEXT_CONSTANTS = ["adapter", "data", "executionData"]
   .map((name) => `const ${name} = jctx.${name} ? jctx.${name} : undefined;`)
   .join("\n    ");
 
+const SQL_PLACEHOLDER_CHECK_NAME = "__dataformSqlPlaceholder";
+
+// Every `${...}` placeholder in SQLX SQL is passed through this function in the generated code.
+// A placeholder that evaluates to undefined would otherwise be emitted as the text "undefined".
+const SQL_PLACEHOLDER_CHECK =
+  `const ${SQL_PLACEHOLDER_CHECK_NAME} = (source, value) => { ` +
+  'if (value === undefined) { throw new Error("SQL placeholder ${" + source + "} evaluated to undefined."); } ' +
+  "return value; };";
+
 export const INVALID_YAML_ERROR_STRING = "is not a valid YAML file";
 
 export function compile(code: string, path: string): string {
@@ -202,6 +211,7 @@ function buildJitCodeString(js: string, returnBlock: string): string {
   const jitCode = `async (jctx) => {
     ${JIT_CONTEXT_FUNCTIONS}
     ${JIT_CONTEXT_CONSTANTS}
+    ${SQL_PLACEHOLDER_CHECK}
     ${js}
     ${returnBlock}
     }`;
@@ -283,6 +293,7 @@ function compileSqlxAot(parts: SqlxParts, path: string): string {
   sqlContextable: (ctx) => {
     ${CONTEXT_FUNCTIONS}
     ${CONTEXT_CONSTANTS}
+    ${SQL_PLACEHOLDER_CHECK}
     ${js}
     return [${sql.map((sqlOp) => `\`${sqlOp}\``)}];
   },
@@ -291,6 +302,7 @@ function compileSqlxAot(parts: SqlxParts, path: string): string {
       ? `(ctx) => {
     ${CONTEXT_FUNCTIONS}
     ${CONTEXT_CONSTANTS}
+    ${SQL_PLACEHOLDER_CHECK}
     ${js}
     return \`${incremental}\`
   }`
@@ -301,6 +313,7 @@ function compileSqlxAot(parts: SqlxParts, path: string): string {
       ? `(ctx) => {
     ${CONTEXT_FUNCTIONS}
     ${CONTEXT_CONSTANTS}
+    ${SQL_PLACEHOLDER_CHECK}
     ${js}
     return [${preOperations.map((preOpSql) => `\`${preOpSql}\``)}];
   }`
@@ -311,6 +324,7 @@ function compileSqlxAot(parts: SqlxParts, path: string): string {
       ? `(ctx) => {
     ${CONTEXT_FUNCTIONS}
     ${CONTEXT_CONSTANTS}
+    ${SQL_PLACEHOLDER_CHECK}
     ${js}
     return [${postOperations.map((postOpSql) => `\`${postOpSql}\``)}];
   }`
@@ -323,6 +337,7 @@ function compileSqlxAot(parts: SqlxParts, path: string): string {
           `{
             refName: [${labelParts.map((labelPart) => `"${labelPart}"`).join(", ")}],
             contextable: (ctx) => {
+              ${SQL_PLACEHOLDER_CHECK}
               ${js}
               return \`${value}\`;
             }
@@ -463,5 +478,32 @@ function escapeNode(node: string | SyntaxTreeNode) {
   if (typeof node === "string") {
     return SQL_STATEMENT_ESCAPERS.get(SyntaxTreeNodeType.SQL_LITERAL_STRING)(node);
   }
-  return node.concatenate(SQL_STATEMENT_ESCAPERS);
+  if (node.type === SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER) {
+    return checkedPlaceholder(node);
+  }
+  const escaper = SQL_STATEMENT_ESCAPERS.get(node.type) || ((str: string) => str);
+  // Placeholders can also sit inside SQL string literals, as children of the literal's node.
+  return node
+    .children()
+    .map((child) => {
+      if (typeof child === "string") {
+        return escaper(child);
+      }
+      if (child.type === SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER) {
+        return checkedPlaceholder(child);
+      }
+      return child.concatenate();
+    })
+    .join("");
+}
+
+/** Rewrites `${expression}` so that the generated code fails if the expression is undefined. */
+function checkedPlaceholder(node: SyntaxTreeNode) {
+  if (!node.isClosed()) {
+    // A placeholder without its closing brace is left as written, so that the generated code
+    // fails with a syntax error instead of being completed here.
+    return node.concatenate();
+  }
+  const expression = node.concatenate().slice("${".length, "}".length * -1);
+  return `\${${SQL_PLACEHOLDER_CHECK_NAME}(${JSON.stringify(expression.trim())}, (${expression}))}`;
 }
