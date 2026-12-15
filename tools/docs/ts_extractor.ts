@@ -1,5 +1,5 @@
+import * as ts from "@typescript/typescript6";
 import * as fs from "fs";
-import * as ts from "typescript";
 
 import { SQLX_CONTEXT_FUNCTIONS } from "df/core/compilers";
 import { SESSION_GLOBAL_METHODS } from "df/core/session";

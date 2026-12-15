@@ -181,6 +181,23 @@ Once this file is provided, you can also run the canary test itself on your own 
 ./scripts/run_canary_test
 ```
 
+### Negative canary test
+
+Another script, running on each PR that touches relevant paths as well as periodically on `main`, checks that the canary test fails as expected when provided with a faulty Core bundle. The purpose is to guard against potential false negatives introduced by changes to the tests or the Cloud backend.
+
+The script reuses `./scripts/run_canary_test`, and thus requires the same configuration to run locally.
+
+To run the negative test, provide the path to a test case directory containing the Core bundle (`package.tar.gz`) and one of:
+
+- `expected_error.json`, with the expected compilation error, or
+- `version.txt`, with the expected Core version, if the bundle is expected to compile but return unexpected output.
+
+The existing test cases are described in [`tools/canary/negative/README.md`](tools/canary/negative/README.md). Example:
+
+```bash
+./scripts/run_negative_canary_test tools/canary/negative/failed_import
+```
+
 ### Building
 
 Building the CLI will build most of the required components.
@@ -229,13 +246,13 @@ To merge one of these PRs, check the changes and the release notes, approve it, 
 
 ### Automated Version Bumps
 
-Merging a change of `DF_VERSION` in `version.bzl` to `main` publishes the npm packages. Every week a scheduled Cloud Build trigger runs `cloudbuild-version.yaml` (`scripts/create_version_bump_pr`), which opens a PR titled `chore: bump DF_VERSION from X to Y (automated)` from the branch `npm_version_<version>` that increases the patch version:
+Merging a change of `DF_VERSION` in `version.bzl` to `main` publishes the npm packages. Every week a scheduled Cloud Build trigger runs `cloudbuild-version.yaml` (`scripts/create_version_bump_pr`), which opens a PR titled `chore: bump DF_VERSION from X to Y (automated)` from the branch `npm_version_<version>` that increases the patch version (or bumps the minor version and resets patch to `0` when unreleased commits include a Conventional Commits breaking change):
 
 - If `main` has no commits since the last change of `version.bzl`, there is nothing to release and no PR is opened.
 - If an automated bump PR for the next version is already open, it is kept and its branch is brought up to date with `main`. If it changes anything other than `version.bzl`, the job disables auto-merge on it and leaves it alone.
-- Automated bump PRs for any other version (for example after a manual version bump was merged) are closed and their branches are deleted.
+- Automated bump PRs for any other version (for example after a manual version bump was merged or a breaking commit landed on `main`) are closed and their branches are deleted.
 
-To release, check that the PR only changes the version in `version.bzl` and approve it. Auto-merge is normally already enabled (the job logs a warning if it couldn't enable it), so GitHub merges the PR once the required checks pass and its branch is up to date with `main`. If `main` moves ahead before that, update the branch or wait for the next run of the job. To release at any other time, or to bump the minor or major version, open a version bump PR by hand.
+To release, check that the PR only changes the version in `version.bzl` and approve it. Auto-merge is normally already enabled (the job logs a warning if it couldn't enable it), so GitHub merges the PR once the required checks pass and its branch is up to date with `main`. If `main` moves ahead before that, update the branch or wait for the next run of the job. To release at any other time, or to bump the minor or major version manually, open a version bump PR by hand.
 
 To hold a release, don't approve the PR. Turning auto-merge off or closing the PR doesn't hold it: the next run enables auto-merge again or opens a new PR. Don't push other changes to an `npm_version_<version>` branch, since the job resets such a branch when no open PR uses it.
 
