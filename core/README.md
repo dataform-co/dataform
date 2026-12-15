@@ -125,6 +125,8 @@ my-dataform-project/
 
 A `.sqlx` file combines a `config {}` metadata block, optional JavaScript (`js {}`) and hook blocks, and a SQL body with `${...}` JavaScript template interpolation.
 
+If a `${...}` placeholder in SQL evaluates to `undefined`, compilation fails with an error naming the expression (for JiT actions, when the action is JiT-compiled). Use an explicit fallback such as `${value ?? ""}` to emit an empty string instead. Other values—including `null`, `""`, `0`, and `false`—are interpolated as before.
+
 ### SQLX Code Blocks
 
 | Block | Supported Action Types | Description |

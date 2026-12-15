@@ -118,6 +118,7 @@ ts_test_suite(
         "main_property_graphs_test.ts",
         "main_session_test.ts",
         "main_sqlx_chars_test.ts",
+        "main_sqlx_placeholders_test.ts",
         "main_workflow_settings_test.ts",
         "package_test.ts",
         "path_test.ts",
