@@ -1,10 +1,9 @@
-import { load as loadYaml, YAMLException } from "js-yaml";
-
 import * as Path from "df/core/path";
 import {
   extractSqlxTopLevelConfigProperties,
   SqlxConfigPropertyValue,
 } from "df/core/sqlx_config_scanner";
+import { loadYaml, YAMLException } from "df/core/yaml";
 import { SyntaxTreeNode, SyntaxTreeNodeType } from "df/sqlx/lexer";
 
 /** @internal Exported only for repository documentation tooling. */
