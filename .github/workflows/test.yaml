@@ -117,8 +117,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Minimum supported Node.js version, previous LTS, and current Bazel toolchain major.
-        node-version: ["22.12.0", 24, 26]
+        # Minimum supported Node.js version, newest 24.x, and newest 26.x (the Bazel toolchain major).
+        node-version: ["24.15.0", 24, 26]
     permissions:
       contents: read
     steps:
@@ -158,7 +158,7 @@ jobs:
           node dist/smoke/smoke_test_bundle.js --shell cmd --core-tarball dist/core/package.tar.gz
 
   test-unsupported-node:
-    name: CLI unsupported Node check (Linux, Node 20.18.3)
+    name: CLI unsupported Node check (Linux, Node 22)
     needs: build-linux
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -168,7 +168,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20.18.3"
+          # The newest 22.x, the most likely unsupported version.
+          node-version: 22
 
       - name: Download CLI tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -176,7 +177,7 @@ jobs:
           name: dataform-cli-tarball
           path: dist/cli
 
-      - name: Verify @dataform/cli fails clearly on Node 20.18.3
+      - name: Verify @dataform/cli fails clearly on Node 22
         run: |
           npm install -g --engine-strict=false dist/cli/package.tar.gz
           set +e
@@ -185,12 +186,8 @@ jobs:
           set -e
           echo "$output"
           if [ "$status" -eq 0 ]; then
-            echo "Expected dataform to exit non-zero on Node 20.18.3"
+            echo "Expected dataform to exit non-zero on Node $(node --version)"
             exit 1
           fi
-          echo "$output" | grep -q "22.12.0"
-          echo "$output" | grep -q "20.18.3"
-          if echo "$output" | grep -q "ERR_REQUIRE_ESM"; then
-            echo "Unexpected ERR_REQUIRE_ESM failure before Node version check"
-            exit 1
-          fi
+          echo "$output" | grep -q "24.15.0"
+          echo "$output" | grep -qF "detected $(node --version)"
