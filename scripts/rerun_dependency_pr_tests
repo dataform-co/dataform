@@ -18,8 +18,8 @@ add any new versions aren't re-run.
 Environment:
   RERUN_TRIGGER   Comma-separated names of the Cloud Build push triggers
                   (required).
-  PROJECT_ID      Cloud Build project of the trigger (required).
-  REGION          Region of the trigger (required).
+  PROJECT_ID      Cloud Build project of the triggers (required).
+  REGION          Region of the triggers (required).
   CI_REGISTRY     Registry the tests install from (host/path/; required).
   REGISTRY_TOKEN  Access token for CI_REGISTRY (required).
   GITHUB_TOKEN    Token for the GitHub API (optional; raises the rate limit).
