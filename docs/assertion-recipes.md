@@ -8,7 +8,7 @@ Patterns for writing assertions. For how assertions work, see the [assertions se
 
 The built-in `rowConditions` assertion has one `UNION ALL` branch per condition. On a [clustered table](https://cloud.google.com/bigquery/docs/clustered-tables), those branches can read the same blocks more than once. A [manual assertion](reference/assertion.md) can check all the conditions in one scan instead, and return one row per failing condition with its number of failing rows.
 
-Use it only if you don't need the failing rows, the table is clustered, and every condition filters on the clustering columns. In tests, it saved bytes only when several conditions failed on overlapping ranges of those columns, such as thresholds on the same column. If any condition filters on another column, it can bill more than the built-in assertion. On tables that aren't clustered, both billed the same bytes in tests. Compare the bytes billed by both before switching.
+Use it only if you don't need the failing rows, the table is clustered, and every condition filters on the clustering columns. It typically saves bytes only when several conditions fail on overlapping ranges of those columns, such as thresholds on the same column. If any condition filters on another column, it can bill more than the built-in assertion. On tables that aren't clustered, both generally bill the same bytes. Compare the bytes billed by both before switching.
 
 ### Example
 
