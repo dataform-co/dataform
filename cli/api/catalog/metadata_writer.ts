@@ -153,8 +153,10 @@ export class KnowledgeCatalogMetadataWriter {
     }
 
     const client = this.clientProvider();
+    let attempt = 1;
     let delayMillis = NOT_FOUND_INITIAL_DELAY_MILLIS;
-    for (let attempt = 1; attempt <= NOT_FOUND_MAX_ATTEMPTS; attempt++) {
+    let retriedAfterEntryExists = false;
+    while (attempt <= NOT_FOUND_MAX_ATTEMPTS) {
       try {
         await client.updateEntry(request, { retry: CATALOG_RETRY_CONFIG });
         return;
@@ -162,13 +164,19 @@ export class KnowledgeCatalogMetadataWriter {
         let entryNotFound = isNotFoundError(e);
         // When a BigQuery table is newly created, UpdateEntry may return PERMISSION_DENIED
         // before the entry is synced in Knowledge Catalog. Check GetEntry to distinguish
-        // transient sync delay (GetEntry returns NOT_FOUND) from genuine IAM denial.
-        if (!entryNotFound && isPermissionDeniedError(e)) {
+        // transient sync delay from genuine IAM denial.
+        if (!entryNotFound && isPermissionDeniedError(e) && !retriedAfterEntryExists) {
           try {
             await client.getEntry(
               { name: request.entry.name, view: "BASIC" },
               { retry: CATALOG_RETRY_CONFIG },
             );
+            // GetEntry succeeded: the entry may have finished syncing in the window between
+            // UpdateEntry and GetEntry. Retry UpdateEntry once immediately (without sleeping)
+            // so transient sync races succeed without adding backoff latency for callers that
+            // genuinely have get permission but lack update permission.
+            retriedAfterEntryExists = true;
+            continue;
           } catch (getErr) {
             entryNotFound = isNotFoundError(getErr);
           }
@@ -176,6 +184,7 @@ export class KnowledgeCatalogMetadataWriter {
 
         if (entryNotFound) {
           if (attempt < NOT_FOUND_MAX_ATTEMPTS) {
+            attempt++;
             await this.sleepFn(delayMillis);
             delayMillis *= 2;
             continue;

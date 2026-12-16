@@ -265,15 +265,17 @@ suite("run", ({ afterEach }) => {
     expect(executedSqlFull).to.contain("SELECT 'full' as t");
 
     // 2. Mock that the table now exists in the warehouse
-    executionGraph.warehouseState.tables.push({
+    const existingTableMetadata = {
       target,
       type: dataform.TableMetadata.Type.TABLE,
       fields: [{ name: "t" }],
-    });
+    };
+    executionGraph.warehouseState.tables.push(existingTableMetadata);
 
     // 3. Second run - table exists, should use 'incremental' path
     const { mockAdapter: mockAdapterIncremental, adapterInstance: adapterInstanceIncremental } =
       createMocks();
+    when(mockAdapterIncremental.table(anything())).thenResolve(existingTableMetadata as any);
     runner = new Runner(adapterInstanceIncremental, executionGraph, {
       jitCompiler: inProcessJitCompiler,
     });
@@ -301,11 +303,13 @@ suite("run", ({ afterEach }) => {
       },
     ]);
     // Mock that the table already exists in the warehouse as a TABLE with a 't' field
-    executionGraph.warehouseState.tables.push({
+    const existingTableMetadata = {
       target,
       type: dataform.TableMetadata.Type.TABLE,
       fields: [{ name: "t" }],
-    });
+    };
+    executionGraph.warehouseState.tables.push(existingTableMetadata);
+    when(mockAdapter.table(anything())).thenResolve(existingTableMetadata as any);
 
     const runner = new Runner(adapterInstance, executionGraph, {
       jitCompiler: inProcessJitCompiler,
@@ -326,6 +330,142 @@ suite("run", ({ afterEach }) => {
         "from (SELECT 'inc' as t\n" +
         ") as insertions",
     );
+  });
+
+  test("JiT materialized view preserves materialized flag and checks fresh table() once", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "mv_jit" };
+    when(mockAdapter.table(anything())).thenResolve(
+      dataform.TableMetadata.create({
+        target,
+        type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+      }),
+    );
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "view",
+        materialized: true,
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: inProcessJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    verify(mockAdapter.table(anything())).once();
+    verify(mockAdapter.deleteTable(anything(), anything())).never();
+    const [executedSql] = capture(mockAdapter.execute).last();
+    expect(executedSql).to.equal(
+      "create or replace materialized view `db.sch.mv_jit` as SELECT 1 AS id",
+    );
+  });
+
+  test("JiT metadata lookup failure uses the AoT wording instead of JiT compilation error", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "jit_meta_err" };
+    when(mockAdapter.table(anything())).thenReject(new Error("Access Denied: bigquery.tables.get"));
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "table",
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: inProcessJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    const errorMessage = result.actions[0].tasks[0].errorMessage;
+    expect(errorMessage).to.include(
+      "Could not check the existing object before running the action:",
+    );
+    expect(errorMessage).to.include("Access Denied");
+    expect(errorMessage).to.not.include("JiT compilation error");
+    verify(mockAdapter.execute(anything(), anything())).never();
+  });
+
+  test("JiT skips table() lookup when cancelled while JiT compilation is running", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "jit_cancel" };
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "table",
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: async () => {
+        runner.cancel();
+        return dataform.JitCompilationResponse.create({ table: { query: "SELECT 1 AS id" } });
+      },
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.CANCELLED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.CANCELLED);
+    verify(mockAdapter.table(anything())).never();
+    verify(mockAdapter.execute(anything(), anything())).never();
+  });
+
+  test("JiT preserves JiT compilation error prefix when task construction throws", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target: dataform.ITarget = {
+      database: "db",
+      schema: "catalog.ns",
+      name: "jit_lh_missing_fields",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    };
+    when(mockAdapter.table(anything())).thenResolve(
+      dataform.TableMetadata.create({
+        target,
+        type: dataform.TableMetadata.Type.TABLE,
+      }),
+    );
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "incremental",
+        jitCode: "/* compiled by mock jitCompiler */",
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: async () =>
+        dataform.JitCompilationResponse.create({
+          incrementalTable: {
+            regular: { query: "SELECT 1 AS id" },
+            incremental: { query: "SELECT 2 AS id" },
+          },
+        }),
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].tasks[0].errorMessage).to.include("JiT compilation error:");
+    expect(result.actions[0].tasks[0].errorMessage).to.include("missing schema fields");
+    verify(mockAdapter.execute(anything(), anything())).never();
   });
 
   test("JiT compilation with RPC calls (ListTables, GetTable, DeleteTable)", async () => {

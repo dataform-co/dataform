@@ -229,12 +229,42 @@ suite("warnAboutOverrideProtectedFullRefresh", ({ beforeEach, afterEach }) => {
             target: { database: "db", schema: "schema", name: "inc_was_view" },
             tasks: [{ type: "statement", statement: "SELECT 1" }],
           },
+          {
+            type: "table",
+            tableType: "incremental",
+            target: { database: "db", schema: "schema", name: "inc_was_mv" },
+            tasks: [{ type: "statement", statement: "SELECT 1" }],
+          },
+          {
+            type: "table",
+            tableType: "incremental",
+            target: { database: "db", schema: "schema", name: "inc_was_external" },
+            tasks: [{ type: "statement", statement: "SELECT 1" }],
+          },
+          {
+            type: "table",
+            tableType: "incremental",
+            target: { database: "db", schema: "schema", name: "inc_was_snapshot" },
+            tasks: [{ type: "statement", statement: "SELECT 1" }],
+          },
         ],
         warehouseState: {
           tables: [
             {
               target: { database: "db", schema: "schema", name: "inc_was_view" },
               type: dataform.TableMetadata.Type.VIEW,
+            },
+            {
+              target: { database: "db", schema: "schema", name: "inc_was_mv" },
+              type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+            },
+            {
+              target: { database: "db", schema: "schema", name: "inc_was_external" },
+              type: dataform.TableMetadata.Type.EXTERNAL,
+            },
+            {
+              target: { database: "db", schema: "schema", name: "inc_was_snapshot" },
+              type: dataform.TableMetadata.Type.SNAPSHOT,
             },
           ],
         },
@@ -246,6 +276,18 @@ suite("warnAboutOverrideProtectedFullRefresh", ({ beforeEach, afterEach }) => {
         },
         {
           target: { database: "db", schema: "schema", name: "inc_was_view" },
+          protected: true,
+        },
+        {
+          target: { database: "db", schema: "schema", name: "inc_was_mv" },
+          protected: true,
+        },
+        {
+          target: { database: "db", schema: "schema", name: "inc_was_external" },
+          protected: true,
+        },
+        {
+          target: { database: "db", schema: "schema", name: "inc_was_snapshot" },
           protected: true,
         },
       ],

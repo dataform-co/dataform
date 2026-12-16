@@ -68,6 +68,9 @@ jobs:
       - name: Run JUnit XML merge script tests
         run: ./scripts/merge_junit_xml_test.py
 
+      - name: Run dependency PR test re-run script tests
+        run: ./scripts/rerun_dependency_pr_tests_test.py
+
   # Unit and integration tests run on Cloud Build (cloudbuild-test.yaml); this job only
   # builds the packages and the smoke test bundle that the Windows job needs.
   build-linux:
