@@ -25,10 +25,10 @@ overrides:
   linkify-it: "^5.0.2"
   "@eslint/plugin-kit": "^0.7.2"
   fast-uri: "^3.1.7"
-# Pin to 11.0.10, the newest registry-available patched version; switch back to "^11.0.10" once newer versions are available.
+  # Pin to 11.0.10, the newest registry-available patched version; switch back to "^11.0.10" once newer versions are available.
   "minimatch@>=7.0.0": "11.0.10"
   "glob@<14.0.6": "^14.0.6"
-# Temporary pins to registry-available versions; safe to remove once newer versions are available.
+  # Temporary pins to registry-available versions; safe to remove once newer versions are available.
   "@rollup/plugin-commonjs>@rollup/pluginutils": "5.5.1"
   "@types/estree": "1.0.10"
 
