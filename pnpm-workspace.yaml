@@ -25,8 +25,12 @@ overrides:
   linkify-it: "^5.0.2"
   "@eslint/plugin-kit": "^0.7.2"
   fast-uri: "^3.1.7"
-  "minimatch@>=7.0.0 <11.0.10": "^11.0.10"
+  # Pin to 11.0.10, the newest registry-available patched version; switch back to "^11.0.10" once newer versions are available.
+  "minimatch@>=7.0.0": "11.0.10"
   "glob@<14.0.6": "^14.0.6"
+  # Temporary pins to registry-available versions; safe to remove once newer versions are available.
+  "@rollup/plugin-commonjs>@rollup/pluginutils": "5.5.1"
+  "@types/estree": "1.0.10"
 
 # typescript-eslint@8.x still declares a peer dependency on typescript <6.1.0
 # while eslint.config.js redirects its TypeScript API imports to @typescript/typescript6.
