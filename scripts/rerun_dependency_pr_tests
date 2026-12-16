@@ -105,10 +105,10 @@ def run_trigger(trigger, sha):
         return True
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
-        print("  WARNING: could not run the trigger: " + result.stderr.strip()[-500:],
+        print("  WARNING: could not run %s: %s" % (trigger, result.stderr.strip()[-500:]),
               file=sys.stderr)
         return False
-    print("  started build " + result.stdout.strip())
+    print("  %s: started build %s" % (trigger, result.stdout.strip()))
     return True
 
 

@@ -7,6 +7,7 @@ Usage: ./scripts/rerun_dependency_pr_tests_test.py
 import importlib.machinery
 import importlib.util
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -50,6 +51,40 @@ class TriggerRunsTest(unittest.TestCase):
 
     def test_prefix_of_another_trigger_doesnt_match(self):
         self.assertEqual(tool.trigger_runs([run("canary-" + TESTS)], TESTS), [])
+
+
+class RunTriggerTest(unittest.TestCase):
+    """run_trigger() with gcloud replaced by a fake."""
+
+    def run_trigger(self, returncode=0, stdout="", stderr="", dry_run=False):
+        result = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
+        env = {"PROJECT_ID": "project", "REGION": "region"}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(tool, "DRY_RUN", dry_run), \
+                mock.patch.object(tool.subprocess, "run", return_value=result) as run, \
+                mock.patch("builtins.print") as printed:
+            ok = tool.run_trigger(CANARY, "abc123")
+        self.command = run.call_args[0][0] if run.called else None
+        return ok, printed.call_args
+
+    def test_started_build_is_logged_with_the_trigger(self):
+        ok, logged = self.run_trigger(stdout="build-1\n")
+        self.assertTrue(ok)
+        self.assertEqual(logged, mock.call("  %s: started build build-1" % CANARY))
+        self.assertEqual(self.command[:5], ["gcloud", "builds", "triggers", "run", CANARY])
+        self.assertIn("--sha=abc123", self.command)
+
+    def test_failure_is_logged_with_the_trigger(self):
+        ok, logged = self.run_trigger(returncode=1, stderr="PERMISSION_DENIED\n")
+        self.assertFalse(ok)
+        self.assertEqual(logged, mock.call(
+            "  WARNING: could not run %s: PERMISSION_DENIED" % CANARY, file=sys.stderr))
+
+    def test_dry_run_doesnt_call_gcloud(self):
+        ok, logged = self.run_trigger(dry_run=True)
+        self.assertTrue(ok)
+        self.assertIsNone(self.command)
+        self.assertIn("[dry run] gcloud builds triggers run " + CANARY, logged[0][0])
 
 
 class ProcessTest(unittest.TestCase):
