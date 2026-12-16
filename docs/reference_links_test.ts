@@ -85,6 +85,7 @@ suite("docs/reference/configs.md links", () => {
     const linkingDocs = new Set(links.map(({ docPath }) => docPath));
     expect([...linkingDocs]).to.include.members([
       "core/README.md",
+      "docs/lakehouse.md",
       "docs/lineage.md",
       "docs/property_graphs.md",
     ]);
