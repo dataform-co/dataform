@@ -186,6 +186,7 @@ suite("@dataform/api/sql", () => {
       {
         type: "table",
         tableType: "view",
+        materialized: true,
         target: {
           schema: "schema",
           name: "materialized",
