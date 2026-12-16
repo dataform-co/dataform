@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""Runs the Cloud Build tests on fork PRs once a maintainer has reviewed them.
+
+The Cloud Build push triggers only run on branches of this repo, so PRs from
+forks don't get their checks automatically. This script, run every few minutes
+from a scheduled Cloud Build trigger (cloudbuild-fork-pr-tests.yaml), runs each
+trigger in TEST_TRIGGERS on a fork PR's head commit with
+`gcloud builds triggers run --sha`, which reports the checks on the PR. Nobody
+outside the repo can start the tests on their own code: it takes a user with
+write access (write, maintain or admin), in one of two ways.
+
+1. Approval. The tests start on their own when the PR is approved at its head
+   commit: at least MIN_APPROVALS users with write access approved it and none
+   of them requested changes. GitHub records the commit that a review applies
+   to: a push that changes the PR's diff leaves the review at the old commit,
+   so an approval never covers code that was pushed later, while a push that
+   doesn't change the diff (e.g. "Update branch") moves the review to the new
+   head, so keeping an approved PR up to date doesn't need a new approval
+   (scripts/bot_pr_auto_merge relies on the same for dependency PRs). The
+   tests are started once per head commit; use "Re-run" on the check to run
+   them again.
+
+2. `/test` comment. A user with write access comments `/test` (a line with just
+   that), e.g. to see the results before reviewing. Comments updated in the
+   last WINDOW_MINUTES are handled:
+     - the PR's head commit must have arrived before the comment (its arrival
+       time is the earliest check suite that GitHub created for it on push,
+       which, unlike the commit date, the author can't set), and the branch
+       must not have been force-pushed since (which could move it back to an
+       older commit). Otherwise the tests aren't run and the PR gets a reply
+       asking for a new `/test`, so nobody runs code that wasn't looked at;
+     - each comment is handled once: replies carry a hidden marker with the
+       comment's ID, and a trigger that already ran on the head commit after
+       the comment isn't run again.
+
+Only the code from the default branch runs here; the triggers then build the
+fork's commit, like the `/gcbrun` command of the PR triggers.
+
+Environment:
+  GITHUB_TOKEN    Token for the GitHub API: reads PRs, reviews, comments,
+                  permissions and checks, and posts the replies (required).
+  TEST_TRIGGERS   Comma-separated names of the Cloud Build push triggers
+                  (required).
+  PROJECT_ID      Cloud Build project of the triggers (required).
+  REGION          Region of the triggers (required).
+  GITHUB_REPO     owner/repo (default dataform-co/dataform).
+  MIN_APPROVALS   Approvals at the head commit that start the tests (default 1).
+  WINDOW_MINUTES  How far back to look for comments (default 30; more than the
+                  schedule, so a late or failed run doesn't lose a comment).
+  DRY_RUN         If "1" or "true", only print what would be done.
+"""
+
+import datetime
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+REPO = os.environ.get("GITHUB_REPO") or "dataform-co/dataform"
+MIN_APPROVALS = int(os.environ.get("MIN_APPROVALS") or "1")
+WINDOW_MINUTES = int(os.environ.get("WINDOW_MINUTES") or "30")
+DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
+COMMAND = "/test"
+WRITE_PERMISSIONS = {"admin", "maintain", "write"}
+MARKER = "<!-- test-command:%d -->"
+
+REVIEWS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      latestOpinionatedReviews(first: 100) {
+        nodes { state authorCanPushToRepository commit { oid } }
+      }
+    }
+  }
+}
+"""
+
+
+# --- GitHub API ----------------------------------------------------------------
+
+class ApiError(RuntimeError):
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+def request(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+        "User-Agent": "run_fork_pr_tests",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request("https://api.github.com" + path, data=data, method=method,
+                                 headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            payload = response.read()
+    except urllib.error.HTTPError as error:
+        raise ApiError("%s %s failed: HTTP %d %s: %s" % (
+            method, path, error.code, error.reason,
+            error.read().decode(errors="replace")), error.code) from error
+    return json.loads(payload) if payload else None
+
+
+def graphql(query, **variables):
+    owner, name = REPO.split("/")
+    result = request("POST", "/graphql", {
+        "query": query, "variables": dict(variables, owner=owner, name=name)})
+    if result.get("errors"):
+        raise RuntimeError("; ".join(e.get("message", str(e)) for e in result["errors"]))
+    return result["data"]["repository"]
+
+
+def paged(path):
+    """Returns all items of a list endpoint (path without page parameters)."""
+    items, page = [], 1
+    separator = "&" if "?" in path else "?"
+    while True:
+        batch = request("GET", "%s%sper_page=100&page=%d" % (path, separator, page))
+        items.extend(batch)
+        if len(batch) < 100:
+            return items
+        page += 1
+
+
+# --- Decisions (no side effects; tested) ---------------------------------------
+
+def parse_time(value):
+    return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=datetime.timezone.utc)
+
+
+def parse_triggers(value):
+    return [t.strip() for t in (value or "").split(",") if t.strip()]
+
+
+def fork_of(pr):
+    """Returns the full name of the fork that the PR comes from, or None for a
+    PR from this repo or from a deleted fork."""
+    head_repo = (pr["head"].get("repo") or {}).get("full_name")
+    return head_repo if head_repo and head_repo != REPO else None
+
+
+def trigger_runs(check_runs, trigger):
+    return [r for r in check_runs
+            if r["name"] == trigger or r["name"].startswith(trigger + " (")]
+
+
+def has_run(check_runs, trigger):
+    """True if the trigger has any check run."""
+    return bool(trigger_runs(check_runs, trigger))
+
+
+def ran_after(check_runs, trigger, since):
+    """True if the trigger has a check run started at or after `since`."""
+    return any(r.get("started_at") and parse_time(r["started_at"]) >= since
+               for r in trigger_runs(check_runs, trigger))
+
+
+# Approvals.
+
+def approvals(reviews, sha):
+    """Returns how many users with write access approved the PR at the commit.
+    reviews are the latest opinionated reviews (GraphQL nodes)."""
+    return sum(1 for r in reviews
+               if r.get("authorCanPushToRepository") and r["state"] == "APPROVED"
+               and (r.get("commit") or {}).get("oid") == sha)
+
+
+def changes_requested(reviews):
+    """True if a user with write access requested changes."""
+    return any(r.get("authorCanPushToRepository") and r["state"] == "CHANGES_REQUESTED"
+               for r in reviews)
+
+
+# `/test` comments.
+
+def is_command(body):
+    """True if a line of the comment is exactly the command."""
+    return any(line.strip() == COMMAND for line in (body or "").splitlines())
+
+
+def pr_number(comment):
+    """Returns the PR number of an issue comment, or None for an issue."""
+    if "/pull/" not in comment.get("html_url", ""):
+        return None
+    return int(comment["issue_url"].rstrip("/").rsplit("/", 1)[1])
+
+
+def arrival(check_suites):
+    """Returns when the commit arrived: the earliest check suite, or None."""
+    times = [parse_time(s["created_at"]) for s in check_suites if s.get("created_at")]
+    return min(times) if times else None
+
+
+def force_pushed_after(events, since):
+    """True if the PR's branch was force-pushed at or after `since`."""
+    return any(e.get("event") == "head_ref_force_pushed" and e.get("created_at")
+               and parse_time(e["created_at"]) >= since for e in events)
+
+
+def handled(comment_id, pr_comments):
+    """True if a reply to the command comment was already posted."""
+    marker = MARKER % comment_id
+    return any(marker in (c.get("body") or "") for c in pr_comments)
+
+
+# --- Actions -------------------------------------------------------------------
+
+_permissions = {}
+# (commit, trigger) started in this run: their check runs may not be there yet.
+_started = set()
+
+
+def can_write(login):
+    """True if the user has write access to the repo."""
+    if not login:
+        return False
+    if login not in _permissions:
+        try:
+            data = request("GET", "/repos/%s/collaborators/%s/permission" % (
+                REPO, urllib.parse.quote(login)))
+            _permissions[login] = data.get("permission") in WRITE_PERMISSIONS
+        except ApiError as e:
+            if e.code != 404:  # Not a user (e.g. a bot).
+                raise
+            _permissions[login] = False
+    return _permissions[login]
+
+
+def fetch_reviews(number):
+    return graphql(REVIEWS_QUERY, number=number)["pullRequest"][
+        "latestOpinionatedReviews"]["nodes"]
+
+
+def fetch_check_runs(sha):
+    return request("GET", "/repos/%s/commits/%s/check-runs?filter=all&per_page=100" % (
+        REPO, sha))["check_runs"]
+
+
+def reply(number, comment_id, text):
+    body = text + "\n\n" + MARKER % comment_id
+    if DRY_RUN:
+        print("  [dry run] reply on #%d: %s" % (number, text))
+        return
+    request("POST", "/repos/%s/issues/%d/comments" % (REPO, number), {"body": body})
+
+
+def run_trigger(trigger, sha):
+    command = ["gcloud", "builds", "triggers", "run", trigger,
+               "--project=" + os.environ["PROJECT_ID"], "--region=" + os.environ["REGION"],
+               "--sha=" + sha, "--format=value(metadata.build.id)"]
+    if DRY_RUN:
+        print("  [dry run] " + " ".join(command))
+        return True
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        print("  WARNING: could not run %s: %s" % (trigger, result.stderr.strip()[-500:]),
+              file=sys.stderr)
+        return False
+    print("  %s: started build %s" % (trigger, result.stdout.strip()))
+    return True
+
+
+def start(triggers, sha, already_ran):
+    """Runs the triggers on the commit, except for those that already_ran says
+    have run or that were started earlier in this run. Returns the triggers
+    that were started and those that couldn't be."""
+    started, failed = [], []
+    for trigger in triggers:
+        if (sha, trigger) in _started or already_ran(trigger):
+            continue
+        if run_trigger(trigger, sha):
+            _started.add((sha, trigger))
+            started.append(trigger)
+        else:
+            failed.append(trigger)
+    return started, failed
+
+
+def outcome(started, failed, sha):
+    """Describes what start() did, for the log."""
+    parts = []
+    if started:
+        parts.append("started %s on %s" % (", ".join(started), sha[:7]))
+    if failed:
+        parts.append("could not start %s (trying again in the next run)" % ", ".join(failed))
+    return "; ".join(parts) or "the tests already ran on %s" % sha[:7]
+
+
+def process_approved(pr, triggers):
+    """Starts the tests of a fork PR that is approved at its head commit;
+    returns a short status."""
+    number, sha = pr["number"], pr["head"]["sha"]
+    reviews = fetch_reviews(number)
+    if changes_requested(reviews):
+        return "changes requested"
+    count = approvals(reviews, sha)
+    if count < MIN_APPROVALS:
+        return "%d of %d approval(s) at its head commit %s" % (count, MIN_APPROVALS, sha[:7])
+    runs = fetch_check_runs(sha)
+    started, failed = start(triggers, sha, lambda trigger: has_run(runs, trigger))
+    return "approved; " + outcome(started, failed, sha)
+
+
+def process_command(comment, triggers):
+    """Handles one `/test` comment on a PR; returns a short status."""
+    number = pr_number(comment)
+    login = comment["user"]["login"]
+    pr = request("GET", "/repos/%s/pulls/%d" % (REPO, number))
+    if pr["state"] != "open":
+        return "PR is closed"
+    if not fork_of(pr):
+        return "not a PR from a fork"
+    if not can_write(login):
+        return "@%s has no write access; ignored" % login
+    if handled(comment["id"], paged("/repos/%s/issues/%d/comments" % (REPO, number))):
+        return "already handled"
+    sha = pr["head"]["sha"]
+    requested = parse_time(comment["updated_at"])
+    arrived = arrival(request("GET", "/repos/%s/commits/%s/check-suites?per_page=100" % (
+        REPO, sha))["check_suites"])
+    if arrived is None:
+        return "head commit %s has no check suites yet; trying again later" % sha[:7]
+    if arrived > requested or force_pushed_after(
+            paged("/repos/%s/issues/%d/events" % (REPO, number)), requested):
+        reply(number, comment["id"],
+              "New commits were pushed after the `%s` comment, so the tests weren't started. "
+              "Check the new commits and comment `%s` again." % (COMMAND, COMMAND))
+        return "the branch changed after the comment; asked for a new one"
+    runs = fetch_check_runs(sha)
+    started, failed = start(triggers, sha, lambda trigger: ran_after(runs, trigger, requested))
+    # No reply while a trigger couldn't be started, so that the next run tries
+    # again (it skips the triggers that did start).
+    if started and not failed:
+        reply(number, comment["id"],
+              "Started the Cloud Build tests (%s) on %s, requested by @%s." % (
+                  ", ".join("`%s`" % t for t in started), sha[:7], login))
+    return outcome(started, failed, sha)
+
+
+def main():
+    triggers = parse_triggers(os.environ.get("TEST_TRIGGERS"))
+    for name in ("GITHUB_TOKEN", "PROJECT_ID", "REGION"):
+        if not os.environ.get(name):
+            sys.exit("%s must be set" % name)
+    if not triggers:
+        sys.exit("TEST_TRIGGERS must be set")
+    ok = True
+    suffix = " (dry run)" if DRY_RUN else ""
+
+    # The comments first: they also apply to PRs that aren't approved.
+    since = (datetime.datetime.now(datetime.timezone.utc)
+             - datetime.timedelta(minutes=WINDOW_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    comments = [c for c in paged("/repos/%s/issues/comments?since=%s&sort=updated&direction=asc"
+                                 % (REPO, since))
+                if is_command(c.get("body")) and pr_number(c) is not None]
+    print("=== %d `%s` comment(s) since %s%s" % (len(comments), COMMAND, since, suffix))
+    for comment in comments:
+        try:
+            status = process_command(comment, triggers)
+        except (urllib.error.URLError, RuntimeError, KeyError) as e:  # Keep going.
+            status, ok = "WARNING: %s" % e, False
+        print("PR #%d, comment %d by @%s: %s" % (
+            pr_number(comment), comment["id"], comment["user"]["login"], status))
+
+    prs = [pr for pr in paged("/repos/%s/pulls?state=open" % REPO) if fork_of(pr)]
+    print("=== %d open PR(s) from forks%s" % (len(prs), suffix))
+    for pr in prs:
+        try:
+            status = process_approved(pr, triggers)
+        except (urllib.error.URLError, RuntimeError, KeyError) as e:  # Keep going.
+            status, ok = "WARNING: %s" % e, False
+        print("PR #%d (%s): %s" % (pr["number"], pr["title"], status))
+    if not ok:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
