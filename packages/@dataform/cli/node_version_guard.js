@@ -1,7 +1,7 @@
 'use strict';
 (function enforceMinNodeVersion() {
-  var REQUIRED_MAJOR = 22;
-  var REQUIRED_MINOR = 12;
+  var REQUIRED_MAJOR = 24;
+  var REQUIRED_MINOR = 15;
   var REQUIRED_PATCH = 0;
   var REQUIRED_VERSION = REQUIRED_MAJOR + "." + REQUIRED_MINOR + "." + REQUIRED_PATCH;
   var rawVersion =
