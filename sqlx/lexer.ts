@@ -3,6 +3,9 @@ import * as moo from "moo";
 const LEXER_STATE_NAMES = {
   SQL: "sql",
   JS_BLOCK: "jsBlock",
+  JS_BLOCK_DIVISION: "jsBlockDivision",
+  JS_REGEX: "jsRegex",
+  JS_REGEX_CHAR_CLASS: "jsRegexCharClass",
   JS_TEMPLATE_STRING: "jsTemplateString",
   INNER_SQL_BLOCK: "innerSqlBlock",
   SQL_SINGLE_QUOTE_STRING: "innerSingleQuote",
@@ -33,12 +36,40 @@ const SQL_LEXER_TOKEN_NAMES = {
 const JS_BLOCK_LEXER_TOKEN_NAMES = {
   SINGLE_LINE_COMMENT: LEXER_STATE_NAMES.JS_BLOCK + "_singleLineComment",
   MULTI_LINE_COMMENT: LEXER_STATE_NAMES.JS_BLOCK + "_multiLineComment",
+  WHITESPACE: LEXER_STATE_NAMES.JS_BLOCK + "_whitespace",
   SINGLE_QUOTE_STRING: LEXER_STATE_NAMES.JS_BLOCK + "_singleQuoteString",
   DOUBLE_QUOTE_STRING: LEXER_STATE_NAMES.JS_BLOCK + "_doubleQuoteString",
   START_JS_TEMPLATE_STRING: LEXER_STATE_NAMES.JS_BLOCK + "_startJsTemplateString",
+  START_REGEX: LEXER_STATE_NAMES.JS_BLOCK + "_startRegex",
   START_JS_BLOCK: LEXER_STATE_NAMES.JS_BLOCK + "_startJsBlock",
   CLOSE_BLOCK: LEXER_STATE_NAMES.JS_BLOCK + "_closeBlock",
+  SPREAD: LEXER_STATE_NAMES.JS_BLOCK + "_spread",
+  OPTIONAL_CHAIN: LEXER_STATE_NAMES.JS_BLOCK + "_optionalChain",
+  NUMBER: LEXER_STATE_NAMES.JS_BLOCK + "_number",
+  PROPERTY_PREFIX: LEXER_STATE_NAMES.JS_BLOCK + "_propertyPrefix",
+  IDENTIFIER: LEXER_STATE_NAMES.JS_BLOCK + "_identifier",
+  INCREMENT_DECREMENT: LEXER_STATE_NAMES.JS_BLOCK + "_incrementDecrement",
+  ARROW: LEXER_STATE_NAMES.JS_BLOCK + "_arrow",
+  LPAREN: LEXER_STATE_NAMES.JS_BLOCK + "_lparen",
+  RPAREN: LEXER_STATE_NAMES.JS_BLOCK + "_rparen",
+  RBRACKET: LEXER_STATE_NAMES.JS_BLOCK + "_rbracket",
+  SEMICOLON: LEXER_STATE_NAMES.JS_BLOCK + "_semicolon",
   CAPTURE_EVERYTHING_ELSE: LEXER_STATE_NAMES.JS_BLOCK + "_captureEverythingElse",
+};
+
+const JS_REGEX_LEXER_TOKEN_NAMES = {
+  ESCAPED_CHAR: LEXER_STATE_NAMES.JS_REGEX + "_escapedChar",
+  START_CHAR_CLASS: LEXER_STATE_NAMES.JS_REGEX + "_startCharClass",
+  CLOSE_REGEX: LEXER_STATE_NAMES.JS_REGEX + "_closeRegex",
+  LINE_TERMINATOR: LEXER_STATE_NAMES.JS_REGEX + "_lineTerminator",
+  CAPTURE_EVERYTHING_ELSE: LEXER_STATE_NAMES.JS_REGEX + "_captureEverythingElse",
+};
+
+const JS_REGEX_CHAR_CLASS_LEXER_TOKEN_NAMES = {
+  ESCAPED_CHAR: LEXER_STATE_NAMES.JS_REGEX_CHAR_CLASS + "_escapedChar",
+  CLOSE_CHAR_CLASS: LEXER_STATE_NAMES.JS_REGEX_CHAR_CLASS + "_closeCharClass",
+  LINE_TERMINATOR: LEXER_STATE_NAMES.JS_REGEX_CHAR_CLASS + "_lineTerminator",
+  CAPTURE_EVERYTHING_ELSE: LEXER_STATE_NAMES.JS_REGEX_CHAR_CLASS + "_captureEverythingElse",
 };
 
 const JS_TEMPLATE_STRING_LEXER_TOKEN_NAMES = {
@@ -194,11 +225,183 @@ const WHOLE_TOKEN_NODE_MAPPINGS = new Map<string, SyntaxTreeNodeType>([
   ],
 ]);
 
+const JS_BLOCK_START_TOKEN_TYPES = new Set<string>([
+  SQL_LEXER_TOKEN_NAMES.START_CONFIG,
+  SQL_LEXER_TOKEN_NAMES.START_JS,
+  SQL_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
+  JS_BLOCK_LEXER_TOKEN_NAMES.START_JS_BLOCK,
+  JS_TEMPLATE_STRING_LEXER_TOKEN_NAMES.START_JS_BLOCK,
+  INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
+  SQL_SINGLE_QUOTE_STRING_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
+  SQL_DOUBLE_QUOTE_STRING_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
+  SQL_TRIPLE_SINGLE_QUOTE_STRING_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
+  SQL_TRIPLE_DOUBLE_QUOTE_STRING_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
+]);
+
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "await",
+  "case",
+  "delete",
+  "do",
+  "else",
+  "in",
+  "instanceof",
+  "new",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+
+const CONTROL_PAREN_KEYWORDS = new Set(["if", "while", "for", "with"]);
+
+const BLOCK_PRECEDING_KEYWORDS = new Set(["else", "do", "try", "finally", "catch", "static"]);
+
+interface IJsLexFrame {
+  regexAllowed: boolean;
+  prevWasPropertyPrefix: boolean;
+  expectControlParen: boolean;
+  canStartStatementBlock: boolean;
+  parenIsControlStack: boolean[];
+  returnedToJsBlock: boolean;
+  regexAllowedAfterClose: boolean;
+}
+
+function updateJsLexState(tokenType: string, tokenValue: string, jsFrameStack: IJsLexFrame[]) {
+  if (JS_BLOCK_START_TOKEN_TYPES.has(tokenType)) {
+    const isNestedJsBlock = tokenType === JS_BLOCK_LEXER_TOKEN_NAMES.START_JS_BLOCK;
+    const parentFrame = isNestedJsBlock ? jsFrameStack[jsFrameStack.length - 1] : undefined;
+    const isStatementBlock =
+      tokenType === SQL_LEXER_TOKEN_NAMES.START_JS || Boolean(parentFrame?.canStartStatementBlock);
+    jsFrameStack.push({
+      regexAllowed: true,
+      prevWasPropertyPrefix: false,
+      expectControlParen: false,
+      canStartStatementBlock: isStatementBlock,
+      parenIsControlStack: [],
+      returnedToJsBlock: isNestedJsBlock,
+      regexAllowedAfterClose: Boolean(parentFrame?.canStartStatementBlock),
+    });
+    return;
+  }
+
+  if (tokenType === JS_BLOCK_LEXER_TOKEN_NAMES.CLOSE_BLOCK) {
+    const closedFrame = jsFrameStack.pop();
+    if (closedFrame?.returnedToJsBlock && jsFrameStack.length > 0) {
+      const parentFrame = jsFrameStack[jsFrameStack.length - 1];
+      parentFrame.regexAllowed = closedFrame.regexAllowedAfterClose;
+      parentFrame.prevWasPropertyPrefix = false;
+      parentFrame.expectControlParen = false;
+      parentFrame.canStartStatementBlock = closedFrame.regexAllowedAfterClose;
+      lexer.setState(
+        parentFrame.regexAllowed ? LEXER_STATE_NAMES.JS_BLOCK : LEXER_STATE_NAMES.JS_BLOCK_DIVISION,
+      );
+    }
+    return;
+  }
+
+  if (jsFrameStack.length === 0) {
+    return;
+  }
+
+  const frame = jsFrameStack[jsFrameStack.length - 1];
+
+  if (
+    tokenType === JS_TEMPLATE_STRING_LEXER_TOKEN_NAMES.CLOSE_STRING ||
+    tokenType === JS_REGEX_LEXER_TOKEN_NAMES.CLOSE_REGEX ||
+    tokenType === JS_REGEX_LEXER_TOKEN_NAMES.LINE_TERMINATOR ||
+    tokenType === JS_REGEX_CHAR_CLASS_LEXER_TOKEN_NAMES.LINE_TERMINATOR
+  ) {
+    frame.regexAllowed = false;
+    frame.prevWasPropertyPrefix = false;
+    frame.expectControlParen = false;
+    frame.canStartStatementBlock = false;
+    lexer.setState(LEXER_STATE_NAMES.JS_BLOCK_DIVISION);
+    return;
+  }
+
+  switch (tokenType) {
+    case JS_BLOCK_LEXER_TOKEN_NAMES.SINGLE_LINE_COMMENT:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.MULTI_LINE_COMMENT:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.WHITESPACE:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.START_JS_TEMPLATE_STRING:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.START_REGEX:
+      return;
+    case JS_BLOCK_LEXER_TOKEN_NAMES.SINGLE_QUOTE_STRING:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.DOUBLE_QUOTE_STRING:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.NUMBER:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.INCREMENT_DECREMENT:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.RBRACKET:
+      frame.regexAllowed = false;
+      frame.prevWasPropertyPrefix = false;
+      frame.expectControlParen = false;
+      frame.canStartStatementBlock = false;
+      break;
+    case JS_BLOCK_LEXER_TOKEN_NAMES.OPTIONAL_CHAIN:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.PROPERTY_PREFIX:
+      frame.regexAllowed = false;
+      frame.prevWasPropertyPrefix = true;
+      frame.expectControlParen = false;
+      frame.canStartStatementBlock = false;
+      break;
+    case JS_BLOCK_LEXER_TOKEN_NAMES.IDENTIFIER: {
+      const word = tokenValue;
+      const isKeyword = !frame.prevWasPropertyPrefix;
+      frame.regexAllowed = isKeyword && REGEX_PRECEDING_KEYWORDS.has(word);
+      frame.prevWasPropertyPrefix = false;
+      if (isKeyword && CONTROL_PAREN_KEYWORDS.has(word)) {
+        frame.expectControlParen = true;
+      } else if (!(isKeyword && word === "await" && frame.expectControlParen)) {
+        frame.expectControlParen = false;
+      }
+      frame.canStartStatementBlock = isKeyword && BLOCK_PRECEDING_KEYWORDS.has(word);
+      break;
+    }
+    case JS_BLOCK_LEXER_TOKEN_NAMES.LPAREN:
+      frame.parenIsControlStack.push(frame.expectControlParen);
+      frame.regexAllowed = true;
+      frame.prevWasPropertyPrefix = false;
+      frame.expectControlParen = false;
+      frame.canStartStatementBlock = false;
+      break;
+    case JS_BLOCK_LEXER_TOKEN_NAMES.RPAREN: {
+      const closedControlParen = frame.parenIsControlStack.pop() ?? false;
+      frame.regexAllowed = closedControlParen;
+      frame.prevWasPropertyPrefix = false;
+      frame.expectControlParen = false;
+      frame.canStartStatementBlock = true;
+      break;
+    }
+    case JS_BLOCK_LEXER_TOKEN_NAMES.ARROW:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.SEMICOLON:
+      frame.regexAllowed = true;
+      frame.prevWasPropertyPrefix = false;
+      frame.expectControlParen = false;
+      frame.canStartStatementBlock = true;
+      break;
+    case JS_BLOCK_LEXER_TOKEN_NAMES.SPREAD:
+    case JS_BLOCK_LEXER_TOKEN_NAMES.CAPTURE_EVERYTHING_ELSE:
+      frame.regexAllowed = true;
+      frame.prevWasPropertyPrefix = false;
+      frame.expectControlParen = false;
+      frame.canStartStatementBlock = false;
+      break;
+    default:
+      return;
+  }
+
+  lexer.setState(
+    frame.regexAllowed ? LEXER_STATE_NAMES.JS_BLOCK : LEXER_STATE_NAMES.JS_BLOCK_DIVISION,
+  );
+}
+
 export class SyntaxTreeNode {
   public static create(code: string) {
     const parentNode = new SyntaxTreeNode(SyntaxTreeNodeType.SQL);
     let currentNode = parentNode;
     const nodeStack = [currentNode];
+    const jsFrameStack: IJsLexFrame[] = [];
     lexer.reset(code);
     for (const token of lexer) {
       if (!token.type) {
@@ -215,6 +418,7 @@ export class SyntaxTreeNode {
         currentNode = newCurrentNode;
       } else if (CLOSE_TOKEN_TYPES.has(token.type)) {
         currentNode.push(token.value);
+        currentNode.closed = true;
         nodeStack.pop();
         currentNode = nodeStack[nodeStack.length - 1];
       } else if (WHOLE_TOKEN_NODE_MAPPINGS.has(token.type)) {
@@ -224,6 +428,7 @@ export class SyntaxTreeNode {
       } else {
         currentNode.push(token.value);
       }
+      updateJsLexState(token.type, token.value, jsFrameStack);
     }
     return parentNode;
   }
@@ -232,10 +437,18 @@ export class SyntaxTreeNode {
     return typeof node !== "string";
   }
 
+  // Set when the lexer reaches the token that closes this node. A node that is opened but never
+  // closed, such as a `${` without a matching `}`, stays unclosed.
+  private closed = false;
+
   public constructor(
     public readonly type: SyntaxTreeNodeType,
     private allChildren: Array<string | SyntaxTreeNode> = [],
   ) {}
+
+  public isClosed() {
+    return this.closed;
+  }
 
   public children() {
     return this.allChildren.slice();
@@ -351,30 +564,94 @@ function buildSqlxLexer(): { [x: string]: moo.Rules } {
     lineBreaks: true,
   };
 
-  const jsBlockLexer: moo.Rules = {};
-  jsBlockLexer[JS_BLOCK_LEXER_TOKEN_NAMES.SINGLE_LINE_COMMENT] = /\/\/.*?$/;
-  jsBlockLexer[JS_BLOCK_LEXER_TOKEN_NAMES.MULTI_LINE_COMMENT] = /\/\*[\s\S]*?\*\//;
-  jsBlockLexer[JS_BLOCK_LEXER_TOKEN_NAMES.SINGLE_QUOTE_STRING] = {
-    match: /'(?:\\(?:\r\n|[\s\S])|[^\r\n'\\])*'/,
+  const buildJsBlockLexer = (allowRegex: boolean): moo.Rules => {
+    const rules: moo.Rules = {};
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.SINGLE_LINE_COMMENT] = /\/\/[^\r\n\u2028\u2029]*/;
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.MULTI_LINE_COMMENT] = {
+      match: /\/\*[\s\S]*?\*\//,
+      lineBreaks: true,
+    };
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.WHITESPACE] = {
+      match: /\s+/,
+      lineBreaks: true,
+    };
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.SINGLE_QUOTE_STRING] = {
+      match: /'(?:\\(?:\r\n|[\s\S])|[^\r\n'\\])*'/,
+      lineBreaks: true,
+    };
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.DOUBLE_QUOTE_STRING] = {
+      match: /"(?:\\(?:\r\n|[\s\S])|[^\r\n"\\])*"/,
+      lineBreaks: true,
+    };
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.START_JS_TEMPLATE_STRING] = {
+      match: "`",
+      push: LEXER_STATE_NAMES.JS_TEMPLATE_STRING,
+    };
+    if (allowRegex) {
+      rules[JS_BLOCK_LEXER_TOKEN_NAMES.START_REGEX] = {
+        match: /\/(?![/*])/,
+        next: LEXER_STATE_NAMES.JS_REGEX,
+      };
+    }
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.START_JS_BLOCK] = {
+      match: "{",
+      push: LEXER_STATE_NAMES.JS_BLOCK,
+    };
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.CLOSE_BLOCK] = { match: "}", pop: 1 };
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.SPREAD] = "...";
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.OPTIONAL_CHAIN] = /\?\.(?!\d)/;
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.NUMBER] =
+      /0[xXbBoO][0-9A-Fa-f_]+n?|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?n?/;
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.PROPERTY_PREFIX] = [".", "#"];
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.IDENTIFIER] =
+      /(?:[A-Za-z_$]|[^\x00-\x7F\s])(?:[A-Za-z0-9_$]|[^\x00-\x7F\s])*/;
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.INCREMENT_DECREMENT] = /\+\+|--/;
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.ARROW] = "=>";
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.LPAREN] = "(";
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.RPAREN] = ")";
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.RBRACKET] = "]";
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.SEMICOLON] = ";";
+    rules[JS_BLOCK_LEXER_TOKEN_NAMES.CAPTURE_EVERYTHING_ELSE] = {
+      match: /[\s\S]+?/,
+      lineBreaks: true,
+    };
+    return rules;
+  };
+
+  const jsBlockLexer = buildJsBlockLexer(true);
+  const jsBlockDivisionLexer = buildJsBlockLexer(false);
+
+  const jsRegexLexer: moo.Rules = {};
+  jsRegexLexer[JS_REGEX_LEXER_TOKEN_NAMES.ESCAPED_CHAR] = /\\[^\r\n\u2028\u2029]?/;
+  jsRegexLexer[JS_REGEX_LEXER_TOKEN_NAMES.START_CHAR_CLASS] = {
+    match: "[",
+    next: LEXER_STATE_NAMES.JS_REGEX_CHAR_CLASS,
+  };
+  jsRegexLexer[JS_REGEX_LEXER_TOKEN_NAMES.CLOSE_REGEX] = {
+    match: /\/[A-Za-z]*/,
+    next: LEXER_STATE_NAMES.JS_BLOCK_DIVISION,
+  };
+  jsRegexLexer[JS_REGEX_LEXER_TOKEN_NAMES.LINE_TERMINATOR] = {
+    match: /[\r\n\u2028\u2029]/,
     lineBreaks: true,
+    next: LEXER_STATE_NAMES.JS_BLOCK_DIVISION,
   };
-  jsBlockLexer[JS_BLOCK_LEXER_TOKEN_NAMES.DOUBLE_QUOTE_STRING] = {
-    match: /"(?:\\(?:\r\n|[\s\S])|[^\r\n"\\])*"/,
+  jsRegexLexer[JS_REGEX_LEXER_TOKEN_NAMES.CAPTURE_EVERYTHING_ELSE] = /[^\/\\\[\r\n\u2028\u2029]+/;
+
+  const jsRegexCharClassLexer: moo.Rules = {};
+  jsRegexCharClassLexer[JS_REGEX_CHAR_CLASS_LEXER_TOKEN_NAMES.ESCAPED_CHAR] =
+    /\\[^\r\n\u2028\u2029]?/;
+  jsRegexCharClassLexer[JS_REGEX_CHAR_CLASS_LEXER_TOKEN_NAMES.CLOSE_CHAR_CLASS] = {
+    match: "]",
+    next: LEXER_STATE_NAMES.JS_REGEX,
+  };
+  jsRegexCharClassLexer[JS_REGEX_CHAR_CLASS_LEXER_TOKEN_NAMES.LINE_TERMINATOR] = {
+    match: /[\r\n\u2028\u2029]/,
     lineBreaks: true,
+    next: LEXER_STATE_NAMES.JS_BLOCK_DIVISION,
   };
-  jsBlockLexer[JS_BLOCK_LEXER_TOKEN_NAMES.START_JS_TEMPLATE_STRING] = {
-    match: "`",
-    push: LEXER_STATE_NAMES.JS_TEMPLATE_STRING,
-  };
-  jsBlockLexer[JS_BLOCK_LEXER_TOKEN_NAMES.START_JS_BLOCK] = {
-    match: "{",
-    push: LEXER_STATE_NAMES.JS_BLOCK,
-  };
-  jsBlockLexer[JS_BLOCK_LEXER_TOKEN_NAMES.CLOSE_BLOCK] = { match: "}", pop: 1 };
-  jsBlockLexer[JS_BLOCK_LEXER_TOKEN_NAMES.CAPTURE_EVERYTHING_ELSE] = {
-    match: /[\s\S]+?/,
-    lineBreaks: true,
-  };
+  jsRegexCharClassLexer[JS_REGEX_CHAR_CLASS_LEXER_TOKEN_NAMES.CAPTURE_EVERYTHING_ELSE] =
+    /[^\]\\\r\n\u2028\u2029]+/;
 
   const jsTemplateStringLexer: moo.Rules = {};
   jsTemplateStringLexer[JS_TEMPLATE_STRING_LEXER_TOKEN_NAMES.ESCAPED_BACKSLASH] = /\\\\/;
@@ -506,6 +783,9 @@ function buildSqlxLexer(): { [x: string]: moo.Rules } {
   const lexerStates: { [x: string]: moo.Rules } = {};
   lexerStates[LEXER_STATE_NAMES.SQL] = sqlLexer;
   lexerStates[LEXER_STATE_NAMES.JS_BLOCK] = jsBlockLexer;
+  lexerStates[LEXER_STATE_NAMES.JS_BLOCK_DIVISION] = jsBlockDivisionLexer;
+  lexerStates[LEXER_STATE_NAMES.JS_REGEX] = jsRegexLexer;
+  lexerStates[LEXER_STATE_NAMES.JS_REGEX_CHAR_CLASS] = jsRegexCharClassLexer;
   lexerStates[LEXER_STATE_NAMES.JS_TEMPLATE_STRING] = jsTemplateStringLexer;
   lexerStates[LEXER_STATE_NAMES.INNER_SQL_BLOCK] = innerSqlBlockLexer;
   lexerStates[LEXER_STATE_NAMES.SQL_SINGLE_QUOTE_STRING] = innerSingleQuoteLexer;
