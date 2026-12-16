@@ -249,9 +249,10 @@ function toMillis(val: Long | number | undefined | null): number | undefined {
  * `ExecutionSql.publishTasks` concatenates `pre_operations`, the main DDL/DML
  * statement and `post_operations` into a single task.
  *
- * `Runner.executeAction` in `cli/api/commands/run.ts` pushes one `ITaskResult`
- * per `action.tasks` entry in order, so `actionResult.tasks` is index-aligned
- * with `action.tasks`.
+ * `Runner.executeAction` in `cli/api/commands/run.ts` may prepend a non-SQL
+ * `delete_table` task result (which has no `jobId`) before the `action.tasks`
+ * results; assertions do not perform pre-action target deletion, so `action.tasks[i]`
+ * remains aligned for assertion actions.
  */
 function extractTargetWritingBqJobId(
   action: dataform.IExecutionAction,
