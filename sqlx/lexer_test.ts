@@ -190,5 +190,159 @@ suite("@dataform/sqlx", () => {
       ]);
       expect(actual.equals(expected)).equals(true);
     });
+    test("SyntaxTreeNode.isClosed() distinguishes closed and unclosed placeholder nodes", () => {
+      const closedRoot = SyntaxTreeNode.create("SELECT ${a}, '${b}'");
+      const topLevelPlaceholder = closedRoot
+        .children()
+        .find(
+          (child): child is SyntaxTreeNode =>
+            SyntaxTreeNode.isSyntaxTreeNode(child) &&
+            child.type === SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER,
+        );
+      expect(topLevelPlaceholder?.isClosed()).equals(true);
+
+      const sqlString = closedRoot
+        .children()
+        .find(
+          (child): child is SyntaxTreeNode =>
+            SyntaxTreeNode.isSyntaxTreeNode(child) &&
+            child.type === SyntaxTreeNodeType.SQL_LITERAL_STRING,
+        );
+      const nestedPlaceholder = sqlString
+        ?.children()
+        .find(
+          (child): child is SyntaxTreeNode =>
+            SyntaxTreeNode.isSyntaxTreeNode(child) &&
+            child.type === SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER,
+        );
+      expect(nestedPlaceholder?.isClosed()).equals(true);
+
+      for (const unclosed of [
+        "SELECT ${a",
+        "SELECT ${a // }",
+        "SELECT ${ { a: 1 }",
+        "SELECT '${a'",
+      ]) {
+        const root = SyntaxTreeNode.create(unclosed);
+        const placeholders: SyntaxTreeNode[] = [];
+        const collect = (node: SyntaxTreeNode) => {
+          for (const child of node.children()) {
+            if (!SyntaxTreeNode.isSyntaxTreeNode(child)) {
+              continue;
+            }
+            if (child.type === SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER) {
+              placeholders.push(child);
+            }
+            collect(child);
+          }
+        };
+        collect(root);
+        expect(placeholders.length, `Expected placeholder in: ${unclosed}`).equals(1);
+        expect(placeholders[0].isClosed(), `Expected unclosed in: ${unclosed}`).equals(false);
+      }
+    });
+    test("JS regex literals with braces, quotes and character classes stay inside placeholders and JS blocks", () => {
+      for (const expr of [
+        's.replace(/}/g, "")',
+        's.replace(/\\}/g, "")',
+        "s.replace(/[/}'\\]]/g, '')",
+        "s.replace(/\\\\}/g, '')",
+        "cond ? /}/ : /{/g",
+        "!/}/.test(s)",
+        "/}/g.test(s)",
+      ]) {
+        const actual = SyntaxTreeNode.create(`SELECT \${${expr}} AS v`);
+        const expected = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+          "SELECT ",
+          new SyntaxTreeNode(SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER, [
+            `\${${expr}}`,
+          ]),
+          " AS v",
+        ]);
+        expect(actual.equals(expected), `Failed for expr: ${expr}`).equals(true);
+        const placeholder = actual.children()[1] as SyntaxTreeNode;
+        expect(placeholder.isClosed(), `Expected closed for expr: ${expr}`).equals(true);
+      }
+
+      const singleQuotedActual = SyntaxTreeNode.create(
+        `SELECT '\${s.replace(/'/g, "''")}', \${info.missing}`,
+      );
+      const singleQuotedExpected = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+        "SELECT ",
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_LITERAL_STRING, [
+          "'",
+          new SyntaxTreeNode(SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER, [
+            `\${s.replace(/'/g, "''")}`,
+          ]),
+          "'",
+        ]),
+        ", ",
+        new SyntaxTreeNode(SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER, [
+          "${info.missing}",
+        ]),
+      ]);
+      expect(singleQuotedActual.equals(singleQuotedExpected)).equals(true);
+
+      const jsBlockCode = [
+        'config { type: "table", description: "a}b".replace(/}/g, "") }',
+        "js {",
+        "  function clean(s) {",
+        "    if (s) /}/.test(s);",
+        '    if (s) { s = s.replace(/}/g, ""); } /}/.test(s);',
+        "    return /}/g;",
+        "  }",
+        "}",
+        "SELECT 1",
+      ].join("\n");
+      const jsBlockActual = SyntaxTreeNode.create(jsBlockCode);
+      const jsChildren = jsBlockActual
+        .children()
+        .filter(
+          (child): child is SyntaxTreeNode =>
+            SyntaxTreeNode.isSyntaxTreeNode(child) && child.type === SyntaxTreeNodeType.JAVASCRIPT,
+        );
+      expect(jsChildren.length).equals(2);
+      expect(jsChildren[0].isClosed()).equals(true);
+      expect(jsChildren[1].isClosed()).equals(true);
+    });
+    test("JS division operators are not treated as regex literals across placeholders", () => {
+      const cases = [
+        "SELECT ${a / 2}, ${b / 2}",
+        "SELECT ${10 / 2}, ${20 / 2}",
+        "SELECT ${(a + b) / 2}, ${(c + d) / 2}",
+        "SELECT ${arr[0] / 2}, ${arr[1] / 2}",
+        "SELECT ${foo() / 2}, ${bar() / 2}",
+        "SELECT ${obj.return / 2}, ${obj?.in / 2}",
+        "SELECT ${`10` / 2}, ${`20` / 2}",
+        "SELECT ${\"10\" / 2}, ${'20' / 2}",
+        "SELECT ${a++ / 2}, ${b-- / 2}",
+        "SELECT ${{ a: 1 } / 2}, ${b / 2}",
+      ];
+      for (const sql of cases) {
+        const actual = SyntaxTreeNode.create(sql);
+        const placeholders = actual
+          .children()
+          .filter(
+            (child): child is SyntaxTreeNode =>
+              SyntaxTreeNode.isSyntaxTreeNode(child) &&
+              child.type === SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER,
+          );
+        expect(placeholders.length, `Expected 2 placeholders in: ${sql}`).equals(2);
+        expect(placeholders[0].isClosed(), `Expected first closed in: ${sql}`).equals(true);
+        expect(placeholders[1].isClosed(), `Expected second closed in: ${sql}`).equals(true);
+      }
+    });
+    test("unterminated JS regexes stop at line breaks and handle malformed input in linear time", () => {
+      const withTrailingBackslash = SyntaxTreeNode.create("js {\n  const x = /abc\\\n}\nSELECT 1");
+      const jsBlock = withTrailingBackslash.children()[0] as SyntaxTreeNode;
+      expect(jsBlock.type).equals(SyntaxTreeNodeType.JAVASCRIPT);
+      expect(jsBlock.isClosed()).equals(true);
+
+      const malformed = `js { const x = ${"/[".repeat(5000)}\n}\nSELECT 1`;
+      const malformedTree = SyntaxTreeNode.create(malformed);
+      const malformedJs = malformedTree.children()[0] as SyntaxTreeNode;
+      expect(malformedJs.type).equals(SyntaxTreeNodeType.JAVASCRIPT);
+      expect(malformedJs.isClosed()).equals(true);
+    });
   });
 });
