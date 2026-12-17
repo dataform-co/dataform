@@ -13,6 +13,8 @@ message RunConfig {
   repeated string tags = 5;
   bool include_dependencies = 3;
   bool include_dependents = 11;
+  // Also includes auto assertions associated with selected actions.
+  bool include_assertions = 13;
   bool full_refresh = 2;
 
   // If true, a full refresh also rebuilds incremental tables that are marked

@@ -1,5 +1,4 @@
 import { expect } from "chai";
-
 import { runCli } from "df/cli/index_test_base";
 import { suite, test } from "df/testing";
 
@@ -88,6 +87,7 @@ suite("help command", () => {
     expect(output).to.include("--override-protected");
     expect(output).to.include("--include-deps");
     expect(output).to.include("--include-dependents");
+    expect(output).to.include("--include-assertions");
     expect(output).to.include("--tags");
     expect(output).to.include("--job-labels");
     expect(output).to.include("--emit-lineage");

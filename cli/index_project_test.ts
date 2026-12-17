@@ -9,6 +9,22 @@ import { TmpDirFixture } from "df/testing/fixtures";
 suite("project ops", ({ afterEach }) => {
   const tmpDirFixture = new TmpDirFixture(afterEach);
 
+  suite("run command", () => {
+    test("--include-assertions without a selector is rejected", async () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        "defaultProject: test-project\n",
+      );
+
+      const result = await runCli("run", [projectDir, "--include-assertions"]);
+
+      expect(result.exitCode).not.equals(0);
+      expect(result.stderr).to.include("--include-assertions");
+    });
+  });
+
   suite("install command", () => {
     test("install throws an error when dataformCoreVersion in workflow_settings.yaml", async () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
