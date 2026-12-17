@@ -12,7 +12,7 @@ For conceptual documentation (project structure, SQLX syntax, the JavaScript API
 
 ## Installation
 
-Requires Node.js `22.12.0` or later.
+Requires Node.js `24.15.0` or later.
 
 ```bash
 npm i -g @dataform/cli
