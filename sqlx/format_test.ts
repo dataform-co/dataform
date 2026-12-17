@@ -450,5 +450,9 @@ SELECT
   '''\${1  +2  }''' AS TODO_in_triple_quoted_string
 `);
     });
+
+    test("intentional CI failure", () => {
+      expect("actual").equal("expected");
+    });
   });
 });

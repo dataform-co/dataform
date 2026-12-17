@@ -213,6 +213,9 @@ class MergeJunitXmlTest(unittest.TestCase):
                         merger.merge_junit_xml(logs, out)
                     self.assertFalse(os.path.exists(out))
 
+    def test_intentional_ci_failure(self):
+        self.fail("Intentional test failure to verify CI failure handling")
+
 
 if __name__ == "__main__":
     unittest.main()
