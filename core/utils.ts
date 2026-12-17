@@ -243,13 +243,22 @@ export function stringifyResolvable(res: Resolvable) {
   return typeof res === "string" ? res : JSON.stringify(res);
 }
 
+export function qualifiedAliasErrorMsg(alias: string): string {
+  return (
+    `Action alias "${alias}" cannot be qualified with a project, dataset, or ` +
+    `catalog/namespace. Reference it using "${alias}" directly.`
+  );
+}
+
 export function ambiguousActionNameMsg(act: Resolvable, allActs: Action[] | string[]) {
   const allActNames =
     typeof allActs[0] === "string"
       ? allActs
-      : (allActs as Array<Table | Operation | Assertion>).map(
-          (r) => `${r.getTarget().schema}.${r.getTarget().name}`,
-        );
+      : (allActs as Action[]).map((r) => {
+          const name = `${r.getTarget().schema}.${r.getTarget().name}`;
+          const alias = r.getAlias();
+          return alias ? `${name} (alias: ${alias})` : name;
+        });
   return `Ambiguous Action name: ${stringifyResolvable(
     act,
   )}. Did you mean one of: ${allActNames.join(", ")}.`;

@@ -131,6 +131,8 @@ message JitCompilationRequest {
   repeated string file_paths = 6;
   // Current execution information for introspection.
   RunningExecutionData execution_data = 7;
+  // Aliases for `target` and `dependencies` declared on this action.
+  repeated TargetAlias target_aliases = 8;
 }
 
 // JiT compilation response.
