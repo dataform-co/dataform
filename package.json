@@ -32,7 +32,7 @@
     "@types/js-beautify": "^1.8.1",
     "@types/json-stable-stringify": "^1.2.0",
     "@types/moo": "^0.5.10",
-    "@types/node": "^26.6.7",
+    "@types/node": "^26.6.11",
     "@types/readline-sync": "^1.4.8",
     "@types/semver": "^7.8.0",
     "@types/tmp": "^0.2.0",
