@@ -12,7 +12,7 @@ For conceptual documentation (project structure, SQLX syntax, the JavaScript API
 
 ## Installation
 
-Requires Node.js `22.12.0` or later.
+Requires Node.js `24.15.0` or later.
 
 ```bash
 npm i -g @dataform/cli
@@ -83,7 +83,7 @@ Creates a new Dataform project (`workflow_settings.yaml`, `.gitignore`, `definit
 
 When `--iceberg` is set, `init` prompts interactively for an Iceberg bucket name, table folder root/subpath, and connection.
 
-When `--lakehouse` is set, `init` prompts interactively for the default Lakehouse catalog and namespace, and writes them to `workflow_settings.yaml` as `defaultLakehouseConfig`.
+When `--lakehouse` is set, `init` prompts interactively for the default Lakehouse catalog and namespace, and writes them to `workflow_settings.yaml` as `defaultLakehouseConfig`. See the [BigQuery Lakehouse guide](../docs/lakehouse.md) for configuration and usage details.
 
 ---
 
@@ -283,10 +283,7 @@ Compiles and executes the project against BigQuery (or validates it with `--dry-
 - `--timeout` bounds compilation only, not execution. If it's set without `--execution-timeout`, `run` prints a warning reminding you of that.
 - `--job-labels` override `defaultJobLabels`, action `jobLabels` and table `labels` that use the same key.
 - `--emit-lineage` requires the Data Lineage API (`datalineage.googleapis.com`) to be enabled and the `roles/datalineage.producer` role; for configuration and troubleshooting, see the [Data Lineage guide](../docs/lineage.md).
-- **4-part Lakehouse Catalog targets (`project.catalog.namespace.table`):**
-  - The target catalog and namespace must already exist before running `dataform run` (Lakehouse namespaces are managed via BigLake APIs and are not created via `CREATE SCHEMA`).
-  - Incremental Lakehouse tables with `onSchemaChange` (`FAIL`, `EXTEND`, or `SYNCHRONIZE`) inspect the incoming query schema using a short-lived empty table in `defaultDataset`. Both `defaultProject` and `defaultDataset` must be configured in `workflow_settings.yaml` (or via CLI overrides) in the same location as the Lakehouse catalog (`defaultLocation`), and the execution identity needs permissions to create the dataset (if missing) and create/drop tables in `defaultDataset`. `dataform run` checks `defaultDataset` only when the run includes an incremental Lakehouse table with `onSchemaChange` (`FAIL`, `EXTEND`, or `SYNCHRONIZE`), and creates it only if it does not exist.
-  - Table descriptions and top-level column descriptions on Lakehouse tables are applied after action execution via `ALTER TABLE` SQL statements. Nested `STRUCT` field descriptions (BigQuery `ALTER COLUMN` only supports top-level columns), table `labels` (`bigqueryLabels`), column `bigqueryPolicyTags`, and Knowledge Catalog `metadata` are not applied on Lakehouse tables.
+- **4-part Lakehouse targets (`project.catalog.namespace.table`):** The catalog and namespace must already exist before running `dataform run` (never created via `CREATE SCHEMA`). Incremental tables using `onSchemaChange` (`FAIL`, `EXTEND`, or `SYNCHRONIZE`) require `defaultProject` and `defaultDataset` in the catalog's location for a temporary scratch table, and table/top-level column descriptions are applied via `ALTER TABLE` SQL (nested `STRUCT` field descriptions and Knowledge Catalog `metadata` are skipped). See the [BigQuery Lakehouse guide](../docs/lakehouse.md) for full configuration, limitations, and `ref()` syntax.
 - Queries that JiT code runs with `adapter.execute(...)` honor `rowLimit` (the maximum number of rows returned) and `byteLimit` (the maximum number of bytes billed; the query fails above it). A query without `rowLimit` returns all rows.
 
 Exit codes: `0` on success, `1` if compilation fails, a BigQuery job would get more than 64 labels (checked before any action or unit test runs), unit tests fail (with `--run-tests`), the run fails, times out, or is cancelled (Ctrl+C).

@@ -77,10 +77,17 @@ export class Declaration extends ActionBuilder<dataform.Declaration> {
    */
   private proto = dataform.Declaration.create();
 
+  /** @hidden Explicit dataset configured on the declaration (before falling back to defaultDataset). */
+  private configuredDataset?: string;
+
+  /** @hidden Path of the actions.yaml file that defined this declaration, used only for error attribution. */
+  private configPath?: string;
+
   /** @hidden */
-  constructor(session?: Session, unverifiedConfig?: any, filename?: string) {
+  constructor(session?: Session, unverifiedConfig?: any, filename?: string, configPath?: string) {
     super(session);
     this.session = session;
+    this.configPath = configPath;
 
     if (!unverifiedConfig) {
       return;
@@ -88,6 +95,7 @@ export class Declaration extends ActionBuilder<dataform.Declaration> {
 
     const hasDatasetOrSchema = Boolean(unverifiedConfig.dataset || unverifiedConfig.schema);
     const config = this.verifyConfig(unverifiedConfig, filename);
+    this.configuredDataset = config.dataset || undefined;
 
     if (!config.name) {
       throw Error("Declarations must have a populated 'name' field.");
@@ -157,6 +165,16 @@ export class Declaration extends ActionBuilder<dataform.Declaration> {
     this.proto.actionDescriptor.columns =
       ColumnDescriptors.mapConfigProtoToCompilationProto(columns);
     return this;
+  }
+
+  /** @hidden */
+  public getConfiguredDataset() {
+    return this.configuredDataset;
+  }
+
+  /** @hidden */
+  public getErrorFileName(): string | undefined {
+    return this.proto.fileName || this.configPath;
   }
 
   /** @hidden */

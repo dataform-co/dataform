@@ -9,6 +9,7 @@ export * from "df/testing/hook";
 export * from "df/testing/suite";
 export * from "df/testing/test";
 export * from "df/testing/runner";
+export * from "df/testing/streams";
 
 export const nodePath = path.resolve(process.env.JS_BINARY__NODE_BINARY || process.execPath);
 export const npmPath = process.env.JS_BINARY__NPM_BINARY || "npm";
@@ -75,7 +76,7 @@ export function writeWorkflowSettingsFile(
   settings: string | dataform.IWorkflowSettings,
 ): void {
   const fullPath = path.join(projectDir, "workflow_settings.yaml");
-  const content = typeof settings === "string" ? settings : dumpYaml(settings);
+  const content = typeof settings === "string" ? settings : dumpYaml(asPlainObject(settings));
   fs.ensureFileSync(fullPath);
   fs.writeFileSync(fullPath, content);
 }

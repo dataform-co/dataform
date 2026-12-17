@@ -11,7 +11,8 @@ const argv = yargs
   .option("layer-paths", { required: true, array: true })
   .option("external-dependencies", {
     array: true,
-  }).argv;
+  })
+  .parseSync();
 
 const outputPath = argv.outputPath as string;
 const layerPaths = argv.layerPaths as string[];

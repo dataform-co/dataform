@@ -55,14 +55,11 @@ actions:
             },
             fileName: "definitions/action.sql",
             hermeticity: "NON_HERMETIC",
-            onSchemaChange: "IGNORE",
             query: "SELECT 1",
             incrementalQuery: "SELECT 1",
-            incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
             type: "incremental",
             enumType: "INCREMENTAL",
             protected: true,
-            disabled: false,
             uniqueKey: ["someKey1", "someKey2"],
           },
         ]),
@@ -163,7 +160,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           fileName: "definitions/filename.sql",
           query: "SELECT 1",
           incrementalQuery: "SELECT 1",
-          incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
           actionDescriptor: {
             bigqueryLabels: {
               key: "val",
@@ -248,14 +244,10 @@ select \${incremental()} as is_incremental`,
           },
           fileName: "definitions/incremental.sqlx",
           hermeticity: "NON_HERMETIC",
-          onSchemaChange: "IGNORE",
           query: "\n      SELECT 1",
           incrementalQuery: "\n      SELECT 1",
-          incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
           type: "incremental",
           enumType: "INCREMENTAL",
-          protected: false,
-          disabled: false,
         },
       ]),
     );
@@ -288,12 +280,8 @@ select \${incremental()} as is_incremental`,
           },
           type: "incremental",
           enumType: "INCREMENTAL",
-          disabled: false,
-          protected: false,
           hermeticity: "NON_HERMETIC",
-          onSchemaChange: "IGNORE",
           fileName: "definitions/incremental.js",
-          incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
           jitCode: '(ctx) => Promise.resolve({query: "select 1", incrementalQuery: "select 1"})',
           actionDescriptor: {
             compilationMode: "ACTION_COMPILATION_MODE_JIT",
@@ -352,12 +340,8 @@ SELECT 1
           },
           type: "incremental",
           enumType: "INCREMENTAL",
-          disabled: false,
-          protected: false,
           hermeticity: "NON_HERMETIC",
-          onSchemaChange: "IGNORE",
           fileName: "definitions/incremental.sqlx",
-          incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
           jitCode: `async (jctx) => {
     const self = jctx.self ? jctx.self.bind(jctx) : undefined;
     const ref = jctx.ref ? jctx.ref.bind(jctx) : undefined;
@@ -370,6 +354,7 @@ SELECT 1
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 
@@ -378,7 +363,7 @@ SELECT 1
           \`
 
 SELECT 1
-\${when(incremental(), "WHERE 1=1")}\`
+\${__dataformSqlPlaceholder("when(incremental(), \\"WHERE 1=1\\")", (when(incremental(), "WHERE 1=1")))}\`
         ),
         postOps: (
           undefined
@@ -432,12 +417,8 @@ post_operations {
           },
           type: "incremental",
           enumType: "INCREMENTAL",
-          disabled: false,
-          protected: false,
           hermeticity: "NON_HERMETIC",
-          onSchemaChange: "IGNORE",
           fileName: "definitions/incremental.sqlx",
-          incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
           jitCode: `async (jctx) => {
     const self = jctx.self ? jctx.self.bind(jctx) : undefined;
     const ref = jctx.ref ? jctx.ref.bind(jctx) : undefined;
@@ -450,6 +431,7 @@ post_operations {
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 
@@ -458,7 +440,7 @@ post_operations {
           \`
 
 SELECT 1
-\${when(incremental(), "WHERE 1=1")};
+\${__dataformSqlPlaceholder("when(incremental(), \\"WHERE 1=1\\")", (when(incremental(), "WHERE 1=1")))};
 
 \`
         ),
@@ -515,14 +497,11 @@ SELECT 1
             },
             fileName: "definitions/incremental.sqlx",
             hermeticity: "NON_HERMETIC",
-            onSchemaChange: "IGNORE",
             query: "\n        SELECT 1",
             incrementalQuery: "\n        SELECT 1",
             incrementalStrategy: "INSERT_OVERWRITE",
             type: "incremental",
             enumType: "INCREMENTAL",
-            protected: false,
-            disabled: false,
             bigquery: {
               partitionBy: "DATE(ts)",
             },
@@ -584,14 +563,11 @@ SELECT 1
             },
             fileName: "definitions/incremental.sqlx",
             hermeticity: "NON_HERMETIC",
-            onSchemaChange: "IGNORE",
             query: "\n        SELECT 1",
             incrementalQuery: "\n        SELECT 1",
             incrementalStrategy: "MERGE",
             type: "incremental",
             enumType: "INCREMENTAL",
-            protected: false,
-            disabled: false,
             uniqueKey: ["id"],
           },
         ]),

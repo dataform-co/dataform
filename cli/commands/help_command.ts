@@ -14,7 +14,7 @@ export function createHelpCommand(commands: ICommandBase[]): ICommand<IHelpArgs>
     options: [],
     processFn: async (argv) => {
       if (argv.command) {
-        setupYargs([helpCmd, ...commands], [argv.command, "--help"]).parse();
+        await setupYargs([helpCmd, ...commands], [argv.command, "--help"]).parse();
       } else {
         yargs.showHelp();
       }

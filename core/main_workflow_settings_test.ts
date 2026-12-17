@@ -242,7 +242,6 @@ select 1 AS \${dataform.projectConfig.vars.selectVar}`,
               name: "file",
               schema: "defaultDataset",
             },
-            disabled: false,
             enumType: "TABLE",
             fileName: "definitions/file.sqlx",
             hermeticity: "NON_HERMETIC",
@@ -429,7 +428,6 @@ select 1 AS \${dataform.projectConfig.vars.columnVar}`,
                 name: "file",
                 schema: "tableSchema",
               },
-              disabled: false,
               enumType: "TABLE",
               fileName: "definitions/file.sqlx",
               query: "\n\nselect 1 AS columnValue",
@@ -664,5 +662,41 @@ defaultLocation: US
         'Invalid job label key "goog-reserved" in defaultJobLabels: key cannot start with reserved prefix "goog-".',
       );
     });
+  });
+
+  test("preserves unquoted dates and YAML 1.1 boolean words as strings in workflow_settings.yaml vars", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      `
+defaultProject: defaultProject
+defaultDataset: defaultDataset
+defaultLocation: US
+vars:
+  startDate: 2024-01-15
+  country: NO
+  flagWord: yes
+`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+    expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(asPlainObject(result.compile.compiledGraph.projectConfig.vars)).deep.equals({
+      startDate: "2024-01-15",
+      country: "NO",
+      flagWord: "yes",
+    });
+  });
+
+  test("fails with invalid error for empty or comment-only workflow_settings.yaml", () => {
+    for (const content of ["", "# comment only\n"]) {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, content);
+
+      expect(() => runMainInVm(coreExecutionRequestFromPath(projectDir))).to.throw(
+        "workflow_settings.yaml is invalid",
+      );
+    }
   });
 });

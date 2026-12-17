@@ -53,7 +53,6 @@ actions:
             query: "SELECT 1",
             type: "table",
             enumType: "TABLE",
-            disabled: false,
           },
         ]),
       );
@@ -215,7 +214,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           query: "\n      SELECT 1",
           type: "table",
           enumType: "TABLE",
-          disabled: false,
         },
       ]),
     );
@@ -248,7 +246,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           },
           type: "table",
           enumType: "TABLE",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/table.js",
           jitCode: '(ctx) => Promise.resolve({query: "select 1"})',
@@ -308,7 +305,6 @@ SELECT 1`,
           },
           type: "table",
           enumType: "TABLE",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/table.sqlx",
           jitCode: `async (jctx) => {
@@ -323,6 +319,7 @@ SELECT 1`,
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 
@@ -383,7 +380,6 @@ post_operations {
           },
           type: "table",
           enumType: "TABLE",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/table.sqlx",
           jitCode: `async (jctx) => {
@@ -398,6 +394,7 @@ post_operations {
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 
