@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import untildify from "untildify";
 
+import { isReplaceableTableType, shortTypeLabel } from "df/cli/api/commands/target_type";
 import { setsDatasetId } from "df/cli/api/utils/query_transforms";
 import { interactiveQuestion, print, printError, printSuccess, printWarning } from "df/cli/console";
 import { targetAsReadableString } from "df/core/targets";
@@ -58,20 +59,20 @@ export function formatBytesInHumanReadableFormat(bytes: number): string {
 export function formatDatasetWarehouseState(
   datasetType: string,
   tableMetadata?: dataform.ITableMetadata,
+  materialized?: boolean,
 ): string {
   if (!tableMetadata) {
     return "(does not exist)";
   }
   const details: string[] = [];
-  const oldBaseType =
-    tableMetadata.type === dataform.TableMetadata.Type.VIEW
-      ? "view"
-      : tableMetadata.type === dataform.TableMetadata.Type.TABLE
-        ? "table"
-        : undefined;
-  const newBaseType = datasetType === "view" ? "view" : "table";
-  if (oldBaseType && oldBaseType !== newBaseType) {
-    details.push(`type: ${oldBaseType} -> ${newBaseType}`);
+  const existingType = tableMetadata.type ?? dataform.TableMetadata.Type.UNKNOWN;
+  const oldTypeLabel = shortTypeLabel(existingType, tableMetadata.bigquery?.rawType);
+  const newTypeLabel =
+    datasetType === "view" ? (materialized ? "materialized view" : "view") : "table";
+  if (!isReplaceableTableType(existingType)) {
+    details.push(`type: ${oldTypeLabel}, not replaceable`);
+  } else if (oldTypeLabel !== newTypeLabel) {
+    details.push(`type: ${oldTypeLabel} -> ${newTypeLabel}`);
   }
   const lastUpdatedMillis = tableMetadata.lastUpdatedMillis?.toNumber?.() ?? 0;
   if (lastUpdatedMillis !== 0) {

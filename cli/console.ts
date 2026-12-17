@@ -1,6 +1,7 @@
 import * as readlineSync from "readline-sync";
 
 import { IInitResult } from "df/cli/api/commands/init";
+import { DELETE_TABLE_TASK_TYPE } from "df/cli/api/commands/target_type";
 import { prettyJsonStringify } from "df/cli/api/utils";
 import { targetIdentityKey } from "df/cli/api/utils/targets";
 import { mermaidRepresentation, mermaidSizeWarning } from "df/cli/mermaid";
@@ -389,7 +390,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
             datasetAction.target,
             datasetType,
             datasetAction.tasks.length === 0,
-          )} ${formatDatasetWarehouseState(datasetType, tableMetadata)}`,
+          )} ${formatDatasetWarehouseState(datasetType, tableMetadata, datasetAction.materialized)}`,
           1,
         );
       });
@@ -452,6 +453,7 @@ export function printExecutedAction(
               executionAction.tasks.length === 0,
             )}${executionSuffix}`,
           );
+          printActionStepMessages(executedAction, writeStdOut);
           return;
         }
         case "assertion": {
@@ -533,6 +535,7 @@ export function printExecutedAction(
           break;
         }
       }
+      printActionStepMessages(executedAction, writeStdErr);
       printExecutedActionErrors(executedAction, executionAction);
       return;
     }
@@ -751,6 +754,17 @@ export function dotRepresentation(graph: dataform.ICompiledGraph): string {
     ...edges.map((edge) => `${edge};`),
     "}",
   ].join("\n");
+}
+
+function printActionStepMessages(
+  executedAction: dataform.IActionResult,
+  write: (text: string, indentCount?: number) => void,
+) {
+  for (const task of executedAction.tasks || []) {
+    if (task.type === DELETE_TABLE_TASK_TYPE && task.message) {
+      write(task.message, 1);
+    }
+  }
 }
 
 function printExecutedActionErrors(
