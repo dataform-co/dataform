@@ -5,6 +5,7 @@ import {
   IProjectDirArgs,
   ITimeoutArgs,
   jsonOutputOption,
+  nonEmptySelector,
   requiresSelection,
   splitCommas,
   timeoutOption,
@@ -39,6 +40,7 @@ export const outputActionsOption: INamedOption<yargs.Options, ICompileArgs> = {
     type: "array",
     coerce: splitCommas,
   },
+  check: nonEmptySelector("output-actions", "action", "print every action"),
 };
 
 export const outputTagsOption: INamedOption<yargs.Options, ICompileArgs> = {
@@ -50,6 +52,7 @@ export const outputTagsOption: INamedOption<yargs.Options, ICompileArgs> = {
     type: "array",
     coerce: splitCommas,
   },
+  check: nonEmptySelector("output-tags", "tag", "print every action"),
 };
 
 export const outputIncludeDepsOption: INamedOption<yargs.Options, ICompileArgs> = {
