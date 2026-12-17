@@ -2,6 +2,7 @@ import yargs from "yargs";
 
 import { build, credentials, run, test } from "df/cli/api";
 import { compileForRun } from "df/cli/api/commands/compile";
+import { findUnmatchedSelectors } from "df/cli/api/commands/prune";
 import { checkJobLabelLimit } from "df/cli/api/commands/run";
 import { BigQueryDbAdapter } from "df/cli/api/dbadapters/bigquery";
 import { LineageEmitter } from "df/cli/api/lineage/emitter";
@@ -18,8 +19,9 @@ import {
   overrideProtectedOption,
   runOptions,
   runTestsOption,
+  tagsOption,
 } from "df/cli/commands/run_options";
-import { assertProjectDirExists, projectDirOption } from "df/cli/common_options";
+import { actionsOption, assertProjectDirExists, projectDirOption } from "df/cli/common_options";
 import {
   Logger,
   print,
@@ -28,6 +30,7 @@ import {
   printExecutedAction,
   printExecutionGraph,
   printTestResult,
+  printUnmatchedSelectorWarnings,
   printWarning,
 } from "df/cli/console";
 import { ProjectConfigOptions } from "df/cli/project_config_options";
@@ -253,6 +256,11 @@ export const runCommand: ICommand<IRunArgs> = {
         jitTimeoutMillis: argv.jitTimeout || undefined,
       },
       dbadapter,
+    );
+    // Selector entries that matched nothing are reported on stderr, keeping --json valid.
+    printUnmatchedSelectorWarnings(
+      findUnmatchedSelectors(compiledGraph, { actions: argv.actions, tags: argv.tags }),
+      { actions: actionsOption.name, tags: tagsOption.name },
     );
 
     // BigQuery rejects jobs with more than 64 labels, so check before anything runs.

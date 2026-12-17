@@ -19,6 +19,37 @@ function formatTargetParts(target: dataform.ITarget): string {
   return `{ ${parts.join(", ")} }`;
 }
 
+// The actions that selectors can select: all tables, operations, assertions and property graphs
+// that have a target, each with its target key.
+function keySelectableActions(
+  compiledGraph: dataform.ICompiledGraph,
+): Array<{ action: CompileAction; key: string }> {
+  const allActions: CompileAction[] = [].concat(
+    compiledGraph.tables || [],
+    compiledGraph.operations || [],
+    compiledGraph.assertions || [],
+    compiledGraph.propertyGraphs || [],
+  );
+  const keyedActions: Array<{ action: CompileAction; key: string }> = [];
+  allActions.forEach((action) => {
+    const key = targetKey(action?.target);
+    if (key !== undefined) {
+      keyedActions.push({ action, key });
+    }
+  });
+  return keyedActions;
+}
+
+function toMatchCandidate(action: CompileAction, key: string): utils.IMatchCandidate {
+  const fullName = targetAsReadableString(action.target);
+  return {
+    fullName,
+    shortName: action.target.name,
+    key,
+    disambiguatedName: `${fullName} (${formatTargetParts(action.target)})`,
+  };
+}
+
 export function prune(
   compiledGraph: dataform.ICompiledGraph,
   runConfig: dataform.IRunConfig,
@@ -49,25 +80,11 @@ function computeIncludedActionKeys(
   compiledGraph: dataform.ICompiledGraph,
   runConfig: dataform.IRunConfig,
 ): { includedActionKeys: Set<string>; keyByAction: Map<CompileAction, string> } {
-  // Union all tables, operations, assertions, property graphs.
-  const allActions: CompileAction[] = [].concat(
-    compiledGraph.tables || [],
-    compiledGraph.operations || [],
-    compiledGraph.assertions || [],
-    compiledGraph.propertyGraphs || [],
+  const keyedActions = keySelectableActions(compiledGraph);
+  const allActionKeys = new Set<string>(keyedActions.map(({ key }) => key));
+  const keyByAction = new Map<CompileAction, string>(
+    keyedActions.map(({ action, key }) => [action, key]),
   );
-
-  const allActionKeys = new Set<string>();
-  const keyByAction = new Map<CompileAction, string>();
-  const keyedActions: Array<{ action: CompileAction; key: string }> = [];
-  allActions.forEach((action) => {
-    const key = targetKey(action?.target);
-    if (key !== undefined) {
-      allActionKeys.add(key);
-      keyByAction.set(action, key);
-      keyedActions.push({ action, key });
-    }
-  });
 
   const hasActionSelector = runConfig.actions?.length > 0;
   const hasTagSelector = runConfig.tags?.length > 0;
@@ -81,15 +98,7 @@ function computeIncludedActionKeys(
 
   // Add all actions included by action filters.
   if (hasActionSelector) {
-    const candidates: utils.IMatchCandidate[] = keyedActions.map(({ action, key }) => {
-      const fullName = targetAsReadableString(action.target);
-      return {
-        fullName,
-        shortName: action.target.name,
-        key,
-        disambiguatedName: `${fullName} (${formatTargetParts(action.target)})`,
-      };
-    });
+    const candidates = keyedActions.map(({ action, key }) => toMatchCandidate(action, key));
     utils
       .matchCandidatePatterns(runConfig.actions, candidates)
       .forEach((actionKey) => includedActionKeys.add(actionKey));
@@ -154,4 +163,24 @@ function computeIncludedActionKeys(
   }
 
   return { includedActionKeys, keyByAction };
+}
+
+/**
+ * Returns the `actions` and `tags` entries of `runConfig` that select no action themselves, with
+ * duplicates removed. `includeDependencies` and `includeDependents` are ignored: they only add
+ * actions reached from entries that did match, so they can't change which entries matched none.
+ */
+export function findUnmatchedSelectors(
+  compiledGraph: dataform.ICompiledGraph,
+  runConfig: dataform.IRunConfig,
+): { actions: string[]; tags: string[] } {
+  const keyedActions = keySelectableActions(compiledGraph);
+  const candidates = keyedActions.map(({ action, key }) => toMatchCandidate(action, key));
+  const allTags = new Set(keyedActions.flatMap(({ action }) => action.tags || []));
+  return {
+    actions: [...new Set(runConfig.actions || [])].filter(
+      (entry) => utils.matchCandidatePatterns([entry], candidates).length === 0,
+    ),
+    tags: [...new Set(runConfig.tags || [])].filter((entry) => !allTags.has(entry)),
+  };
 }

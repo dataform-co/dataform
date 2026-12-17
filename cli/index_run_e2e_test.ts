@@ -716,6 +716,10 @@ SELECT 1 AS id
       const parsed = JSON.parse(result.stdout);
       expect(parsed.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
       expect(parsed.actions).deep.equals([]);
+      // The unmatched entry is reported on stderr, leaving stdout as valid JSON.
+      expect(result.stderr).contains(
+        'Warning: --actions entry "nonexistent_action" matched no actions.',
+      );
     });
 
     test(
