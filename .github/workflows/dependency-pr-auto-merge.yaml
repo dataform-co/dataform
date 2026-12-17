@@ -96,9 +96,10 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
         run: ./scripts/bot_pr_auto_merge
 
-      # Also when the step above failed: the two are independent.
+      # Also when the step above failed (the two are independent), but not
+      # when there's no checkout or token.
       - name: Add the rebase note to Dependabot PRs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr-number }}
