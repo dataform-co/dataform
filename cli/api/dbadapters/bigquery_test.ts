@@ -1749,6 +1749,72 @@ suite("BigQueryDbAdapter", () => {
     expect(sleepDelays).to.eql([]);
   });
 
+  test("setMetadata() retries on ApiError errors array with rateLimitExceeded and ignores non-array errors fields", async () => {
+    const sleepDelays: number[] = [];
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "my-gcp-project", location: "US" }),
+      {
+        concurrencyLimit: 1,
+        clientProvider: () => ({}) as unknown as BigQuery,
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+    const action = dataform.ExecutionAction.create({
+      target: {
+        database: "my-gcp-project",
+        schema: "ecommerce_catalog.sales_dw",
+        name: "customer_orders",
+        targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+      },
+      actionDescriptor: {
+        description: "Orders table",
+      },
+    });
+
+    // ApiError-shaped object with rateLimitExceeded in the `errors` array (no top-level `reason`).
+    let apiErrorAttempts = 0;
+    adapter.execute = async () => {
+      apiErrorAttempts++;
+      if (apiErrorAttempts === 1) {
+        const apiError = Object.assign(new Error("Request throttled"), {
+          errors: [{ reason: "rateLimitExceeded" }],
+        });
+        throw apiError;
+      }
+      return { rows: [], metadata: {} };
+    };
+
+    await adapter.setMetadata(action);
+    expect(apiErrorAttempts).to.equal(2);
+    expect(sleepDelays).to.eql([2000]);
+
+    // Non-array `errors` fields must not throw a TypeError or mask the original error.
+    for (const nonArrayErrors of ["rateLimitExceeded", { reason: "rateLimitExceeded" }]) {
+      sleepDelays.length = 0;
+      let attempts = 0;
+      const originalError = Object.assign(new Error("Unexpected upstream failure"), {
+        errors: nonArrayErrors,
+      });
+      adapter.execute = async () => {
+        attempts++;
+        throw originalError;
+      };
+
+      let thrownError: unknown;
+      try {
+        await adapter.setMetadata(action);
+      } catch (e) {
+        thrownError = e;
+      }
+
+      expect(thrownError).to.equal(originalError);
+      expect(attempts).to.equal(1);
+      expect(sleepDelays).to.eql([]);
+    }
+  });
+
   test("deleteTable() executes 4-part DROP TABLE IF EXISTS for Lakehouse targets", async () => {
     let restDeleteCalled = false;
     const adapter = new BigQueryDbAdapter(

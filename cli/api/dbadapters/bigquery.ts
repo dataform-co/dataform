@@ -858,10 +858,16 @@ function createBigQueryError(jobMetadata: any): IBigQueryError {
 
 function isBigQueryRateLimitError(err: unknown): boolean {
   if (err && typeof err === "object") {
-    const bqErr = err as { reason?: unknown; errors?: Array<{ reason?: unknown }> };
+    const bqErr = err as { reason?: unknown; errors?: unknown };
     if (
       bqErr.reason === "rateLimitExceeded" ||
-      bqErr.errors?.some((item) => item?.reason === "rateLimitExceeded")
+      (Array.isArray(bqErr.errors) &&
+        bqErr.errors.some(
+          (item) =>
+            item &&
+            typeof item === "object" &&
+            (item as { reason?: unknown }).reason === "rateLimitExceeded",
+        ))
     ) {
       return true;
     }
