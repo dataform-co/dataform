@@ -465,6 +465,16 @@ class MainTest(unittest.TestCase):
                 self.assertRaises(SystemExit):
             tool.main()
 
+    def test_requires_at_least_one_approval(self):
+        for value in (0, -1):
+            with mock.patch.dict(os.environ, self.env), \
+                    mock.patch.object(tool, "MIN_APPROVALS", value), \
+                    mock.patch.object(tool, "paged") as paged, \
+                    self.assertRaises(SystemExit) as raised:
+                tool.main()
+            self.assertEqual(raised.exception.code, "MIN_APPROVALS must be at least 1")
+            paged.assert_not_called()
+
     def test_only_commands_on_prs_are_processed(self):
         self.run_main(comments=[comment(id=1), comment(id=2, body="LGTM"),
                                 comment(id=3, issue=True)])

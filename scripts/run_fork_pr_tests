@@ -44,7 +44,8 @@ Environment:
   PROJECT_ID      Cloud Build project of the triggers (required).
   REGION          Region of the triggers (required).
   GITHUB_REPO     owner/repo (default dataform-co/dataform).
-  MIN_APPROVALS   Approvals at the head commit that start the tests (default 1).
+  MIN_APPROVALS   Approvals at the head commit that start the tests (default 1,
+                  which is also the minimum).
   WINDOW_MINUTES  How far back to look for comments (default 30; more than the
                   schedule, so a late or failed run doesn't lose a comment).
   DRY_RUN         If "1" or "true", only print what would be done.
@@ -384,6 +385,9 @@ def main():
             sys.exit("%s must be set" % name)
     if not triggers:
         sys.exit("TEST_TRIGGERS must be set")
+    # With 0, every fork PR would count as approved.
+    if MIN_APPROVALS < 1:
+        sys.exit("MIN_APPROVALS must be at least 1")
     ok = True
     suffix = " (dry run)" if DRY_RUN else ""
 
