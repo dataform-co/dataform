@@ -7,6 +7,7 @@ import { anything, deepEqual, instance, mock, verify, when } from "ts-mockito";
 
 import { ICatalogClient, KnowledgeCatalogMetadataWriter } from "df/cli/api/catalog/metadata_writer";
 import { IUpdateEntryRequest, OVERVIEW_ASPECT_KEY } from "df/cli/api/catalog/request_builder";
+import { IBigQueryError } from "df/cli/api/dbadapters";
 import {
   BIGQUERY_EXTRA_SCOPES,
   BigQueryDbAdapter,
@@ -1190,6 +1191,123 @@ suite("BigQueryDbAdapter", () => {
       });
     }
 
+    test("propagates errorResult.reason and jobId on IBigQueryError across stream error and end paths", async () => {
+      for (const emitEvent of ["error", "end"] as const) {
+        const mockBigQuery: any = {
+          createQueryJob: async () => [
+            {
+              getQueryResultsStream: () => {
+                const stream = Object.assign(new EventEmitter(), { end: (): void => undefined });
+                process.nextTick(() => {
+                  if (emitEvent === "error") {
+                    stream.emit("error", new Error("raw stream error"));
+                  } else {
+                    stream.emit("end");
+                  }
+                });
+                return stream;
+              },
+              getMetadata: async () => [
+                {
+                  jobReference: { projectId: "p", jobId: `dataform-${emitEvent}`, location: "US" },
+                  status: {
+                    state: "DONE",
+                    errorResult: {
+                      reason: "rateLimitExceeded",
+                      message: "Table update quota exceeded.",
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        };
+        const adapter = new BigQueryDbAdapter(dataform.BigQuery.create({ projectId: "p" }), {
+          clientProvider: () => mockBigQuery,
+        });
+
+        let caughtError: IBigQueryError | undefined;
+        try {
+          await adapter.execute("ALTER TABLE t SET OPTIONS(description = 'x')");
+        } catch (e) {
+          caughtError = e as IBigQueryError;
+        }
+
+        expect(caughtError?.message).to.equal("Table update quota exceeded.");
+        expect(caughtError?.reason).to.equal("rateLimitExceeded");
+        expect(caughtError?.metadata?.bigquery?.jobId).to.equal(`dataform-${emitEvent}`);
+      }
+    });
+
+    test("setMetadata() retries Lakehouse DDL end-to-end using errorResult.reason from createQueryJob", async () => {
+      const sleepDelays: number[] = [];
+      let queryJobCalls = 0;
+      const mockBigQuery: any = {
+        createQueryJob: async () => {
+          queryJobCalls++;
+          const shouldFail = queryJobCalls === 1;
+          return [
+            {
+              getQueryResultsStream: () => {
+                const stream = Object.assign(new EventEmitter(), { end: (): void => undefined });
+                process.nextTick(() => {
+                  if (shouldFail) {
+                    stream.emit("error", new Error("stream failed"));
+                  } else {
+                    stream.emit("end");
+                  }
+                });
+                return stream;
+              },
+              getMetadata: async () => [
+                {
+                  jobReference: { projectId: "p", jobId: `dataform-${queryJobCalls}` },
+                  status: shouldFail
+                    ? {
+                        state: "DONE",
+                        errorResult: {
+                          reason: "rateLimitExceeded",
+                          // Deliberately does not match the message regex fallback so retry must
+                          // rely on createBigQueryError() copying errorResult.reason.
+                          message: "Generic backend rate limit.",
+                        },
+                      }
+                    : {
+                        state: "DONE",
+                      },
+                  statistics: shouldFail ? undefined : { query: {} },
+                },
+              ],
+            },
+          ];
+        },
+      };
+      const adapter = new BigQueryDbAdapter(dataform.BigQuery.create({ projectId: "p" }), {
+        concurrencyLimit: 1,
+        clientProvider: () => mockBigQuery,
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      });
+
+      await adapter.setMetadata(
+        dataform.ExecutionAction.create({
+          target: {
+            database: "p",
+            schema: "ecommerce_catalog.sales_dw",
+            name: "customer_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
+          actionDescriptor: {
+            description: "Orders table",
+          },
+        }),
+      );
+
+      expect(queryJobCalls).to.equal(2);
+      expect(sleepDelays).to.eql([2000]);
+    });
+
     test("reports referenced tables and schema with the job ID and byte counts", async () => {
       const adapter = realRunAdapter({
         jobReference: { projectId: "p", jobId: "dataform-123", location: "US" },
@@ -1361,7 +1479,11 @@ suite("BigQueryDbAdapter", () => {
     expect(executedCalls).to.eql([
       {
         statement:
-          "ALTER TABLE `my-gcp-project.ecommerce_catalog.sales_dw.customer_orders` SET OPTIONS(description = 'Orders\\' main\\ntable');\n" +
+          "ALTER TABLE `my-gcp-project.ecommerce_catalog.sales_dw.customer_orders` SET OPTIONS(description = 'Orders\\' main\\ntable');",
+        location: "us-central1",
+      },
+      {
+        statement:
           "ALTER TABLE `my-gcp-project.ecommerce_catalog.sales_dw.customer_orders` ALTER COLUMN IF EXISTS `order_id` SET OPTIONS(description = 'Primary key');",
         location: "us-central1",
       },
@@ -1407,7 +1529,11 @@ suite("BigQueryDbAdapter", () => {
     expect(executedCalls).to.eql([
       {
         statement:
-          "ALTER TABLE `my-gcp-project.ecommerce_catalog.sales_dw.customer_orders` SET OPTIONS(description = NULL);\n" +
+          "ALTER TABLE `my-gcp-project.ecommerce_catalog.sales_dw.customer_orders` SET OPTIONS(description = NULL);",
+        location: "us-central1",
+      },
+      {
+        statement:
           "ALTER TABLE `my-gcp-project.ecommerce_catalog.sales_dw.customer_orders` " +
           "ALTER COLUMN IF EXISTS `order_id` SET OPTIONS(description = NULL), " +
           "ALTER COLUMN IF EXISTS `customer_id` SET OPTIONS(description = NULL);",
@@ -1475,6 +1601,221 @@ suite("BigQueryDbAdapter", () => {
     ]);
   });
 
+  test("setMetadata() retries only the rate-limited Lakehouse ALTER TABLE statement with exponential backoff", async () => {
+    const sleepDelays: number[] = [];
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "my-gcp-project", location: "US" }),
+      {
+        concurrencyLimit: 1,
+        clientProvider: () => ({}) as unknown as BigQuery,
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+    const executedCalls: Array<{ statement: string; location?: string }> = [];
+    let columnAlterAttempts = 0;
+    adapter.execute = async (statement: string, options?: any) => {
+      executedCalls.push({ statement, location: options?.bigquery?.location });
+      if (statement.includes("ALTER COLUMN")) {
+        columnAlterAttempts++;
+        if (columnAlterAttempts === 1) {
+          const reasonErr = new Error("Rate limit") as Error & { reason?: string };
+          reasonErr.reason = "rateLimitExceeded";
+          throw reasonErr;
+        }
+        if (columnAlterAttempts === 2) {
+          throw new Error(
+            "Exceeded rate limits: too many table update operations for this table. " +
+              "For more information, see https://docs.cloud.google.com/bigquery/troubleshooting-errors",
+          );
+        }
+      }
+      return { rows: [], metadata: {} };
+    };
+
+    await adapter.setMetadata(
+      dataform.ExecutionAction.create({
+        target: {
+          database: "my-gcp-project",
+          schema: "ecommerce_catalog.sales_dw",
+          name: "customer_orders",
+          targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+        },
+        actionDescriptor: {
+          description: "Orders table",
+          columns: [{ path: ["order_id"], description: "Primary key" }],
+        },
+      }),
+      { bigquery: { location: "us-central1" } },
+    );
+
+    const expectedTableStatement =
+      "ALTER TABLE `my-gcp-project.ecommerce_catalog.sales_dw.customer_orders` SET OPTIONS(description = 'Orders table');";
+    const expectedColumnStatement =
+      "ALTER TABLE `my-gcp-project.ecommerce_catalog.sales_dw.customer_orders` ALTER COLUMN IF EXISTS `order_id` SET OPTIONS(description = 'Primary key');";
+    // The already-succeeded table ALTER TABLE is not re-executed when the column ALTER TABLE retries.
+    expect(executedCalls).to.eql([
+      { statement: expectedTableStatement, location: "us-central1" },
+      { statement: expectedColumnStatement, location: "us-central1" },
+      { statement: expectedColumnStatement, location: "us-central1" },
+      { statement: expectedColumnStatement, location: "us-central1" },
+    ]);
+    expect(sleepDelays).to.eql([2000, 4000]);
+  });
+
+  test("setMetadata() rethrows after exhausting Lakehouse table update rate limit retries", async () => {
+    const sleepDelays: number[] = [];
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "my-gcp-project", location: "US" }),
+      {
+        concurrencyLimit: 1,
+        clientProvider: () => ({}) as unknown as BigQuery,
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+    let attempts = 0;
+    adapter.execute = async () => {
+      attempts++;
+      throw new Error("Exceeded rate limits: too many table update operations for this table.");
+    };
+
+    let thrownError: Error | undefined;
+    try {
+      await adapter.setMetadata(
+        dataform.ExecutionAction.create({
+          target: {
+            database: "my-gcp-project",
+            schema: "ecommerce_catalog.sales_dw",
+            name: "customer_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
+          actionDescriptor: {
+            description: "Orders table",
+          },
+        }),
+      );
+    } catch (e) {
+      thrownError = e as Error;
+    }
+
+    expect(thrownError?.message).to.include("too many table update operations");
+    expect(attempts).to.equal(4);
+    expect(sleepDelays).to.eql([2000, 4000, 8000]);
+  });
+
+  test("setMetadata() does not retry Lakehouse ALTER TABLE statements on non-rate-limit errors", async () => {
+    const sleepDelays: number[] = [];
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "my-gcp-project", location: "US" }),
+      {
+        concurrencyLimit: 1,
+        clientProvider: () => ({}) as unknown as BigQuery,
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+    let attempts = 0;
+    adapter.execute = async () => {
+      attempts++;
+      throw new Error(
+        "Access Denied: Table my-gcp-project:ecommerce_catalog.sales_dw.customer_orders",
+      );
+    };
+
+    let thrownError: Error | undefined;
+    try {
+      await adapter.setMetadata(
+        dataform.ExecutionAction.create({
+          target: {
+            database: "my-gcp-project",
+            schema: "ecommerce_catalog.sales_dw",
+            name: "customer_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
+          actionDescriptor: {
+            description: "Orders table",
+          },
+        }),
+      );
+    } catch (e) {
+      thrownError = e as Error;
+    }
+
+    expect(thrownError?.message).to.include("Access Denied");
+    expect(attempts).to.equal(1);
+    expect(sleepDelays).to.eql([]);
+  });
+
+  test("setMetadata() retries on ApiError errors array with rateLimitExceeded and ignores non-array errors fields", async () => {
+    const sleepDelays: number[] = [];
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "my-gcp-project", location: "US" }),
+      {
+        concurrencyLimit: 1,
+        clientProvider: () => ({}) as unknown as BigQuery,
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+    const action = dataform.ExecutionAction.create({
+      target: {
+        database: "my-gcp-project",
+        schema: "ecommerce_catalog.sales_dw",
+        name: "customer_orders",
+        targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+      },
+      actionDescriptor: {
+        description: "Orders table",
+      },
+    });
+
+    // ApiError-shaped object with rateLimitExceeded in the `errors` array (no top-level `reason`).
+    let apiErrorAttempts = 0;
+    adapter.execute = async () => {
+      apiErrorAttempts++;
+      if (apiErrorAttempts === 1) {
+        const apiError = Object.assign(new Error("Request throttled"), {
+          errors: [{ reason: "rateLimitExceeded" }],
+        });
+        throw apiError;
+      }
+      return { rows: [], metadata: {} };
+    };
+
+    await adapter.setMetadata(action);
+    expect(apiErrorAttempts).to.equal(2);
+    expect(sleepDelays).to.eql([2000]);
+
+    // Non-array `errors` fields must not throw a TypeError or mask the original error.
+    for (const nonArrayErrors of ["rateLimitExceeded", { reason: "rateLimitExceeded" }]) {
+      sleepDelays.length = 0;
+      let attempts = 0;
+      const originalError = Object.assign(new Error("Unexpected upstream failure"), {
+        errors: nonArrayErrors,
+      });
+      adapter.execute = async () => {
+        attempts++;
+        throw originalError;
+      };
+
+      let thrownError: unknown;
+      try {
+        await adapter.setMetadata(action);
+      } catch (e) {
+        thrownError = e;
+      }
+
+      expect(thrownError).to.equal(originalError);
+      expect(attempts).to.equal(1);
+      expect(sleepDelays).to.eql([]);
+    }
+  });
+
   test("deleteTable() executes 4-part DROP TABLE IF EXISTS for Lakehouse targets", async () => {
     let restDeleteCalled = false;
     const adapter = new BigQueryDbAdapter(
@@ -1526,6 +1867,65 @@ suite("BigQueryDbAdapter", () => {
         location: "us-central1",
       },
     ]);
+  });
+
+  test("deleteTable() retries Lakehouse DROP TABLE on rate-limit errors with exponential backoff and does not retry other errors", async () => {
+    const sleepDelays: number[] = [];
+    const adapter = new BigQueryDbAdapter(
+      dataform.BigQuery.create({ projectId: "creds-project", location: "US" }),
+      {
+        concurrencyLimit: 1,
+        clientProvider: () => ({}) as unknown as BigQuery,
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+    const target: dataform.ITarget = {
+      database: "explicit-project",
+      schema: "ecommerce_catalog.sales_dw",
+      name: "customer_orders",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    };
+
+    let dropAttempts = 0;
+    adapter.execute = async () => {
+      dropAttempts++;
+      if (dropAttempts === 1) {
+        const rateLimitError: IBigQueryError = new Error("Rate limit exceeded");
+        rateLimitError.reason = "rateLimitExceeded";
+        throw rateLimitError;
+      }
+      if (dropAttempts === 2) {
+        throw new Error("Exceeded rate limits: too many table update operations for this table.");
+      }
+      return { rows: [], metadata: {} };
+    };
+
+    await adapter.deleteTable(target, { bigquery: { location: "us-central1" } });
+
+    expect(dropAttempts).to.equal(3);
+    expect(sleepDelays).to.eql([2000, 4000]);
+
+    sleepDelays.length = 0;
+    let nonRateLimitAttempts = 0;
+    adapter.execute = async () => {
+      nonRateLimitAttempts++;
+      throw new Error(
+        "Access Denied: Table explicit-project:ecommerce_catalog.sales_dw.customer_orders",
+      );
+    };
+
+    let thrownError: Error | undefined;
+    try {
+      await adapter.deleteTable(target);
+    } catch (e) {
+      thrownError = e as Error;
+    }
+
+    expect(thrownError?.message).to.include("Access Denied");
+    expect(nonRateLimitAttempts).to.equal(1);
+    expect(sleepDelays).to.eql([]);
   });
 
   test("setMetadata() and deleteTable() use REST APIs for standard targets with dotted schema without TARGET_TYPE_LAKEHOUSE", async () => {
