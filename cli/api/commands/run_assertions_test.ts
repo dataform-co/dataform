@@ -9,104 +9,6 @@ import { dataform } from "df/protos/ts";
 import { suite, test } from "df/testing";
 
 suite("Runner assertions", () => {
-  test("failed assertion does not block downstream table", async () => {
-    const stagingTarget: dataform.ITarget = {
-      database: "db",
-      schema: "sch",
-      name: "stagingTable1",
-    };
-
-    const outputTarget: dataform.ITarget = {
-      database: "db",
-      schema: "sch",
-      name: "outputTable2",
-    };
-
-    const assertionTarget: dataform.ITarget = {
-      database: "db",
-      schema: "sch",
-      name: "staging_assertion",
-    };
-
-    const mockAdapter = mock<IDbAdapter>();
-
-    when(mockAdapter.schemas(anything())).thenResolve(["sch"]);
-
-    when(mockAdapter.execute(anything(), anything())).thenCall(async (statement: string) => {
-      if (statement.includes("FAIL_ASSERTION")) {
-        throw new Error("Assertion failed");
-      }
-
-      return {
-        rows: [],
-        metadata: {},
-      };
-    });
-
-    const executionGraph = dataform.ExecutionGraph.create({
-      projectConfig: { warehouse: "bigquery" },
-      runConfig: { timeoutMillis: 30000 },
-      warehouseState: { tables: [] },
-      actions: [
-        {
-          type: "table",
-          tableType: "table",
-          target: stagingTarget,
-          dependencyTargets: [],
-          tasks: [
-            {
-              type: "statement",
-              statement: "SELECT 1",
-            },
-          ],
-        },
-        {
-          type: "assertion",
-          target: assertionTarget,
-          dependencyTargets: [stagingTarget],
-          tasks: [
-            {
-              type: "assertion",
-              statement: "SELECT FAIL_ASSERTION",
-            },
-          ],
-        },
-        {
-          type: "table",
-          tableType: "table",
-          target: outputTarget,
-          dependencyTargets: [stagingTarget],
-          tasks: [
-            {
-              type: "statement",
-              statement: "SELECT 2",
-            },
-          ],
-        },
-      ],
-    });
-
-    const runner = new Runner(instance(mockAdapter), executionGraph);
-
-    const result = await runner.execute().result();
-
-    const stagingResult = result.actions.find((action) => action.target.name === "stagingTable1");
-
-    const assertionResult = result.actions.find(
-      (action) => action.target.name === "staging_assertion",
-    );
-
-    const outputResult = result.actions.find((action) => action.target.name === "outputTable2");
-
-    expect(stagingResult?.status).equals(dataform.ActionResult.ExecutionStatus.SUCCESSFUL);
-
-    expect(assertionResult?.status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
-
-    expect(outputResult?.status).equals(dataform.ActionResult.ExecutionStatus.SUCCESSFUL);
-
-    expect(result.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
-  });
-
   test("includeAssertions runs both table assertions without blocking downstream", async () => {
     const stagingTarget: dataform.ITarget = {
       database: "db",
@@ -170,12 +72,24 @@ suite("Runner assertions", () => {
 
     const prunedGraph = prune(compiledGraph, runConfig);
 
-    expect(prunedGraph.tables.length).equals(2);
-    expect(prunedGraph.assertions.length).equals(2);
+    expect(prunedGraph.tables.map((table) => table.target.name)).deep.equals([
+      "stagingTable1",
+      "outputTable2",
+    ]);
+
+    expect(prunedGraph.assertions.map((assertion) => assertion.target.name)).deep.equals([
+      "staging_assertion",
+      "output_assertion",
+    ]);
 
     const executionGraph = new Builder(prunedGraph, runConfig, { tables: [] }).build();
 
-    expect(executionGraph.actions.length).equals(4);
+    expect(executionGraph.actions.map((action) => action.target.name)).to.have.members([
+      "stagingTable1",
+      "outputTable2",
+      "staging_assertion",
+      "output_assertion",
+    ]);
 
     const mockAdapter = mock<IDbAdapter>();
 

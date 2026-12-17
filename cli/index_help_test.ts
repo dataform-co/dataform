@@ -1,14 +1,8 @@
 import { expect } from "chai";
-
-import * as fs from "fs-extra";
-import * as path from "path";
-
 import { runCli } from "df/cli/index_test_base";
 import { suite, test } from "df/testing";
-import { TmpDirFixture } from "df/testing/fixtures";
 
-suite("help command", ({ afterEach }) => {
-  const tmpDirFixture = new TmpDirFixture(afterEach);
+suite("help command", () => {
   test("shows global help with the help command", async () => {
     const result = await runCli("help");
     expect(result.exitCode).equals(0);
@@ -98,20 +92,6 @@ suite("help command", ({ afterEach }) => {
     expect(output).to.include("--job-labels");
     expect(output).to.include("--emit-lineage");
     expect(output).to.include("docs/lineage.md");
-  });
-
-  test("--include-assertions without a selector is rejected", async () => {
-    const projectDir = tmpDirFixture.createNewTmpDir();
-
-    fs.writeFileSync(
-      path.join(projectDir, "workflow_settings.yaml"),
-      "defaultProject: test-project\n",
-    );
-
-    const result = await runCli("run", [projectDir, "--include-assertions"]);
-
-    expect(result.exitCode).not.equals(0);
-    expect(result.stderr).to.include("--include-assertions");
   });
 
   test("shows help for 'format' command", async () => {

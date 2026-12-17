@@ -131,7 +131,7 @@ export const includeAssertionsOption: INamedOption<yargs.Options, IRunArgs> = {
   name: "include-assertions",
   option: {
     describe:
-      "Also runs auto assertions associated with selected actions. Requires --actions or --tags.",
+      "Also runs built-in assertions associated with included actions. Requires --actions or --tags.",
     type: "boolean",
   },
   check: requiresSelection("include-assertions", actionsOption, tagsOption),

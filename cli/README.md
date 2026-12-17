@@ -261,7 +261,7 @@ Compiles and executes the project against BigQuery (or validates it with `--dry-
 | `--tags` | array | — | Tags to filter the actions to run (comma-separated or repeatable). |
 | `--include-deps` | boolean | — | Also runs upstream dependencies of the selected actions. Requires --actions or --tags. |
 | `--include-dependents` | boolean | — | Also runs downstream dependents of the selected actions. Requires --actions or --tags. |
-| `--include-assertions` | boolean | — | Also runs auto assertions associated with selected actions. Requires --actions or --tags. |
+| `--include-assertions` | boolean | — | Also runs built-in assertions associated with included actions. Requires --actions or --tags. |
 | `--full-refresh` | boolean | `false` | Forces incremental tables (unless marked protected; see --override-protected) to be rebuilt from scratch. |
 | `--override-protected` | boolean | `false` | Also rebuilds incremental tables marked protected from scratch. This will purge data from all protected incremental tables (unless excluded by a --actions/--tags selector), potentially leading to permanent data loss. Requires --full-refresh. |
 | `--credentials` | string | `.df-credentials.json` | Path to the credentials JSON file to use. |
@@ -408,6 +408,9 @@ dataform run --actions=my-gcp-project-id.my_schema.my_table --include-dependents
 
 # Run everything tagged "daily", including their dependencies
 dataform run --tags=daily --include-deps
+
+# Also run built-in assertions for the included actions and their dependencies
+dataform run --tags=daily --include-deps --include-assertions
 
 # Force a full rebuild of the "my_incremental_table" incremental table
 dataform run --actions=my_incremental_table --full-refresh

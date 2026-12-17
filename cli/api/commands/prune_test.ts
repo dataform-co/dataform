@@ -181,6 +181,12 @@ suite("prune", () => {
 
     expect(result.tables).deep.equals([stagingTable, outputTable]);
     expect(result.assertions).deep.equals([assertion, outputAssertion]);
+    expect(result.targets).deep.equals([
+      stagingTarget,
+      outputTarget,
+      assertionTarget,
+      outputAssertionTarget,
+    ]);
   });
 
   test("--actions=<graph_name> selects only the graph", () => {
@@ -193,6 +199,69 @@ suite("prune", () => {
         targets: [GRAPH_TARGET],
       }),
     );
+  });
+
+  test("includeAssertions excludes assertions whose parent is not selected", () => {
+    const otherTarget: dataform.ITarget = {
+      database: "p",
+      schema: "d",
+      name: "other_table",
+    };
+
+    const assertionTarget: dataform.ITarget = {
+      database: "p",
+      schema: "d",
+      name: "other_assertion",
+    };
+
+    const assertion: dataform.IAssertion = {
+      target: assertionTarget,
+      canonicalTarget: assertionTarget,
+      parentAction: otherTarget,
+      dependencyTargets: [otherTarget],
+      query: "SELECT 1",
+    };
+
+    const graph = makeCompiledGraph();
+    graph.assertions = [assertion];
+    graph.targets = [...graph.targets, assertionTarget];
+
+    const result = prune(graph, {
+      actions: ["books"],
+      includeAssertions: true,
+    });
+
+    expect(result.tables).deep.equals([TABLE_ACTION]);
+    expect(result.assertions).deep.equals([]);
+    expect(result.targets).deep.equals([TABLE_TARGET]);
+  });
+
+  test("includeAssertions excludes standalone assertions without parentAction", () => {
+    const assertionTarget: dataform.ITarget = {
+      database: "p",
+      schema: "d",
+      name: "standalone_assertion",
+    };
+
+    const assertion: dataform.IAssertion = {
+      target: assertionTarget,
+      canonicalTarget: assertionTarget,
+      dependencyTargets: [TABLE_TARGET],
+      query: "SELECT 1",
+    };
+
+    const graph = makeCompiledGraph();
+    graph.assertions = [assertion];
+    graph.targets = [...graph.targets, assertionTarget];
+
+    const result = prune(graph, {
+      actions: ["books"],
+      includeAssertions: true,
+    });
+
+    expect(result.tables).deep.equals([TABLE_ACTION]);
+    expect(result.assertions).deep.equals([]);
+    expect(result.targets).deep.equals([TABLE_TARGET]);
   });
 
   test("--actions=<graph_name> with includeDependencies pulls in the ref target", () => {
