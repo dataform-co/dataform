@@ -344,5 +344,129 @@ suite("@dataform/sqlx", () => {
       expect(malformedJs.type).equals(SyntaxTreeNodeType.JAVASCRIPT);
       expect(malformedJs.isClosed()).equals(true);
     });
+    test("backtick-quoted SQL identifiers keep comment markers, quotes, and escapes intact", () => {
+      for (const ident of [
+        "`TEMPERATURE--BODY`",
+        "`a/*b*/c`",
+        "`a'b\"c`",
+        "`a---b`",
+        "`a\\`--b`",
+        "`a\\\\`",
+        "`a\\\\\\`--b`",
+      ]) {
+        const actual = SyntaxTreeNode.create(`SELECT t.${ident},\n-- comment with \${1 + 1}`);
+        const expected = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+          "SELECT t.",
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, [ident]),
+          ",\n",
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL_COMMENT, ["-- comment with ${1 + 1}"]),
+        ]);
+        expect(actual.equals(expected), `Failed for ident: ${ident}`).equals(true);
+        const identNode = actual.children()[1] as SyntaxTreeNode;
+        expect(identNode.isClosed(), `Expected closed for ident: ${ident}`).equals(true);
+      }
+
+      const commentWithBacktick = SyntaxTreeNode.create(
+        "-- stray ` in comment\n/* another ` */\nSELECT `a--b`",
+      );
+      const expectedCommentTree = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_COMMENT, ["-- stray ` in comment"]),
+        "\n",
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_COMMENT, ["/* another ` */"]),
+        "\nSELECT ",
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`a--b`"]),
+      ]);
+      expect(commentWithBacktick.equals(expectedCommentTree)).equals(true);
+    });
+    test("backtick-quoted SQL identifiers handle embedded JS placeholders and inner SQL blocks", () => {
+      const actual = SyntaxTreeNode.create(
+        "SELECT `proj.${`hello`}.tbl`, `a--${'x`y'}`, `${a / 2}_${b / 2}`, `${s.replace(/}/g, '')}`",
+      );
+      const expected = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+        "SELECT ",
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, [
+          "`proj.",
+          new SyntaxTreeNode(SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER, [
+            "${`hello`}",
+          ]),
+          ".tbl`",
+        ]),
+        ", ",
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, [
+          "`a--",
+          new SyntaxTreeNode(SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER, [
+            "${'x`y'}",
+          ]),
+          "`",
+        ]),
+        ", ",
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, [
+          "`",
+          new SyntaxTreeNode(SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER, [
+            "${a / 2}",
+          ]),
+          "_",
+          new SyntaxTreeNode(SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER, [
+            "${b / 2}",
+          ]),
+          "`",
+        ]),
+        ", ",
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, [
+          "`",
+          new SyntaxTreeNode(SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER, [
+            "${s.replace(/}/g, '')}",
+          ]),
+          "`",
+        ]),
+      ]);
+      expect(actual.equals(expected)).equals(true);
+
+      const innerBlock = SyntaxTreeNode.create(
+        "pre_operations {\n  SELECT `a}--b`\n}\nSELECT `c--d`",
+      );
+      const expectedInnerBlock = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+          "pre_operations {\n  SELECT ",
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`a}--b`"]),
+          "\n}",
+        ]),
+        "\nSELECT ",
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`c--d`"]),
+      ]);
+      expect(innerBlock.equals(expectedInnerBlock)).equals(true);
+    });
+    test("unclosed backtick-quoted SQL identifiers stop at line breaks without consuming the file", () => {
+      for (const eol of ["\n", "\r\n"]) {
+        const actual = SyntaxTreeNode.create(`# stray \`note${eol}SELECT \`a--b\``);
+        const expected = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+          "# stray ",
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`note"]),
+          `${eol}SELECT `,
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`a--b`"]),
+        ]);
+        expect(actual.equals(expected), `Failed for eol: ${JSON.stringify(eol)}`).equals(true);
+        expect((actual.children()[1] as SyntaxTreeNode).isClosed()).equals(false);
+        expect((actual.children()[3] as SyntaxTreeNode).isClosed()).equals(true);
+      }
+
+      const innerUnclosed = SyntaxTreeNode.create("pre_operations {\n  # stray `\n  SELECT 1\n}");
+      const expectedInner = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+        new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+          "pre_operations {\n  # stray ",
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`"]),
+          "\n  SELECT 1\n}",
+        ]),
+      ]);
+      expect(innerUnclosed.equals(expectedInner)).equals(true);
+      const preOpsNode = innerUnclosed.children()[0] as SyntaxTreeNode;
+      expect(preOpsNode.isClosed()).equals(true);
+      expect((preOpsNode.children()[1] as SyntaxTreeNode).isClosed()).equals(false);
+
+      const eofUnclosed = SyntaxTreeNode.create("SELECT `eof");
+      const eofIdent = eofUnclosed.children()[1] as SyntaxTreeNode;
+      expect(eofIdent.type).equals(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER);
+      expect(eofIdent.isClosed()).equals(false);
+    });
   });
 });
