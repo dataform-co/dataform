@@ -12,6 +12,7 @@ const LEXER_STATE_NAMES = {
   SQL_DOUBLE_QUOTE_STRING: "innerDoubleQuote",
   SQL_TRIPLE_SINGLE_QUOTE_STRING: "innerTripleSingleQuote",
   SQL_TRIPLE_DOUBLE_QUOTE_STRING: "innerTripleDoubleQuote",
+  SQL_BACKTICK_IDENTIFIER: "innerBacktick",
 };
 
 const SQL_LEXER_TOKEN_NAMES = {
@@ -25,7 +26,7 @@ const SQL_LEXER_TOKEN_NAMES = {
   SINGLE_LINE_COMMENT: LEXER_STATE_NAMES.SQL + "_singleLineComment",
   MULTI_LINE_COMMENT: LEXER_STATE_NAMES.SQL + "_multiLineComment",
   START_JS_PLACEHOLDER: LEXER_STATE_NAMES.SQL + "_startJsPlaceholder",
-  BACKTICK: LEXER_STATE_NAMES.SQL + "_backtick",
+  START_BACKTICK: LEXER_STATE_NAMES.SQL + "_startBacktick",
   START_QUOTE_SINGLE: LEXER_STATE_NAMES.SQL + "_startQuoteSingle",
   START_QUOTE_DOUBLE: LEXER_STATE_NAMES.SQL + "_startQuoteDouble",
   START_TRIPLE_QUOTE_SINGLE: LEXER_STATE_NAMES.SQL + "_startTripleQuoteSingle",
@@ -87,7 +88,7 @@ const INNER_SQL_BLOCK_LEXER_TOKEN_NAMES = {
   MULTI_LINE_COMMENT: LEXER_STATE_NAMES.INNER_SQL_BLOCK + "_multiLineComment",
   START_JS_PLACEHOLDER: LEXER_STATE_NAMES.INNER_SQL_BLOCK + "_startJsPlaceholder",
   CLOSE_BLOCK: LEXER_STATE_NAMES.INNER_SQL_BLOCK + "_closeBlock",
-  BACKTICK: LEXER_STATE_NAMES.INNER_SQL_BLOCK + "_backtick",
+  START_BACKTICK: LEXER_STATE_NAMES.INNER_SQL_BLOCK + "_startBacktick",
   START_QUOTE_SINGLE: LEXER_STATE_NAMES.INNER_SQL_BLOCK + "_startQuoteSingle",
   START_QUOTE_DOUBLE: LEXER_STATE_NAMES.INNER_SQL_BLOCK + "_startQuoteDouble",
   START_TRIPLE_QUOTE_SINGLE: LEXER_STATE_NAMES.INNER_SQL_BLOCK + "_startTripleQuoteSingle",
@@ -129,6 +130,15 @@ const SQL_TRIPLE_DOUBLE_QUOTE_STRING_LEXER_TOKEN_NAMES = {
     LEXER_STATE_NAMES.SQL_TRIPLE_DOUBLE_QUOTE_STRING + "_captureEverythingElse",
 };
 
+const SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES = {
+  ESCAPED_BACKSLASH: LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER + "_escapedBackslash",
+  ESCAPED_BACKTICK: LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER + "_escapedBacktick",
+  START_JS_PLACEHOLDER: LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER + "_startJsPlaceholder",
+  CLOSE_BACKTICK: LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER + "_closeBacktick",
+  LINE_TERMINATOR: LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER + "_lineTerminator",
+  CAPTURE_EVERYTHING_ELSE: LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER + "_captureEverythingElse",
+};
+
 const lexer = moo.states(buildSqlxLexer());
 
 export enum SyntaxTreeNodeType {
@@ -138,6 +148,7 @@ export enum SyntaxTreeNodeType {
   SQL_COMMENT,
   SQL_LITERAL_STRING,
   SQL_LITERAL_MULTILINE_STRING,
+  SQL_QUOTED_IDENTIFIER,
   SQL_STATEMENT_SEPARATOR,
 }
 
@@ -152,6 +163,7 @@ const START_TOKEN_NODE_MAPPINGS = new Map<string, SyntaxTreeNodeType>([
   ],
   [SQL_LEXER_TOKEN_NAMES.START_POST_OPERATIONS, SyntaxTreeNodeType.SQL],
   [SQL_LEXER_TOKEN_NAMES.START_PRE_OPERATIONS, SyntaxTreeNodeType.SQL],
+  [SQL_LEXER_TOKEN_NAMES.START_BACKTICK, SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER],
   [SQL_LEXER_TOKEN_NAMES.START_QUOTE_SINGLE, SyntaxTreeNodeType.SQL_LITERAL_STRING],
   [SQL_LEXER_TOKEN_NAMES.START_QUOTE_DOUBLE, SyntaxTreeNodeType.SQL_LITERAL_STRING],
   [
@@ -171,6 +183,7 @@ const START_TOKEN_NODE_MAPPINGS = new Map<string, SyntaxTreeNodeType>([
     INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
     SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER,
   ],
+  [INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.START_BACKTICK, SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER],
   [INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.START_QUOTE_SINGLE, SyntaxTreeNodeType.SQL_LITERAL_STRING],
   [INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.START_QUOTE_DOUBLE, SyntaxTreeNodeType.SQL_LITERAL_STRING],
   [
@@ -201,6 +214,11 @@ const START_TOKEN_NODE_MAPPINGS = new Map<string, SyntaxTreeNodeType>([
     SQL_TRIPLE_DOUBLE_QUOTE_STRING_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
     SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER,
   ],
+
+  [
+    SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
+    SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER,
+  ],
 ]);
 
 const CLOSE_TOKEN_TYPES = new Set<string>([
@@ -210,6 +228,7 @@ const CLOSE_TOKEN_TYPES = new Set<string>([
   SQL_DOUBLE_QUOTE_STRING_LEXER_TOKEN_NAMES.CLOSE_QUOTE,
   SQL_TRIPLE_SINGLE_QUOTE_STRING_LEXER_TOKEN_NAMES.CLOSE_QUOTE,
   SQL_TRIPLE_DOUBLE_QUOTE_STRING_LEXER_TOKEN_NAMES.CLOSE_QUOTE,
+  SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.CLOSE_BACKTICK,
 ]);
 
 const WHOLE_TOKEN_NODE_MAPPINGS = new Map<string, SyntaxTreeNodeType>([
@@ -236,6 +255,7 @@ const JS_BLOCK_START_TOKEN_TYPES = new Set<string>([
   SQL_DOUBLE_QUOTE_STRING_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
   SQL_TRIPLE_SINGLE_QUOTE_STRING_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
   SQL_TRIPLE_DOUBLE_QUOTE_STRING_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
+  SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER,
 ]);
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
@@ -421,6 +441,13 @@ export class SyntaxTreeNode {
         currentNode.closed = true;
         nodeStack.pop();
         currentNode = nodeStack[nodeStack.length - 1];
+      } else if (token.type === SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.LINE_TERMINATOR) {
+        // Quoted identifiers cannot span unescaped newlines in GoogleSQL; leave the node unclosed
+        // and emit the newline into the enclosing SQL node so a stray backtick (e.g. in a `#`
+        // comment) cannot consume the rest of the file.
+        nodeStack.pop();
+        currentNode = nodeStack[nodeStack.length - 1];
+        currentNode.push(token.value);
       } else if (WHOLE_TOKEN_NODE_MAPPINGS.has(token.type)) {
         currentNode.push(
           new SyntaxTreeNode(WHOLE_TOKEN_NODE_MAPPINGS.get(token.type)!).push(token.value),
@@ -537,7 +564,10 @@ function buildSqlxLexer(): { [x: string]: moo.Rules } {
     match: "${",
     push: LEXER_STATE_NAMES.JS_BLOCK,
   };
-  sqlLexer[SQL_LEXER_TOKEN_NAMES.BACKTICK] = "`";
+  sqlLexer[SQL_LEXER_TOKEN_NAMES.START_BACKTICK] = {
+    match: "`",
+    push: LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER,
+  };
 
   // Since quotes(' & ") are substring of triple-quotes(''' & """), the declarations of
   // triple-quote tokens must be placed first. The parsing order by moo implicitly depends
@@ -680,7 +710,10 @@ function buildSqlxLexer(): { [x: string]: moo.Rules } {
     match: "}",
     pop: 1,
   };
-  innerSqlBlockLexer[INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.BACKTICK] = "`";
+  innerSqlBlockLexer[INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.START_BACKTICK] = {
+    match: "`",
+    push: LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER,
+  };
   innerSqlBlockLexer[INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.START_TRIPLE_QUOTE_SINGLE] = {
     match: "'''",
     push: LEXER_STATE_NAMES.SQL_TRIPLE_SINGLE_QUOTE_STRING,
@@ -780,6 +813,27 @@ function buildSqlxLexer(): { [x: string]: moo.Rules } {
     lineBreaks: true,
   };
 
+  const innerBacktickLexer: moo.Rules = {};
+  innerBacktickLexer[SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.ESCAPED_BACKSLASH] = "\\\\";
+  innerBacktickLexer[SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.ESCAPED_BACKTICK] = "\\`";
+  innerBacktickLexer[SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER] = {
+    match: "${",
+    push: LEXER_STATE_NAMES.JS_BLOCK,
+  };
+  innerBacktickLexer[SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.CLOSE_BACKTICK] = {
+    match: "`",
+    pop: 1,
+  };
+  innerBacktickLexer[SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.LINE_TERMINATOR] = {
+    match: /(?:\r\n|[\r\n])/,
+    lineBreaks: true,
+    pop: 1,
+  };
+  innerBacktickLexer[SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.CAPTURE_EVERYTHING_ELSE] = {
+    match: /[\s\S]+?/,
+    lineBreaks: true,
+  };
+
   const lexerStates: { [x: string]: moo.Rules } = {};
   lexerStates[LEXER_STATE_NAMES.SQL] = sqlLexer;
   lexerStates[LEXER_STATE_NAMES.JS_BLOCK] = jsBlockLexer;
@@ -792,6 +846,7 @@ function buildSqlxLexer(): { [x: string]: moo.Rules } {
   lexerStates[LEXER_STATE_NAMES.SQL_DOUBLE_QUOTE_STRING] = innerDoubleQuoteLexer;
   lexerStates[LEXER_STATE_NAMES.SQL_TRIPLE_SINGLE_QUOTE_STRING] = innerTripleSingleQuoteLexer;
   lexerStates[LEXER_STATE_NAMES.SQL_TRIPLE_DOUBLE_QUOTE_STRING] = innerTripleDoubleQuoteLexer;
+  lexerStates[LEXER_STATE_NAMES.SQL_BACKTICK_IDENTIFIER] = innerBacktickLexer;
 
   return lexerStates;
 }

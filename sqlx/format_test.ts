@@ -287,6 +287,74 @@ post_operations {
 }
 `);
     });
+
+    test("preserves backtick-quoted identifiers containing comment syntax and escapes", async () => {
+      const filePath = path.join(process.env.TEST_TMPDIR, "backtick_identifiers.sqlx");
+      const fileContents = `config {
+  type: "table",
+}
+
+SELECT
+  source_data_json.timestamp,
+  source_data_json.\`TEMPERATURE--BODY\`,
+  source_data_json.\`ENERGY_ACTIVE_IMPORT_REGISTER--BODY\`,
+
+   FROM
+  \`XXX.YYY.ZZZ\`
+`;
+      const expected = `config {
+  type: "table",
+}
+
+SELECT
+  source_data_json.timestamp,
+  source_data_json.\`TEMPERATURE--BODY\`,
+  source_data_json.\`ENERGY_ACTIVE_IMPORT_REGISTER--BODY\`,
+FROM
+  \`XXX.YYY.ZZZ\`
+`;
+      fs.writeFileSync(filePath, fileContents);
+      expect(await formatFile(filePath)).equal(expected);
+
+      const edgeCases = `# stray \` in hash comment
+SELECT
+  \`a/*b*/c\`,
+  \`d#e\`,
+  \`f\\\`--g\`,
+  \`h'i"j\`,
+  \`select\`,
+  \`col_$&_$$\`,
+  \`col--\${suffix}\`
+FROM
+  \`my-project.\${dataset}.my_table\`
+
+pre_operations {
+  select \`k}--m\` from t
+}
+`;
+      const expectedEdgeCases = `# stray \` in hash comment
+SELECT
+  \`a/*b*/c\`,
+  \`d#e\`,
+  \`f\\\`--g\`,
+  \`h'i"j\`,
+  \`select\`,
+  \`col_$&_$$\`,
+  \`col--\${suffix}\`
+FROM
+  \`my-project.\${dataset}.my_table\`
+
+pre_operations {
+  SELECT
+    \`k}--m\`
+  FROM
+    t
+}
+`;
+      const formatted = format(edgeCases, "sqlx");
+      expect(formatted).equal(expectedEdgeCases);
+      expect(format(formatted, "sqlx")).equal(formatted);
+    });
   });
 
   suite("formatter with dollar signs", () => {
