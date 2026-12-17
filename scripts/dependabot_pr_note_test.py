@@ -52,7 +52,8 @@ class WithNoteTest(unittest.TestCase):
         self.assertEqual(tool.with_note(DEPENDABOT_BODY), BLOCK + "\n" + DEPENDABOT_BODY)
 
     def test_note_mentions_the_commands(self):
-        for text in ("@dependabot rebase", "Update branch", "@dependabot recreate"):
+        for text in ("@dependabot rebase", "Update branch", "@dependabot recreate",
+                     "thumbs-up reaction"):
             self.assertIn(text, tool.NOTE)
 
     def test_unchanged_when_the_note_is_there(self):

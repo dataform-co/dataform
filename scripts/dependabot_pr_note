@@ -39,7 +39,8 @@ NOTE = (
     "> To bring this branch up to date, comment `@dependabot rebase`. Don't use "
     "**Update branch**: Dependabot then treats the branch as edited by someone else and "
     "stops rebasing and updating this PR. If that already happened, comment "
-    "`@dependabot recreate`."
+    "`@dependabot recreate`. Dependabot confirms a command with a thumbs-up reaction on the "
+    "comment; if there's none, it didn't pick the command up, so try again later."
 )
 BLOCK = re.compile(re.escape(START) + r".*?" + re.escape(END) + r"\s*", re.DOTALL)
 # GitHub's limit for a PR description, in characters.
