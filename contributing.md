@@ -264,7 +264,7 @@ The Dataform CLI is supported on Windows 10 and 11 in both **Command Prompt (`cm
 
 ### Prerequisites & Setup
 
-- **Node.js**: Node 22.12+ LTS is required.
+- **Node.js**: Node.js 24.15+ LTS is required.
 - **Git line endings**: This repository includes a `.gitattributes` file (`* text=auto eol=lf`) that enforces LF line endings automatically without changing your global Git configuration. For user Dataform projects checked out with CRLF (`core.autocrlf=true`), `dataform format` and `dataform format --check` are CRLF-aware and normalize line endings before comparing.
 - **Symlinks & Long Paths**: If using Bazel or deep `node_modules` hierarchies on Windows, enable [Windows Developer Mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development) or enable `core.longpaths` for this repository:
   ```bash
@@ -309,10 +309,10 @@ the `dataform.cmd` launcher), which also works on Linux and macOS.
 
 ### Windows CI on GitHub Actions
 
-All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)`,
+All pull requests run the `CLI smoke tests (Windows, Node 24.15.0)`,
 `CLI smoke tests (Windows, Node 24)`, and
 `CLI smoke tests (Windows, Node 26)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
-as well as `CLI unsupported Node check (Linux, Node 20.18.3)` on `ubuntu-latest`.
+as well as `CLI unsupported Node check (Linux, Node 22)` on `ubuntu-latest`.
 Each installs the CLI tarball built by the Linux job and runs the smoke tests under both PowerShell
 and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
 
