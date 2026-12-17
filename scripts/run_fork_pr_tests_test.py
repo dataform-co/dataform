@@ -7,6 +7,7 @@ Usage: ./scripts/run_fork_pr_tests_test.py
 import importlib.machinery
 import importlib.util
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -42,9 +43,11 @@ def check_run(trigger, at="2026-12-15T10:05:00Z"):
     return {"name": trigger + " (dataform-open-source)", "started_at": at}
 
 
-def comment(body="/test", login="maintainer", id=11, number=5, at=COMMENT_AT, issue=False):
+def comment(body="/test " + HEAD, login="maintainer", id=11, number=5, at=COMMENT_AT,
+            issue=False):
     kind = "issues" if issue else "pull"
-    return {"id": id, "body": body, "user": {"login": login}, "updated_at": at,
+    return {"id": id, "body": body, "user": {"login": login} if login else None,
+            "updated_at": at,
             "html_url": "https://github.com/%s/%s/%d#issuecomment-%d" % (REPO, kind, number, id),
             "issue_url": "https://api.github.com/repos/%s/issues/%d" % (REPO, number)}
 
@@ -181,15 +184,28 @@ class ProcessApprovedTest(unittest.TestCase):
         self.assertEqual(self.started, [])
 
 
-class IsCommandTest(unittest.TestCase):
+class CommandTest(unittest.TestCase):
 
-    def test_exact_line(self):
-        self.assertTrue(tool.is_command("/test"))
-        self.assertTrue(tool.is_command("Looks good.\n  /test  \n"))
+    def test_command_lines(self):
+        for body in ["/test", "/test " + HEAD, "Looks good.\n  /test\t" + HEAD + "  \n", "/test abc"]:
+            self.assertTrue(tool.is_command(body), body)
 
     def test_not_a_command(self):
-        for body in ["/testing", "please /test", "`/test`", "/gcbrun", "", None]:
+        for body in ["/testing", "please /test", "`/test`", "/gcbrun", "/test a b", "", None]:
             self.assertFalse(tool.is_command(body), body)
+
+    def test_sha(self):
+        self.assertEqual(tool.command_sha("/test " + HEAD), HEAD)
+        self.assertEqual(tool.command_sha("Checked.\n/test " + HEAD.upper() + "\n"), HEAD)
+
+    def test_no_full_sha(self):
+        # A short SHA isn't enough: a commit can be crafted to match it.
+        for body in ["/test", "/test " + HEAD[:7], "/test " + HEAD[:39], "/test " + HEAD + "0",
+                     "/test " + "g" * 40, "/test main", None]:
+            self.assertIsNone(tool.command_sha(body), body)
+
+    def test_first_command_line_counts(self):
+        self.assertIsNone(tool.command_sha("/test\n/test " + HEAD))
 
 
 class PrNumberTest(unittest.TestCase):
@@ -201,35 +217,72 @@ class PrNumberTest(unittest.TestCase):
         self.assertIsNone(tool.pr_number(comment(issue=True)))
 
 
-class ArrivalTest(unittest.TestCase):
-
-    def test_earliest_check_suite(self):
-        suites = [{"created_at": "2026-12-15T09:00:05Z"}, {"created_at": "2026-12-15T09:00:01Z"},
-                  {"created_at": None}]
-        self.assertEqual(tool.arrival(suites), tool.parse_time("2026-12-15T09:00:01Z"))
-
-    def test_none(self):
-        self.assertIsNone(tool.arrival([]))
-
-
-class ForcePushedAfterTest(unittest.TestCase):
-    since = tool.parse_time(COMMENT_AT)
-
-    def test_force_push_after(self):
-        events = [{"event": "head_ref_force_pushed", "created_at": "2026-12-15T10:01:00Z"}]
-        self.assertTrue(tool.force_pushed_after(events, self.since))
-
-    def test_force_push_before_or_other_events(self):
-        events = [{"event": "head_ref_force_pushed", "created_at": "2026-12-15T09:59:00Z"},
-                  {"event": "labeled", "created_at": "2026-12-15T10:05:00Z"}]
-        self.assertFalse(tool.force_pushed_after(events, self.since))
-
-
 class HandledTest(unittest.TestCase):
 
-    def test_marker(self):
-        self.assertTrue(tool.handled(11, [{"body": "Started...\n\n<!-- test-command:11 -->"}]))
-        self.assertFalse(tool.handled(11, [{"body": "<!-- test-command:12 -->"}, {"body": None}]))
+    def handled(self, comments, trusted=("automation",)):
+        return tool.handled(11, comments, lambda login: login in trusted)
+
+    def reply(self, id=11, login="automation"):
+        return {"body": "Started...\n\n<!-- test-command:%d -->" % id,
+                "user": {"login": login} if login else None}
+
+    def test_marker_from_a_trusted_author(self):
+        self.assertTrue(self.handled([{"body": None, "user": None}, self.reply()]))
+
+    def test_other_comment_ids(self):
+        self.assertFalse(self.handled([self.reply(id=12), self.reply(id=1)]))
+
+    def test_marker_copied_by_somebody_else_doesnt_count(self):
+        self.assertFalse(self.handled([self.reply(login="someone"), self.reply(login=None)]))
+
+
+class FetchCheckRunsTest(unittest.TestCase):
+
+    def test_latest_runs_from_all_pages(self):
+        pages = {1: [{"name": "c%d" % i} for i in range(100)], 2: [{"name": "last"}]}
+        paths = []
+
+        def request(method, path, body=None):
+            paths.append(path)
+            return {"check_runs": pages[int(path.rsplit("page=", 1)[1])]}
+
+        with mock.patch.object(tool, "request", side_effect=request):
+            runs = tool.fetch_check_runs(HEAD)
+        self.assertEqual(len(runs), 101)
+        self.assertEqual(runs[-1], {"name": "last"})
+        self.assertEqual(len(paths), 2)
+        for path in paths:
+            self.assertIn("/commits/%s/check-runs?filter=latest&per_page=100" % HEAD, path)
+
+
+class RunTriggerTest(unittest.TestCase):
+    env = {"PROJECT_ID": "project", "REGION": "region"}
+
+    def run_trigger(self, **kwargs):
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(tool.subprocess, "run", **kwargs) as self.run, \
+                mock.patch("builtins.print") as self.printed:
+            return tool.run_trigger(CANARY, HEAD)
+
+    def test_started(self):
+        result = subprocess.CompletedProcess([], 0, stdout="build-1\n", stderr="")
+        self.assertTrue(self.run_trigger(return_value=result))
+        command = self.run.call_args[0][0]
+        self.assertEqual(command[:5], ["gcloud", "builds", "triggers", "run", CANARY])
+        self.assertIn("--sha=" + HEAD, command)
+        self.assertEqual(self.run.call_args[1]["timeout"], tool.TRIGGER_TIMEOUT)
+        self.assertEqual(self.printed.call_args, mock.call("  %s: started build build-1" % CANARY))
+
+    def test_failed(self):
+        result = subprocess.CompletedProcess([], 1, stdout="", stderr="PERMISSION_DENIED\n")
+        self.assertFalse(self.run_trigger(return_value=result))
+        self.assertIn("could not run %s: PERMISSION_DENIED" % CANARY, self.printed.call_args[0][0])
+
+    def test_gcloud_hangs(self):
+        hang = subprocess.TimeoutExpired("gcloud", tool.TRIGGER_TIMEOUT)
+        self.assertFalse(self.run_trigger(side_effect=hang))
+        self.assertIn("could not run %s: gcloud didn't finish" % CANARY,
+                      self.printed.call_args[0][0])
 
 
 class ProcessCommandTest(unittest.TestCase):
@@ -239,39 +292,34 @@ class ProcessCommandTest(unittest.TestCase):
         tool._permissions.clear()
         tool._started.clear()
 
-    def process(self, c=None, repo=FORK, state="open", permission="write", pr_comments=(),
-                suites=("2026-12-15T09:00:00Z",), events=(), runs=(), run_ok=True):
+    def process(self, c=None, repo=FORK, state="open", permissions=None, pr_comments=(),
+                head=HEAD, runs=(), run_ok=True):
         c = c or comment()
-        self.replies, self.started = [], []
+        permissions = {"maintainer": "write", "automation": "write", **(permissions or {})}
+        self.replies, self.started, self.paths = [], [], []
 
         def request(method, path, body=None):
+            self.paths.append(path)
             if method == "POST":
                 self.replies.append((path, body["body"]))
                 return {}
             if path.startswith("/repos/%s/pulls/" % REPO):
-                return pull(repo=repo, state=state)
+                return pull(repo=repo, state=state, sha=head)
             if "/collaborators/" in path:
-                self.permission_checked = True
-                return {"permission": permission}
-            if "/check-suites" in path:
-                return {"check_suites": [{"created_at": t} for t in suites]}
+                login = path.split("/collaborators/")[1].split("/")[0]
+                return {"permission": permissions.get(login, "read")}
             if "/check-runs" in path:
                 return {"check_runs": list(runs)}
             raise AssertionError(path)
 
         def paged(path):
-            if path.endswith("/comments"):
-                return list(pr_comments)
-            if path.endswith("/events"):
-                return list(events)
-            raise AssertionError(path)
+            self.assertTrue(path.endswith("/issues/5/comments"), path)
+            return list(pr_comments)
 
         def run_trigger(trigger, sha):
-            self.assertEqual(sha, HEAD)
-            self.started.append(trigger)
+            self.started.append((trigger, sha))
             return run_ok
 
-        self.permission_checked = False
         with mock.patch.object(tool, "request", side_effect=request), \
                 mock.patch.object(tool, "paged", side_effect=paged), \
                 mock.patch.object(tool, "run_trigger", side_effect=run_trigger):
@@ -279,7 +327,7 @@ class ProcessCommandTest(unittest.TestCase):
 
     def test_starts_both_triggers_and_replies(self):
         status = self.process()
-        self.assertEqual(self.started, [TESTS, CANARY])
+        self.assertEqual(self.started, [(TESTS, HEAD), (CANARY, HEAD)])
         self.assertEqual(status, "started %s, %s on aaaaaaa" % (TESTS, CANARY))
         self.assertEqual(len(self.replies), 1)
         path, body = self.replies[0]
@@ -292,21 +340,26 @@ class ProcessCommandTest(unittest.TestCase):
     def test_no_write_access_ignored(self):
         for permission in ("read", "triage", "none"):
             tool._permissions.clear()
-            status = self.process(permission=permission)
-            self.assertEqual(status, "@maintainer has no write access; ignored")
+            status = self.process(permissions={"maintainer": permission})
+            self.assertEqual(status, "the author has no write access; ignored")
             self.assertEqual((self.started, self.replies), ([], []))
 
     def test_maintain_and_admin_allowed(self):
         for permission in ("maintain", "admin"):
             tool._permissions.clear()
             tool._started.clear()
-            self.process(permission=permission)
-            self.assertEqual(self.started, [TESTS, CANARY])
+            self.process(permissions={"maintainer": permission})
+            self.assertEqual(len(self.started), 2)
+
+    def test_comment_of_a_deleted_account_ignored(self):
+        status = self.process(c=comment(login=None))
+        self.assertEqual(status, "the author has no write access; ignored")
+        self.assertEqual((self.started, self.replies), ([], []))
 
     def test_same_repo_pr_and_deleted_fork_skipped(self):
         for repo in (REPO, None):
             self.assertEqual(self.process(repo=repo), "not a PR from a fork")
-            self.assertFalse(self.permission_checked)
+            self.assertFalse(any("/collaborators/" in p for p in self.paths))
             self.assertEqual(self.started, [])
 
     def test_closed_pr_skipped(self):
@@ -314,44 +367,46 @@ class ProcessCommandTest(unittest.TestCase):
         self.assertEqual(self.started, [])
 
     def test_already_handled(self):
-        status = self.process(pr_comments=[{"body": "x <!-- test-command:11 -->"}])
-        self.assertEqual(status, "already handled")
+        reply = {"body": "x <!-- test-command:11 -->", "user": {"login": "automation"}}
+        self.assertEqual(self.process(pr_comments=[reply]), "already handled")
         self.assertEqual((self.started, self.replies), ([], []))
 
-    def test_new_commits_after_comment(self):
-        status = self.process(suites=["2026-12-15T10:00:01Z"])
-        self.assertEqual(status, "the branch changed after the comment; asked for a new one")
+    def test_marker_copied_by_the_fork_author_doesnt_block_the_command(self):
+        fake = {"body": "<!-- test-command:11 -->", "user": {"login": "someone"}}
+        self.assertTrue(self.process(pr_comments=[fake]).startswith("started"))
+        self.assertEqual(len(self.started), 2)
+
+    def test_no_sha_asks_for_one(self):
+        for body in ("/test", "/test " + HEAD[:7]):
+            status = self.process(c=comment(body=body))
+            self.assertEqual(status, "no full commit SHA; asked for one")
+            self.assertEqual(self.started, [])
+            self.assertIn("comment `/test <sha>` with the full SHA", self.replies[0][1])
+            self.assertIn("<!-- test-command:11 -->", self.replies[0][1])
+            self.assertFalse(tool.is_command(self.replies[0][1]))
+
+    def test_head_moved_after_the_comment(self):
+        # Whatever the new head's history or timestamps are: only the commit
+        # named in the comment is ever tested.
+        status = self.process(head=OLD)
+        self.assertEqual(status, "aaaaaaa is not the head commit (bbbbbbb); asked for a new "
+                                 "comment")
         self.assertEqual(self.started, [])
-        self.assertIn("comment `/test` again", self.replies[0][1])
+        self.assertIn("aaaaaaa is not the head commit of this PR (it's bbbbbbb now)",
+                      self.replies[0][1])
         self.assertIn("<!-- test-command:11 -->", self.replies[0][1])
-
-    def test_force_push_to_older_commit_after_comment(self):
-        status = self.process(events=[{"event": "head_ref_force_pushed",
-                                       "created_at": "2026-12-15T10:03:00Z"}])
-        self.assertEqual(status, "the branch changed after the comment; asked for a new one")
-        self.assertEqual(self.started, [])
-
-    def test_edited_comment_counts_from_the_edit(self):
-        # The command was added in an edit after the commit arrived.
-        status = self.process(c=comment(at="2026-12-15T11:00:00Z"),
-                              suites=["2026-12-15T10:30:00Z"])
-        self.assertTrue(status.startswith("started"))
-
-    def test_no_check_suites_yet(self):
-        status = self.process(suites=[])
-        self.assertIn("no check suites yet", status)
-        self.assertEqual((self.started, self.replies), ([], []))
+        self.assertFalse(any("/check-runs" in p for p in self.paths))
 
     def test_trigger_already_ran_after_comment(self):
         self.process(runs=[check_run(TESTS)])
-        self.assertEqual(self.started, [CANARY])
+        self.assertEqual(self.started, [(CANARY, HEAD)])
         self.assertIn("(`%s`)" % CANARY, self.replies[0][1])
 
     def test_runs_again_after_earlier_runs(self):
         # E.g. the tests ran when the PR was approved; `/test` runs them again.
         self.process(runs=[check_run(TESTS, "2026-12-15T09:30:00Z"),
                            check_run(CANARY, "2026-12-15T09:30:00Z")])
-        self.assertEqual(self.started, [TESTS, CANARY])
+        self.assertEqual(len(self.started), 2)
 
     def test_both_already_ran(self):
         runs = [check_run(TESTS), check_run(CANARY)]
@@ -420,12 +475,16 @@ class MainTest(unittest.TestCase):
         self.run_main(prs=[pull(number=1), pull(number=2, repo=REPO), pull(number=3, repo=None)])
         self.assertEqual([c[0][0]["number"] for c in self.approved.call_args_list], [1])
 
+    def test_comment_of_a_deleted_account(self):
+        self.run_main(comments=[comment(id=1, login=None)])
+        self.assertEqual(self.command.call_count, 1)
+
     def test_an_error_doesnt_stop_the_others(self):
         with self.assertRaises(SystemExit):
             self.run_main(comments=[comment(id=1), comment(id=2, number=6)],
                           prs=[pull(number=1), pull(number=2)],
-                          command=[RuntimeError("boom"), "ok"],
-                          approved=[RuntimeError("boom"), "ok"])
+                          command=[TypeError("boom"), "ok"],
+                          approved=[TimeoutError("boom"), "ok"])
         self.assertEqual(self.command.call_count, 2)
         self.assertEqual(self.approved.call_count, 2)
 

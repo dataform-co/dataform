@@ -1,6 +1,6 @@
 # Runs the Cloud Build tests on fork PRs once a maintainer has reviewed them
 # (see scripts/run_fork_pr_tests): when a PR is approved at its head commit, or
-# when a maintainer comments `/test`. The push triggers in _TEST_TRIGGERS only
+# when a maintainer comments `/test <sha>`. The push triggers in _TEST_TRIGGERS only
 # run on branches of this repo, so fork PRs get their checks this way.
 # Intended to run every few minutes from a scheduled Cloud Build trigger, with
 # a service account that may run the triggers and read the GitHub token secret.

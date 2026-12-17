@@ -20,18 +20,18 @@ write access (write, maintain or admin), in one of two ways.
    tests are started once per head commit; use "Re-run" on the check to run
    them again.
 
-2. `/test` comment. A user with write access comments `/test` (a line with just
-   that), e.g. to see the results before reviewing. Comments updated in the
-   last WINDOW_MINUTES are handled:
-     - the PR's head commit must have arrived before the comment (its arrival
-       time is the earliest check suite that GitHub created for it on push,
-       which, unlike the commit date, the author can't set), and the branch
-       must not have been force-pushed since (which could move it back to an
-       older commit). Otherwise the tests aren't run and the PR gets a reply
-       asking for a new `/test`, so nobody runs code that wasn't looked at;
+2. `/test <sha>` comment. A user with write access comments `/test` followed
+   by the full SHA of the commit they looked at (a line with just that), e.g.
+   to see the results before reviewing. Comments updated in the last
+   WINDOW_MINUTES are handled:
+     - the tests only run on the named commit, and only while it's the PR's
+       head. If the head has moved, the PR gets a reply asking for a new
+       comment, so nobody runs code that wasn't looked at. The full SHA is
+       required: an author could craft a commit that matches a short one;
      - each comment is handled once: replies carry a hidden marker with the
-       comment's ID, and a trigger that already ran on the head commit after
-       the comment isn't run again.
+       comment's ID (only replies from users with write access count), and a
+       trigger that already ran on the commit after the comment isn't run
+       again.
 
 Only the code from the default branch runs here; the triggers then build the
 fork's commit, like the `/gcbrun` command of the PR triggers.
@@ -53,6 +53,7 @@ Environment:
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -64,6 +65,10 @@ MIN_APPROVALS = int(os.environ.get("MIN_APPROVALS") or "1")
 WINDOW_MINUTES = int(os.environ.get("WINDOW_MINUTES") or "30")
 DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
 COMMAND = "/test"
+COMMAND_LINE = re.compile(r"^%s(?:[ \t]+(\S+))?$" % re.escape(COMMAND))
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+# Seconds to wait for gcloud to start a build.
+TRIGGER_TIMEOUT = 60
 WRITE_PERMISSIONS = {"admin", "maintain", "write"}
 MARKER = "<!-- test-command:%d -->"
 
@@ -183,9 +188,25 @@ def changes_requested(reviews):
 
 # `/test` comments.
 
+def command_argument(body):
+    """Returns what follows the command on the first line of the comment that
+    is the command ("" if nothing does), or None if no line is the command."""
+    for line in (body or "").splitlines():
+        match = COMMAND_LINE.match(line.strip())
+        if match:
+            return match.group(1) or ""
+    return None
+
+
 def is_command(body):
-    """True if a line of the comment is exactly the command."""
-    return any(line.strip() == COMMAND for line in (body or "").splitlines())
+    """True if a line of the comment is the command."""
+    return command_argument(body) is not None
+
+
+def command_sha(body):
+    """Returns the full commit SHA given with the command, or None."""
+    argument = (command_argument(body) or "").lower()
+    return argument if FULL_SHA.match(argument) else None
 
 
 def pr_number(comment):
@@ -195,22 +216,13 @@ def pr_number(comment):
     return int(comment["issue_url"].rstrip("/").rsplit("/", 1)[1])
 
 
-def arrival(check_suites):
-    """Returns when the commit arrived: the earliest check suite, or None."""
-    times = [parse_time(s["created_at"]) for s in check_suites if s.get("created_at")]
-    return min(times) if times else None
-
-
-def force_pushed_after(events, since):
-    """True if the PR's branch was force-pushed at or after `since`."""
-    return any(e.get("event") == "head_ref_force_pushed" and e.get("created_at")
-               and parse_time(e["created_at"]) >= since for e in events)
-
-
-def handled(comment_id, pr_comments):
-    """True if a reply to the command comment was already posted."""
+def handled(comment_id, pr_comments, is_trusted):
+    """True if a reply to the command comment was already posted. Only replies
+    whose author is_trusted accepts count: anyone can comment on a PR, and a
+    copy of the marker must not make the script skip a command."""
     marker = MARKER % comment_id
-    return any(marker in (c.get("body") or "") for c in pr_comments)
+    return any(marker in (c.get("body") or "")
+               and is_trusted((c.get("user") or {}).get("login")) for c in pr_comments)
 
 
 # --- Actions -------------------------------------------------------------------
@@ -242,8 +254,17 @@ def fetch_reviews(number):
 
 
 def fetch_check_runs(sha):
-    return request("GET", "/repos/%s/commits/%s/check-runs?filter=all&per_page=100" % (
-        REPO, sha))["check_runs"]
+    """Returns the latest check run of each check on the commit. That's enough
+    to tell whether a trigger ran at all and whether it ran after a given
+    time, and unlike all the runs it doesn't grow with every re-run."""
+    runs, page = [], 1
+    while True:
+        batch = request("GET", "/repos/%s/commits/%s/check-runs?filter=latest&per_page=100"
+                        "&page=%d" % (REPO, sha, page))["check_runs"]
+        runs.extend(batch)
+        if len(batch) < 100:
+            return runs
+        page += 1
 
 
 def reply(number, comment_id, text):
@@ -261,7 +282,13 @@ def run_trigger(trigger, sha):
     if DRY_RUN:
         print("  [dry run] " + " ".join(command))
         return True
-    result = subprocess.run(command, capture_output=True, text=True)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True,
+                                timeout=TRIGGER_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        print("  WARNING: could not run %s: gcloud didn't finish in %d seconds" % (
+            trigger, TRIGGER_TIMEOUT), file=sys.stderr)
+        return False
     if result.returncode != 0:
         print("  WARNING: could not run %s: %s" % (trigger, result.stderr.strip()[-500:]),
               file=sys.stderr)
@@ -314,28 +341,31 @@ def process_approved(pr, triggers):
 def process_command(comment, triggers):
     """Handles one `/test` comment on a PR; returns a short status."""
     number = pr_number(comment)
-    login = comment["user"]["login"]
+    login = (comment.get("user") or {}).get("login")
     pr = request("GET", "/repos/%s/pulls/%d" % (REPO, number))
     if pr["state"] != "open":
         return "PR is closed"
     if not fork_of(pr):
         return "not a PR from a fork"
     if not can_write(login):
-        return "@%s has no write access; ignored" % login
-    if handled(comment["id"], paged("/repos/%s/issues/%d/comments" % (REPO, number))):
+        return "the author has no write access; ignored"
+    if handled(comment["id"], paged("/repos/%s/issues/%d/comments" % (REPO, number)),
+               can_write):
         return "already handled"
-    sha = pr["head"]["sha"]
-    requested = parse_time(comment["updated_at"])
-    arrived = arrival(request("GET", "/repos/%s/commits/%s/check-suites?per_page=100" % (
-        REPO, sha))["check_suites"])
-    if arrived is None:
-        return "head commit %s has no check suites yet; trying again later" % sha[:7]
-    if arrived > requested or force_pushed_after(
-            paged("/repos/%s/issues/%d/events" % (REPO, number)), requested):
+    sha = command_sha(comment.get("body"))
+    if not sha:
         reply(number, comment["id"],
-              "New commits were pushed after the `%s` comment, so the tests weren't started. "
-              "Check the new commits and comment `%s` again." % (COMMAND, COMMAND))
-        return "the branch changed after the comment; asked for a new one"
+              "To start the tests, comment `%s <sha>` with the full SHA (40 characters) of "
+              "the commit you checked, so that only that commit is tested." % COMMAND)
+        return "no full commit SHA; asked for one"
+    head = pr["head"]["sha"]
+    if sha != head:
+        reply(number, comment["id"],
+              "%s is not the head commit of this PR (it's %s now), so the tests weren't "
+              "started. Check the new commits and comment `%s <sha>` with the new head." % (
+                  sha[:7], head[:7], COMMAND))
+        return "%s is not the head commit (%s); asked for a new comment" % (sha[:7], head[:7])
+    requested = parse_time(comment["updated_at"])
     runs = fetch_check_runs(sha)
     started, failed = start(triggers, sha, lambda trigger: ran_after(runs, trigger, requested))
     # No reply while a trigger couldn't be started, so that the next run tries
@@ -367,18 +397,19 @@ def main():
     for comment in comments:
         try:
             status = process_command(comment, triggers)
-        except (urllib.error.URLError, RuntimeError, KeyError) as e:  # Keep going.
-            status, ok = "WARNING: %s" % e, False
+        except Exception as e:  # Keep going with the other comments.
+            status, ok = "WARNING: %s: %s" % (type(e).__name__, e), False
         print("PR #%d, comment %d by @%s: %s" % (
-            pr_number(comment), comment["id"], comment["user"]["login"], status))
+            pr_number(comment), comment["id"],
+            (comment.get("user") or {}).get("login") or "ghost", status))
 
     prs = [pr for pr in paged("/repos/%s/pulls?state=open" % REPO) if fork_of(pr)]
     print("=== %d open PR(s) from forks%s" % (len(prs), suffix))
     for pr in prs:
         try:
             status = process_approved(pr, triggers)
-        except (urllib.error.URLError, RuntimeError, KeyError) as e:  # Keep going.
-            status, ok = "WARNING: %s" % e, False
+        except Exception as e:  # Keep going with the other PRs.
+            status, ok = "WARNING: %s: %s" % (type(e).__name__, e), False
         print("PR #%d (%s): %s" % (pr["number"], pr["title"], status))
     if not ok:
         sys.exit(1)
