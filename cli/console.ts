@@ -211,6 +211,20 @@ export function printWarning(warningText: string, indentCount: number = 0) {
   writeStdErr(warningOutput(warningText), indentCount);
 }
 
+// Warns, on stderr, about each selector entry that matched no action, e.g.
+// `Warning: --actions entry "nope" matched no actions.`
+export function printUnmatchedSelectorWarnings(
+  unmatched: { actions: string[]; tags: string[] },
+  flags: { actions: string; tags: string },
+) {
+  unmatched.actions.forEach((entry) =>
+    printWarning(`Warning: --${flags.actions} entry ${JSON.stringify(entry)} matched no actions.`),
+  );
+  unmatched.tags.forEach((entry) =>
+    printWarning(`Warning: --${flags.tags} entry ${JSON.stringify(entry)} matched no actions.`),
+  );
+}
+
 export function printInitResult(result: IInitResult) {
   if (result.dirsCreated && result.dirsCreated.length) {
     writeStdOut(successOutput("Directories successfully created:"));

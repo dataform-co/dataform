@@ -838,6 +838,52 @@ SELECT 1 as id
       expect(tableNames(result.stdout)).deep.equals(["upstream"]);
     });
 
+    test("each selector entry that matches no action is warned about on stderr", async () => {
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-actions",
+        "midstream,nope,nope*",
+        "--output-tags",
+        "daily,nightly",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).equals(0);
+      // The warnings don't reach stdout, so --json output still parses.
+      expect(tableNames(result.stdout)).deep.equals(["midstream", "upstream"]);
+      expect(result.stderr).contains('Warning: --output-actions entry "nope" matched no actions.');
+      expect(result.stderr).contains('Warning: --output-actions entry "nope*" matched no actions.');
+      expect(result.stderr).contains('Warning: --output-tags entry "nightly" matched no actions.');
+      expect(result.stderr).not.contains('"midstream"');
+      expect(result.stderr).not.contains('"daily"');
+    });
+
+    test("with --output-include-deps, only entries that match nothing themselves are warned about", async () => {
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-actions",
+        "midstream,nope",
+        "--output-include-deps",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).equals(0);
+      expect(tableNames(result.stdout)).deep.equals(["midstream", "upstream"]);
+      expect(result.stderr).contains('Warning: --output-actions entry "nope" matched no actions.');
+      expect(result.stderr).not.contains('"midstream"');
+    });
+
+    test("no warning is printed when every selector entry matches", async () => {
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-actions",
+        "*stream",
+        "--output-tags",
+        "daily",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).equals(0);
+      expect(result.stderr).not.contains("Warning");
+    });
+
     test("selector matching nothing emits an empty graph and exits zero", async () => {
       const result = await runCli("compile", [projectDir, "--output-actions", "nope", "--json"]);
       expect(result.exitCode, result.stderr).equals(0);

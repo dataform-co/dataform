@@ -1,6 +1,6 @@
 import { expect } from "chai";
 
-import { prune } from "df/cli/api/commands/prune";
+import { findUnmatchedSelectors, prune } from "df/cli/api/commands/prune";
 import { dataform } from "df/protos/ts";
 import { asPlainObject, suite, test } from "df/testing";
 
@@ -59,6 +59,44 @@ function makeCompiledGraph(): dataform.ICompiledGraph {
     targets: [TABLE_TARGET, GRAPH_TARGET],
   };
 }
+
+suite("findUnmatchedSelectors", () => {
+  test("reports nothing when there are no selectors", () => {
+    expect(findUnmatchedSelectors(makeCompiledGraph(), {})).deep.equals({ actions: [], tags: [] });
+  });
+
+  test("reports nothing when every entry matches an action", () => {
+    expect(
+      findUnmatchedSelectors(makeCompiledGraph(), {
+        actions: ["books", "p.d.LibraryGraph", "Library*"],
+        tags: ["daily"],
+      }),
+    ).deep.equals({ actions: [], tags: [] });
+  });
+
+  test("reports each --actions and --tags entry that matches no action, once", () => {
+    expect(
+      findUnmatchedSelectors(makeCompiledGraph(), {
+        actions: ["books", "nope", "p.d.nope", "nope", ""],
+        tags: ["daily", "nope", "nope"],
+      }),
+    ).deep.equals({ actions: ["nope", "p.d.nope", ""], tags: ["nope"] });
+  });
+
+  test("reports a wildcard that matches no action", () => {
+    expect(
+      findUnmatchedSelectors(makeCompiledGraph(), { actions: ["nope*", "*.nope.*", "book*"] }),
+    ).deep.equals({ actions: ["nope*", "*.nope.*"], tags: [] });
+  });
+
+  test("a tag carried only by a property graph counts as matched", () => {
+    const graph = { ...makeCompiledGraph(), propertyGraphs: [TAGGED_GRAPH_ACTION] };
+    expect(findUnmatchedSelectors(graph, { tags: ["nightly"] })).deep.equals({
+      actions: [],
+      tags: [],
+    });
+  });
+});
 
 suite("prune", () => {
   test("no selectors returns all actions including property graphs", () => {
