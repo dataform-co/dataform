@@ -17,6 +17,27 @@ export const npmPath = process.env.JS_BINARY__NPM_BINARY || "npm";
 export const corePackageTarPath = path.resolve("packages/@dataform/core/package.tar.gz");
 
 const CHILD_PROCESS_FORCE_KILL_GRACE_MS = 5000;
+const abortedLiveChildren = new Set<ChildProcess>();
+let abortedChildExitCleanupRegistered = false;
+
+function registerAbortedChildExitCleanup() {
+  if (abortedChildExitCleanupRegistered) {
+    return;
+  }
+  abortedChildExitCleanupRegistered = true;
+  process.once("exit", () => {
+    for (const child of abortedLiveChildren) {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Process already exited.
+        }
+      }
+    }
+    abortedLiveChildren.clear();
+  });
+}
 
 export interface IGetProcessResultOptions {
   /** @internal Intended for unit testing (`testing/runner_observability_test.ts`). */
@@ -46,10 +67,14 @@ export function getProcessResult(
       return;
     }
     try {
-      childProcess.kill("SIGTERM");
+      if (!childProcess.kill("SIGTERM")) {
+        return;
+      }
     } catch {
       return;
     }
+    registerAbortedChildExitCleanup();
+    abortedLiveChildren.add(childProcess);
     forceKillTimer = setTimeout(() => {
       if (childProcess.exitCode === null && childProcess.signalCode === null) {
         try {
@@ -67,6 +92,7 @@ export function getProcessResult(
       let settled = false;
       const cleanup = () => {
         signal?.removeEventListener("abort", terminateChild);
+        abortedLiveChildren.delete(childProcess);
         if (forceKillTimer !== undefined) {
           clearTimeout(forceKillTimer);
         }

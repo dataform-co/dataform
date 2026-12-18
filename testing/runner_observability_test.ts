@@ -19,6 +19,32 @@ import { TmpDirFixture } from "df/testing/fixtures";
 
 const TEST_MODE_ENV = "RUNNER_OBS_TEST_MODE";
 const SIGTERM_READY_FILE_ENV = "RUNNER_OBS_SIGTERM_READY_FILE";
+const EXIT_CHILD_PID_FILE_ENV = "RUNNER_OBS_EXIT_CHILD_PID_FILE";
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ESRCH") {
+      return false;
+    }
+    throw e;
+  }
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const closeParen = stat.lastIndexOf(")");
+      if (closeParen !== -1 && stat.slice(closeParen + 2, closeParen + 3) === "Z") {
+        return false;
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 function createBarrier() {
   let resolve!: () => void;
@@ -148,6 +174,55 @@ void (async () => {
         await new Promise((resolve) => setTimeout(resolve, 250));
       });
       test("final test also completes", () => {});
+    });
+    return;
+  }
+
+  if (mode === "exit-sigkill-last-test") {
+    // Subprocess mode E: leave Runner exit behavior active (no Runner.setNoExit(true)).
+    // When the last test in the suite times out on a child ignoring SIGTERM, Runner.run()
+    // calls process.exit() before the unref'd forceKillTimer can fire; the synchronous
+    // process.once("exit") hook in testing/index.ts must SIGKILL the child so it is not orphaned.
+    const childPidFile = process.env[EXIT_CHILD_PID_FILE_ENV]!;
+    suite("exit sigkill last test suite", ({ before }) => {
+      let grandchild: ChildProcess;
+
+      before("spawn child ignoring SIGTERM", async () => {
+        grandchild = spawn(nodePath, [
+          "-e",
+          "process.on('SIGTERM', () => {}); console.log('READY'); setInterval(() => {}, 1000);",
+        ]);
+        await new Promise<void>((resolve, reject) => {
+          const onData = (chunk: string | Buffer) => {
+            if (String(chunk).includes("READY")) {
+              grandchild.stdout?.off("data", onData);
+              grandchild.off("error", onError);
+              grandchild.off("exit", onExit);
+              resolve();
+            }
+          };
+          const onError = (err: Error) => {
+            grandchild.stdout?.off("data", onData);
+            grandchild.off("exit", onExit);
+            reject(err);
+          };
+          const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+            grandchild.stdout?.off("data", onData);
+            grandchild.off("error", onError);
+            reject(new Error(`Grandchild exited before READY (code=${code}, signal=${signal}).`));
+          };
+          grandchild.stdout?.on("data", onData);
+          grandchild.once("error", onError);
+          grandchild.once("exit", onExit);
+        });
+        fs.writeFileSync(childPidFile, String(grandchild.pid), "utf8");
+      });
+
+      test("last test times out on child ignoring SIGTERM", { timeout: 150 }, async () => {
+        // Use a grace period far longer than Runner's immediate process.exit() so only the
+        // synchronous process.once("exit") hook can SIGKILL the child.
+        await getProcessResult(grandchild, { forceKillGraceMs: 60000 });
+      });
     });
     return;
   }
@@ -455,7 +530,7 @@ void (async () => {
     // Verify spawn ENOENT rejects instead of resolving with exitCode -2.
     expect(spawnError?.code).to.equal("ENOENT");
 
-    // Verify B2 + B3 TmpDirFixture isolation when timed-out child process is killed promptly.
+    // Verify TmpDirFixture isolation when timed-out child process is killed promptly.
     expect(tmpDir2Content).to.equal("alive");
     expect(tmpDir1Path).to.not.equal(undefined);
     const tmpCleanupDeadline = Date.now() + 3000;
@@ -691,6 +766,95 @@ void (async () => {
       expect(cleanStdout).to.include("Failed tests (1):");
       expect(cleanStdout).to.include("Tests failed.");
       expect(stripAnsi(childStderr)).to.not.include("UnhandledPromiseRejection");
+    }
+
+    // End-to-end subprocess check E: without Runner.setNoExit(true), when the last test in the
+    // suite times out on a child ignoring SIGTERM, Runner.run() calls process.exit() before the
+    // unref'd forceKillTimer can fire, and the synchronous process.once("exit") hook SIGKILLs the
+    // child so it is not left orphaned.
+    if (process.platform !== "win32") {
+      const childTmpDir = fs.mkdtempSync(
+        path.join(process.env.TEST_TMPDIR || os.tmpdir(), "runner_obs_exit_sigkill_"),
+      );
+      const childPidFile = path.join(childTmpDir, "grandchild.pid");
+      let child: ChildProcess | undefined;
+      let grandchildPid: number | undefined;
+      let grandchildConfirmedDead = false;
+      try {
+        child = execFile(process.execPath, [...process.execArgv, process.argv[1]], {
+          env: {
+            ...process.env,
+            [TEST_MODE_ENV]: "exit-sigkill-last-test",
+            [EXIT_CHILD_PID_FILE_ENV]: childPidFile,
+          },
+        });
+        let childStdout = "";
+        child.stdout?.on("data", (chunk) => {
+          childStdout += String(chunk);
+        });
+        const exitSigkillResult = await Promise.race([
+          new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+            child!.once("close", (code, signal) => resolve({ code, signal }));
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(new Error("Last-test exit SIGKILL subprocess did not exit")),
+              10000,
+            ),
+          ),
+        ]);
+        expect(exitSigkillResult.code).to.equal(1);
+        expect(fs.existsSync(childPidFile)).to.equal(true);
+        grandchildPid = Number.parseInt(fs.readFileSync(childPidFile, "utf8").trim(), 10);
+        expect(Number.isInteger(grandchildPid) && grandchildPid > 0).to.equal(true);
+
+        const cleanStdout = stripAnsi(childStdout);
+        const exitLines = cleanStdout.split("\n");
+        expect(
+          hasAdjacentOutputMatch(
+            exitLines,
+            "last test times out on child ignoring SIGTERM",
+            /TIMEOUT \(\d+(?:\.\d+)?(?:ms|s)\)/,
+          ),
+        ).to.equal(true);
+        expect(cleanStdout).to.include("Failed tests (1):");
+        expect(cleanStdout).to.include("Tests failed.");
+
+        // Allow brief kernel reap time after the runner's synchronous SIGKILL on exit.
+        const deadDeadline = Date.now() + 3000;
+        while (isProcessAlive(grandchildPid) && Date.now() < deadDeadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(isProcessAlive(grandchildPid)).to.equal(false);
+        grandchildConfirmedDead = true;
+      } finally {
+        if (child && child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Already terminated.
+          }
+        }
+        if (grandchildPid === undefined && fs.existsSync(childPidFile)) {
+          const parsed = Number.parseInt(fs.readFileSync(childPidFile, "utf8").trim(), 10);
+          if (Number.isInteger(parsed) && parsed > 0) {
+            grandchildPid = parsed;
+          }
+        }
+        if (
+          !grandchildConfirmedDead &&
+          grandchildPid !== undefined &&
+          Number.isInteger(grandchildPid) &&
+          grandchildPid > 0
+        ) {
+          try {
+            process.kill(grandchildPid, "SIGKILL");
+          } catch {
+            // Already terminated.
+          }
+        }
+        fs.rmSync(childTmpDir, { recursive: true, force: true });
+      }
     }
   } catch (e) {
     Runner.setOutput();
