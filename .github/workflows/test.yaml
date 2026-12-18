@@ -88,8 +88,30 @@ jobs:
         with:
           persist-credentials: false
 
+      # Monthly period suffix bounds cache growth across all layers when prefix-restoring.
+      - name: Compute the cache period
+        id: cache-period
+        run: echo "period=$(date -u +%Y-%m)" >> "${GITHUB_OUTPUT}"
+
+      # Disable Bazel 9's unpacked repo contents cache on CI runners (faster overall and half the
+      # size) without modifying repo .bazelrc. Only non-PR runs save cache so PRs read main's
+      # cache without filling the 10 GB quota or poisoning it.
       - name: Setup Bazel
-        uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          cache-version: build-linux-${{ steps.cache-period.outputs.period }}
+          disk-cache: build-linux
+          repository-cache: |
+            - .bazelversion
+            - .bazelrc
+            - MODULE.bazel
+            - MODULE.bazel.lock
+            - pnpm-lock.yaml
+            - pnpm-workspace.yaml
+            - package.json
+          bazelrc: common --repo_contents_cache=
+          cache-save: ${{ github.event_name != 'pull_request' }}
 
       # MODULE.bazel sets `use_home_npmrc = True`, so aspect_rules_js requires ~/.npmrc to exist.
       # An empty file keeps the default public npm registry (Cloud Build writes its own).
