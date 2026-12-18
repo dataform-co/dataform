@@ -45,6 +45,35 @@ suite("core/compilers", () => {
       );
     });
 
+    test("compiles empty and comment-only yaml to undefined", () => {
+      expect(compile("", "definitions/empty.yaml")).to.equal("exports.asJson = undefined");
+      expect(compile("  \n", "definitions/ws.yaml")).to.equal("exports.asJson = undefined");
+      expect(compile("# only a comment\n", "definitions/comment.yaml")).to.equal(
+        "exports.asJson = undefined",
+      );
+    });
+
+    test("throws error for multi-document yaml", () => {
+      const path = "definitions/multi.yaml";
+      expect(() => compile("a: 1\n---\nb: 2", path)).to.throw(
+        `${path} is not a valid YAML file: YAMLException: expected a single document in the stream, but found more`,
+      );
+    });
+
+    test("compiles yaml with merge keys and keeps unquoted dates as strings", () => {
+      const code = `
+defaults: &defaults
+  env: prod
+  releaseDate: 2024-01-15
+action:
+  <<: *defaults
+  enabled: yes
+`;
+      expect(compile(code, "definitions/foo.yaml")).to.equal(
+        `exports.asJson = {"defaults":{"env":"prod","releaseDate":"2024-01-15"},"action":{"env":"prod","releaseDate":"2024-01-15","enabled":"yes"}}`,
+      );
+    });
+
     test("compiles ipynb to js", () => {
       const code = '{"cells": []}';
       const path = "definitions/foo.ipynb";

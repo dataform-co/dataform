@@ -30,7 +30,7 @@ suite("compile", () => {
         const projectDir = tmpDirFixture.createNewTmpDir();
         fs.writeFileSync(
           path.join(projectDir, "workflow_settings.yaml"),
-          dumpYaml(dataform.WorkflowSettings.create({ defaultProject: "dataform" })),
+          dumpYaml({ defaultProject: "dataform" }),
         );
 
         expect((await runCli("compile", [projectDir])).stderr).contains(
@@ -79,12 +79,10 @@ suite("compile", () => {
         // the registry; its major (2) is incompatible with the current CLI (3.x).
         fs.writeFileSync(
           path.join(projectDir, "workflow_settings.yaml"),
-          dumpYaml(
-            dataform.WorkflowSettings.create({
-              defaultProject: "dataform",
-              dataformCoreVersion: "2.9.0",
-            }),
-          ),
+          dumpYaml({
+            defaultProject: "dataform",
+            dataformCoreVersion: "2.9.0",
+          }),
         );
 
         // npm needs a writable cache; ~/.npm is read-only in the bazel sandbox.
@@ -143,12 +141,10 @@ suite("compile", () => {
         const projectDir = tmpDirFixture.createNewTmpDir();
         fs.writeFileSync(
           path.join(projectDir, "workflow_settings.yaml"),
-          dumpYaml(
-            dataform.WorkflowSettings.create({
-              defaultProject: "dataform",
-              dataformCoreVersion: "3.0.0",
-            }),
-          ),
+          dumpYaml({
+            defaultProject: "dataform",
+            dataformCoreVersion: "3.0.0",
+          }),
         );
         const resolvedNpmPath = path.join(projectDir, npmFile);
         if (npmFile === "node_modules") {
