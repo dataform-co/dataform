@@ -244,15 +244,17 @@ Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the checks have already finished when you approve, the workflow merges the PR right away, but only if no check failed: a `neutral` result passes (the `CodeQL` check is sometimes `neutral` with "configurations not found" on Dependabot PRs, which means the analyses didn't run on that commit, not that anything was found), while a failed check that isn't required leaves the PR unmerged with a warning in the workflow run. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
 
+To bring a Dependabot PR (`dependabot/*` branches) up to date with `main`, comment `@dependabot rebase` instead of clicking **Update branch**. "Update branch" adds a merge commit made by you, and Dependabot then treats the branch as edited by someone else: it stops rebasing the PR and moving it to newer versions. If that already happened, comment `@dependabot recreate` (it drops any commits that were added to the branch). Dependabot confirms a command with a thumbs-up reaction on the comment within a few seconds. Sometimes it doesn't pick a command up (there's no reaction): try again later, or wait for its nightly run, which also rebases its PRs. The Dependency PR auto-merge workflow keeps a note about this at the top of each Dependabot PR (`scripts/dependabot_pr_note`). The PRs from `deps/security-updates` and `deps/toolchain-updates` are opened by our own workflows, so "Update branch" is fine there.
+
 ### Automated Version Bumps
 
-Merging a change of `DF_VERSION` in `version.bzl` to `main` publishes the npm packages. Every week a scheduled Cloud Build trigger runs `cloudbuild-version.yaml` (`scripts/create_version_bump_pr`), which opens a PR titled `chore: bump DF_VERSION from X to Y (automated)` from the branch `npm_version_<version>` that increases the patch version:
+Merging a change of `DF_VERSION` in `version.bzl` to `main` publishes the npm packages. Every week a scheduled Cloud Build trigger runs `cloudbuild-version.yaml` (`scripts/create_version_bump_pr`), which opens a PR titled `chore: bump DF_VERSION from X to Y (automated)` from the branch `npm_version_<version>` that increases the patch version (or bumps the minor version and resets patch to `0` when unreleased commits include a Conventional Commits breaking change):
 
 - If `main` has no commits since the last change of `version.bzl`, there is nothing to release and no PR is opened.
 - If an automated bump PR for the next version is already open, it is kept and its branch is brought up to date with `main`. If it changes anything other than `version.bzl`, the job disables auto-merge on it and leaves it alone.
-- Automated bump PRs for any other version (for example after a manual version bump was merged) are closed and their branches are deleted.
+- Automated bump PRs for any other version (for example after a manual version bump was merged or a breaking commit landed on `main`) are closed and their branches are deleted.
 
-To release, check that the PR only changes the version in `version.bzl` and approve it. Auto-merge is normally already enabled (the job logs a warning if it couldn't enable it), so GitHub merges the PR once the required checks pass and its branch is up to date with `main`. If `main` moves ahead before that, update the branch or wait for the next run of the job. To release at any other time, or to bump the minor or major version, open a version bump PR by hand.
+To release, check that the PR only changes the version in `version.bzl` and approve it. Auto-merge is normally already enabled (the job logs a warning if it couldn't enable it), so GitHub merges the PR once the required checks pass and its branch is up to date with `main`. If `main` moves ahead before that, update the branch or wait for the next run of the job. To release at any other time, or to bump the minor or major version manually, open a version bump PR by hand.
 
 To hold a release, don't approve the PR. Turning auto-merge off or closing the PR doesn't hold it: the next run enables auto-merge again or opens a new PR. Don't push other changes to an `npm_version_<version>` branch, since the job resets such a branch when no open PR uses it.
 
@@ -264,7 +266,7 @@ The Dataform CLI is supported on Windows 10 and 11 in both **Command Prompt (`cm
 
 ### Prerequisites & Setup
 
-- **Node.js**: Node 22.12+ LTS is required.
+- **Node.js**: Node.js 24.15+ LTS is required.
 - **Git line endings**: This repository includes a `.gitattributes` file (`* text=auto eol=lf`) that enforces LF line endings automatically without changing your global Git configuration. For user Dataform projects checked out with CRLF (`core.autocrlf=true`), `dataform format` and `dataform format --check` are CRLF-aware and normalize line endings before comparing.
 - **Symlinks & Long Paths**: If using Bazel or deep `node_modules` hierarchies on Windows, enable [Windows Developer Mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development) or enable `core.longpaths` for this repository:
   ```bash
@@ -309,10 +311,10 @@ the `dataform.cmd` launcher), which also works on Linux and macOS.
 
 ### Windows CI on GitHub Actions
 
-All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)`,
+All pull requests run the `CLI smoke tests (Windows, Node 24.15.0)`,
 `CLI smoke tests (Windows, Node 24)`, and
 `CLI smoke tests (Windows, Node 26)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
-as well as `CLI unsupported Node check (Linux, Node 20.18.3)` on `ubuntu-latest`.
+as well as `CLI unsupported Node check (Linux, Node 22)` on `ubuntu-latest`.
 Each installs the CLI tarball built by the Linux job and runs the smoke tests under both PowerShell
 and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
 

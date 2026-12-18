@@ -2387,6 +2387,53 @@ SELECT 1`,
       expect(graph.graphErrors.compilationErrors).deep.equals([]);
     });
 
+    [
+      {
+        label: "without builtinAssertionNamePrefix",
+        workflowSettings: noDatasetSettings,
+        expectedPrefix: "",
+      },
+      {
+        label: "with builtinAssertionNamePrefix",
+        workflowSettings: `${noDatasetSettings}builtinAssertionNamePrefix: builtin\n`,
+        expectedPrefix: "builtin_",
+      },
+    ].forEach(({ label, workflowSettings, expectedPrefix }) => {
+      test(`inline assertion names omit dataset prefix when no dataset is set (${label})`, () => {
+        const graph = compileWith(workflowSettings, {
+          "with_assertions.sqlx": `config { type: "table", assertions: { uniqueKey: ["id"], nonNull: ["id"] } }\nSELECT 1 AS id`,
+        });
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+        expect(
+          graph.assertions.map((assertion) => ({
+            target: asPlainObject(assertion.target),
+            canonicalTarget: asPlainObject(assertion.canonicalTarget),
+          })),
+        ).deep.equals([
+          {
+            target: {
+              database: "my-project",
+              name: `${expectedPrefix}with_assertions_assertions_uniqueKey_0`,
+            },
+            canonicalTarget: {
+              database: "my-project",
+              name: `${expectedPrefix}with_assertions_assertions_uniqueKey_0`,
+            },
+          },
+          {
+            target: {
+              database: "my-project",
+              name: `${expectedPrefix}with_assertions_assertions_rowConditions`,
+            },
+            canonicalTarget: {
+              database: "my-project",
+              name: `${expectedPrefix}with_assertions_assertions_rowConditions`,
+            },
+          },
+        ]);
+      });
+    });
+
     test("actions compile without errors when no project is set anywhere", () => {
       const graph = compileWith(`defaultDataset: ds\ndefaultLocation: US\n`, allActionTypes);
       expect(graph.graphErrors.compilationErrors).deep.equals([]);

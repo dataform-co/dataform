@@ -2,26 +2,29 @@
 """Re-runs the tests of dependency PRs once their new versions are available.
 
 PRs from Dependabot (dependabot/* branches) and from the security updates job
-(deps/security-updates) are tested by a Cloud Build push trigger. Their tests
-often fail at first because new package versions become installable in the
-registry used by CI only some time after they are published. For each such
-open PR, this script checks every package version that the PR adds to
-pnpm-lock.yaml in CI_REGISTRY and, once all of them are available, runs the
-trigger again on the PR's head commit if its last run there failed.
+(deps/security-updates) are tested by Cloud Build push triggers (the tests and
+the canary). Their tests often fail at first because new package versions
+become installable in the registry used by CI only some time after they are
+published. For each such open PR, this script checks every package version
+that the PR adds to pnpm-lock.yaml in CI_REGISTRY and, once all of them are
+available, runs each trigger again on the PR's head commit if its last run
+there failed.
 
-A commit is tested at most MAX_RUNS times, so a PR that fails for another
-reason isn't re-run forever. PRs whose last run passed, is still running, or
-that don't add any new versions are left alone.
+Each trigger is handled on its own: a commit is tested at most MAX_RUNS times
+per trigger, so a PR that fails for another reason isn't re-run forever, and a
+trigger whose last run passed or is still running is left alone. PRs that don't
+add any new versions aren't re-run.
 
 Environment:
-  RERUN_TRIGGER   Name of the Cloud Build push trigger (required).
-  PROJECT_ID      Cloud Build project of the trigger (required).
-  REGION          Region of the trigger (required).
+  RERUN_TRIGGER   Comma-separated names of the Cloud Build push triggers
+                  (required).
+  PROJECT_ID      Cloud Build project of the triggers (required).
+  REGION          Region of the triggers (required).
   CI_REGISTRY     Registry the tests install from (host/path/; required).
   REGISTRY_TOKEN  Access token for CI_REGISTRY (required).
   GITHUB_TOKEN    Token for the GitHub API (optional; raises the rate limit).
   GITHUB_REPO     owner/repo (default dataform-co/dataform).
-  MAX_RUNS        Maximum number of trigger runs per commit (default 3).
+  MAX_RUNS        Maximum number of runs of each trigger per commit (default 3).
   DRY_RUN         If "1" or "true", only print what would be done.
 """
 
@@ -82,11 +85,14 @@ def available(name, version):
     return result.stdout.strip() == "200"
 
 
-def trigger_runs(sha, trigger):
-    """Returns the check runs of the trigger on a commit, newest first."""
-    data = github("/repos/%s/commits/%s/check-runs?filter=all&per_page=100" % (REPO, sha))
-    runs = [r for r in data["check_runs"]
-            if r["name"] == trigger or r["name"].startswith(trigger + " (")]
+def check_runs(sha):
+    """Returns all check runs on a commit."""
+    return github("/repos/%s/commits/%s/check-runs?filter=all&per_page=100" % (REPO, sha))["check_runs"]
+
+
+def trigger_runs(runs, trigger):
+    """Returns the check runs of the trigger, newest first."""
+    runs = [r for r in runs if r["name"] == trigger or r["name"].startswith(trigger + " (")]
     return sorted(runs, key=lambda r: r.get("started_at") or "", reverse=True)
 
 
@@ -99,38 +105,53 @@ def run_trigger(trigger, sha):
         return True
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
-        print("  WARNING: could not run the trigger: " + result.stderr.strip()[-500:],
+        print("  WARNING: could not run %s: %s" % (trigger, result.stderr.strip()[-500:]),
               file=sys.stderr)
         return False
-    print("  started build " + result.stdout.strip())
+    print("  %s: started build %s" % (trigger, result.stdout.strip()))
     return True
 
 
-def process(pr, trigger):
-    """Re-runs the trigger for one PR if needed; returns a short status."""
+def parse_triggers(value):
+    return [t.strip() for t in value.split(",") if t.strip()]
+
+
+def process(pr, triggers):
+    """Re-runs the triggers for one PR if needed; returns a short status."""
     sha = pr["head"]["sha"]
-    runs = trigger_runs(sha, trigger)
-    if any(r["status"] != "completed" for r in runs):
-        return "tests are running"
-    if runs and runs[0]["conclusion"] == "success":
-        return "tests passed"
-    if len(runs) >= MAX_RUNS:
-        return "tested %d times already; not re-running" % len(runs)
-    new = sorted(lockfile_packages(sha) - lockfile_packages(pr["base"]["sha"]))
-    if not new and runs:
-        return "no new dependency versions; not re-running"
-    missing = [n + "@" + v for n, v in new if not available(n, v)]
-    if missing:
-        return "waiting for %d of %d version(s): %s" % (len(missing), len(new), ", ".join(missing))
-    if run_trigger(trigger, sha):
-        prefix = "all %d new version(s) available; " % len(new) if new else ""
-        return prefix + ("tests not run yet; running" if not runs else "re-running failed tests")
-    return "could not run the trigger"
+    all_runs = check_runs(sha)
+    new = missing = None  # Computed once per PR, only if a trigger needs it.
+    statuses = []
+    for trigger in triggers:
+        runs = trigger_runs(all_runs, trigger)
+        if any(r["status"] != "completed" for r in runs):
+            status = "tests are running"
+        elif runs and runs[0]["conclusion"] == "success":
+            status = "tests passed"
+        elif len(runs) >= MAX_RUNS:
+            status = "tested %d times already; not re-running" % len(runs)
+        else:
+            if new is None:
+                new = sorted(lockfile_packages(sha) - lockfile_packages(pr["base"]["sha"]))
+                missing = [n + "@" + v for n, v in new if not available(n, v)]
+            if not new and runs:
+                status = "no new dependency versions; not re-running"
+            elif missing:
+                status = "waiting for %d of %d version(s): %s" % (
+                    len(missing), len(new), ", ".join(missing))
+            elif run_trigger(trigger, sha):
+                prefix = "all %d new version(s) available; " % len(new) if new else ""
+                status = prefix + ("tests not run yet; running" if not runs
+                                   else "re-running failed tests")
+            else:
+                status = "could not run the trigger"
+        statuses.append("%s: %s" % (trigger, status))
+    return "; ".join(statuses)
 
 
 def main():
-    trigger = os.environ.get("RERUN_TRIGGER", "")
-    if not trigger:
+    triggers = parse_triggers(os.environ.get("RERUN_TRIGGER", ""))
+    if not triggers:
         print("RERUN_TRIGGER isn't set; not re-running dependency PR tests")
         return
     for name in ("PROJECT_ID", "REGION", "CI_REGISTRY", "REGISTRY_TOKEN"):
@@ -142,7 +163,7 @@ def main():
     print("=== Re-running tests of %d dependency PR(s)%s" % (len(prs), " (dry run)" if DRY_RUN else ""))
     for pr in prs:
         try:
-            status = process(pr, trigger)
+            status = process(pr, triggers)
         except Exception as e:  # Keep going with the other PRs.
             status = "WARNING: %s" % e
         print("PR #%d (%s): %s" % (pr["number"], pr["title"], status))

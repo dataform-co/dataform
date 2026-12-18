@@ -13,6 +13,7 @@ export interface IExecutionResultRaw extends IExecutionResult {
 }
 
 export interface IBigQueryError extends Error {
+  reason?: string;
   metadata?: dataform.IExecutionMetadata;
 }
 
