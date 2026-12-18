@@ -1,6 +1,7 @@
 import * as fs from "fs";
 
 import * as dbadapters from "df/cli/api/dbadapters";
+import { DEFAULT_UNIVERSE_DOMAIN } from "df/cli/api/universe_domain";
 import { prettyJsonStringify } from "df/cli/api/utils";
 import { verifyObjectMatchesProto } from "df/common/protos";
 import { dataform } from "df/protos/ts";
@@ -45,7 +46,55 @@ export function read(credentialsPath: string): dataform.IBigQuery {
   if (!Object.keys(credentials).find((key) => key === "projectId")?.length) {
     throw new Error(`Error reading credentials file: the projectId field is required`);
   }
+  assertUniverseDomainMatchesKey(credentials);
   return credentials;
+}
+
+/**
+ * google-auth prefers a hand-set `universeDomain` over the key's `universe_domain` and does not
+ * report a disagreement, so a mismatch is rejected. When the root field is absent, google-auth
+ * uses the key's universe. Copy a non-default value onto `credentials.universeDomain` so BigQuery
+ * and lineage target that same universe. `googleapis.com` is left unset, matching init-creds.
+ */
+function assertUniverseDomainMatchesKey(credentials: dataform.IBigQuery): void {
+  const configured = (credentials.universeDomain || "").trim().toLowerCase();
+  credentials.universeDomain = configured;
+  const fromKey = serviceAccountKeyUniverse(credentials.credentials || "");
+  if (!fromKey) {
+    return;
+  }
+  if (!configured) {
+    if (fromKey !== DEFAULT_UNIVERSE_DOMAIN) {
+      credentials.universeDomain = fromKey;
+    }
+    return;
+  }
+  if (configured === fromKey) {
+    return;
+  }
+  throw new Error(
+    `Error reading credentials file: universeDomain "${configured}" does not match ` +
+      `universe_domain "${fromKey}" in the service account key. ` +
+      `Set universeDomain to the key's universe_domain.`,
+  );
+}
+
+/** The key's `universe_domain`, or undefined when the field is absent or the key is not JSON. */
+function serviceAccountKeyUniverse(credentialsJson: string): string | undefined {
+  if (!credentialsJson) {
+    return undefined;
+  }
+  let key: { universe_domain?: string };
+  try {
+    key = JSON.parse(credentialsJson);
+  } catch {
+    return undefined;
+  }
+  if (!key || typeof key !== "object" || typeof key.universe_domain !== "string") {
+    return undefined;
+  }
+  const universe = key.universe_domain.trim().toLowerCase();
+  return universe || undefined;
 }
 
 export enum TestResultStatus {
