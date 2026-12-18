@@ -84,6 +84,9 @@ message ExecutionGraph {
 
   repeated ExecutionAction actions = 3;
   google.protobuf.Struct jit_data = 7;
+  // Aliases for targets and dependencies referenced by actions in this graph,
+  // including declarations and pruned upstream dependencies needed for JiT.
+  repeated TargetAlias target_aliases = 8;
 }
 
 message Timing {

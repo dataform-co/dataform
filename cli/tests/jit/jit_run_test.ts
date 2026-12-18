@@ -3,7 +3,7 @@ import { EventEmitter } from "events";
 import * as path from "path";
 import { anything, capture, instance, mock, verify, when } from "ts-mockito";
 
-import { Builder } from "df/cli/api/commands/build";
+import { build, Builder } from "df/cli/api/commands/build";
 import { JitCompiler } from "df/cli/api/commands/jit/compiler";
 import { handleDbRequest as handleRpc } from "df/cli/api/commands/jit/rpc";
 import { Runner } from "df/cli/api/commands/run";
@@ -779,6 +779,134 @@ SELECT * FROM \${ref("sqlx_table")} WHERE id IS NULL`,
       expect(actionResult.tasks.length).to.be.greaterThan(0);
     }
     verify(mockAdapter.execute(anything(), anything())).atLeast(5);
+  });
+
+  test("JiT action resolves pruned upstream, declaration, and own aliases under tablePrefix and schemaSuffix", async () => {
+    const session = new Session(
+      "",
+      dataform.ProjectConfig.create({
+        defaultDatabase: "db",
+        defaultSchema: "sch",
+        tablePrefix: "dev",
+        schemaSuffix: "sfx",
+        warehouse: "bigquery",
+      }),
+    );
+    session.declare({ dataset: "ext", name: "raw_decl", alias: "raw" });
+    session.publish("upstream_tbl", { type: "table", alias: "up" }).query("SELECT 1 AS id");
+    session.publish("unrelated_tbl", { type: "table", alias: "other" }).query("SELECT 2 AS id");
+    session
+      .publish("jit_tbl", { type: "table", alias: "jt", dependencies: ["raw", "up"] })
+      .jitCode(
+        "async (jctx) => `SELECT '${jctx.ref(\"raw\")}' AS r, '${jctx.resolve(\"up\")}' AS u, '${jctx.ref(\"jt\")}' AS s`",
+      );
+
+    const compiledGraph = session.compile();
+    expect(compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+
+    const { mockAdapter, adapterInstance } = createMocks();
+    when(mockAdapter.table(anything())).thenResolve(undefined);
+    when(mockAdapter.schemas(anything())).thenResolve(["sch_sfx"]);
+    const executedStatements: string[] = [];
+    when(mockAdapter.execute(anything(), anything())).thenCall((statement: string) => {
+      executedStatements.push(statement);
+      return Promise.resolve({ rows: [], metadata: {} });
+    });
+
+    const executionGraph = await build(
+      compiledGraph,
+      { actions: ["jt"], includeDependencies: false },
+      adapterInstance,
+    );
+    expect(executionGraph.actions.map((a) => a.target.name)).deep.equals(["dev_jit_tbl"]);
+    expect(executionGraph.targetAliases.map((a) => a.alias).sort()).deep.equals([
+      "jt",
+      "raw",
+      "up",
+    ]);
+
+    const capturedRequests: dataform.IJitCompilationRequest[] = [];
+    const ipcRoundTripJitCompiler: JitCompiler = async (options) => {
+      capturedRequests.push(options.request);
+      // Mirror child.send JSON IPC + jit_worker fromObject/encode + VM decode.
+      const encoded = dataform.JitCompilationRequest.encode(
+        dataform.JitCompilationRequest.fromObject(JSON.parse(JSON.stringify(options.request))),
+      ).finish();
+      return inProcessJitCompiler({
+        ...options,
+        request: dataform.JitCompilationRequest.decode(encoded),
+      });
+    };
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: ipcRoundTripJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    expect(capturedRequests.length).equals(1);
+    expect(capturedRequests[0].targetAliases.map((a) => a.alias).sort()).deep.equals([
+      "jt",
+      "raw",
+      "up",
+    ]);
+    const sql = executedStatements.join("\n");
+    expect(sql).to.include("`db.ext.raw_decl`");
+    expect(sql).to.include("`db.sch_sfx.dev_upstream_tbl`");
+    expect(sql).to.include("`db.sch_sfx.dev_jit_tbl`");
+  });
+
+  test("JiT runner omits undeclared action aliases and rejects qualified aliases", async () => {
+    const session = new Session(
+      "",
+      dataform.ProjectConfig.create({
+        defaultDatabase: "db",
+        defaultSchema: "sch",
+        warehouse: "bigquery",
+      }),
+    );
+    session.publish("declared_tbl", { type: "table", alias: "dec" }).query("SELECT 1 AS id");
+    session.publish("undeclared_tbl", { type: "table", alias: "undec" }).query("SELECT 2 AS id");
+    session
+      .publish("jit_undeclared", { type: "table", dependencies: ["dec"] })
+      .jitCode('async (jctx) => `SELECT * FROM ${jctx.ref("undec")}`');
+    session
+      .publish("jit_qualified", { type: "table", dependencies: ["dec"] })
+      .jitCode('async (jctx) => `SELECT * FROM ${jctx.ref("sch", "dec")}`');
+
+    const compiledGraph = session.compile();
+    expect(compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+
+    const executionGraph = new Builder(compiledGraph, {}, { tables: [] }).build();
+    expect(executionGraph.targetAliases.map((a) => a.alias).sort()).deep.equals(["dec", "undec"]);
+
+    const aliasesByAction = new Map<string, string[]>();
+    const capturingJitCompiler: JitCompiler = async (options) => {
+      aliasesByAction.set(
+        options.request.target.name,
+        (options.request.targetAliases || []).map((a) => a.alias).sort(),
+      );
+      return inProcessJitCompiler(options);
+    };
+
+    const { adapterInstance } = createMocks();
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: capturingJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(aliasesByAction.get("jit_undeclared")).deep.equals(["dec"]);
+    expect(aliasesByAction.get("jit_qualified")).deep.equals(["dec"]);
+
+    const undeclaredResult = result.actions.find((a) => a.target.name === "jit_undeclared");
+    expect(undeclaredResult.status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    expect(undeclaredResult.tasks[0].errorMessage).to.include("Undeclared dependency referenced");
+
+    const qualifiedResult = result.actions.find((a) => a.target.name === "jit_qualified");
+    expect(qualifiedResult.status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    expect(qualifiedResult.tasks[0].errorMessage).to.include(
+      'Action alias "dec" cannot be qualified',
+    );
   });
 });
 
