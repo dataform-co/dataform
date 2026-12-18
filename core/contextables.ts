@@ -47,9 +47,12 @@ export interface IActionContext {
    * This function can also be called using individual arguments for `"database"`, `"schema"`, and `"name"`.
    * Omitted `"database"` or `"schema"` values act as wildcards across the repository rather than
    * falling back to `defaultProject` or `defaultDataset`:
-   * - `${ref("name")}` matches any action or declaration in the repository with that `"name"`, across all datasets and projects.
+   * - `${ref("name")}` matches any action or declaration in the repository with that `"name"` (or globally unique `alias`), across all datasets and projects.
    * - `${ref("schema", "name")}` matches any action or declaration in the repository with that `"schema"` and `"name"`, across all projects.
    * - `${ref("database", "schema", "name")}` matches the exact three-part target.
+   *
+   * Actions configured with an `alias` can be referenced using `${ref("alias")}` (or `${ref({ name: "alias", includeDependentAssertions: true })}`),
+   * as well as by their original `name`. Aliases cannot be qualified with a project, dataset, or Lakehouse catalog/namespace.
    *
    * Compilation fails with `Could not resolve` if no action matches, or `Ambiguous Action name` if more than one action matches.
    *

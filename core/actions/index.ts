@@ -68,6 +68,7 @@ export abstract class ActionBuilder<T> {
   public session: Session;
   public includeAssertionsForDependency: Map<string, boolean> = new Map();
   protected isLakehouseTarget = false;
+  private actionAlias?: string;
   private hasConfiguredInlineAssertions = false;
   private uniqueKeyAssertions: Assertion[] = [];
   private rowConditionsAssertion?: Assertion;
@@ -128,6 +129,48 @@ export abstract class ActionBuilder<T> {
   /** @hidden */
   public isLakehouse(): boolean {
     return this.isLakehouseTarget;
+  }
+
+  /** @hidden */
+  public getAlias(): string | undefined {
+    return this.actionAlias;
+  }
+
+  protected configureAlias(
+    rawConfig: Record<string, any> | undefined,
+    target: dataform.ITarget,
+    fileName?: string,
+  ): string | undefined {
+    if (!rawConfig || !Object.prototype.hasOwnProperty.call(rawConfig, "alias")) {
+      return undefined;
+    }
+    const rawAlias = rawConfig.alias;
+    if (rawAlias === undefined) {
+      return undefined;
+    }
+    if (typeof rawAlias !== "string") {
+      this.session?.compileError(new Error("Action alias must be a string."), fileName, target);
+      return undefined;
+    }
+    const trimmedAlias = rawAlias.trim();
+    if (trimmedAlias.length === 0) {
+      this.session?.compileError(new Error("Action alias cannot be empty."), fileName, target);
+      return undefined;
+    }
+    if (trimmedAlias.includes(".")) {
+      this.session?.compileError(new Error("Action alias cannot include '.'"), fileName, target);
+      return undefined;
+    }
+    if (trimmedAlias === target.name) {
+      this.session?.compileError(
+        new Error("Action alias cannot be the same as its name."),
+        fileName,
+        target,
+      );
+      return undefined;
+    }
+    this.actionAlias = trimmedAlias;
+    return trimmedAlias;
   }
 
   protected setTargetDatabase(
@@ -702,6 +745,7 @@ export interface ILegacyTableConfig
   uniqueKey?: string[];
   materialized?: boolean;
   lakehouse?: dataform.ActionConfig.ILakehouseConfig;
+  alias?: string;
 }
 
 /**
