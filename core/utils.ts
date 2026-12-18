@@ -47,7 +47,7 @@ function globToRegExp(pattern: string): RegExp {
 
 /** @internal */
 export interface IMatchCandidate {
-  fullName: string;
+  fullName?: string;
   shortName?: string;
   key: string;
   disambiguatedName?: string;
@@ -62,7 +62,8 @@ export function matchCandidatePatterns(
   patterns.forEach((pattern) => {
     if (pattern.includes("*")) {
       // Wildcard selector: patterns containing "." match the full readable target string;
-      // otherwise they match the unqualified action name, with no ambiguity error.
+      // otherwise they match the unqualified candidate name (e.g. action name or alias), with no
+      // ambiguity error.
       const regExp = globToRegExp(pattern);
       const matchFullTarget = pattern.includes(".");
       candidates.forEach((candidate) => {
@@ -75,7 +76,7 @@ export function matchCandidatePatterns(
       // Dotted selectors are already fully qualified in CLI syntax, so when distinct targets
       // render to the same dotted string, all matching targets are selected.
       candidates.forEach((candidate) => {
-        if (candidate.fullName === pattern) {
+        if (candidate.fullName !== undefined && candidate.fullName === pattern) {
           matchedKeys.push(candidate.key);
         }
       });
@@ -85,11 +86,16 @@ export function matchCandidatePatterns(
         return;
       }
       if (matching.length > 1) {
-        const fullNames = matching.map((candidate) => candidate.fullName);
+        const baseNames = matching.map(
+          (candidate) => candidate.fullName ?? candidate.disambiguatedName ?? candidate.shortName,
+        );
         const displayNames =
-          new Set(fullNames).size < fullNames.length
-            ? matching.map((candidate) => candidate.disambiguatedName || candidate.fullName)
-            : fullNames;
+          new Set(baseNames).size < baseNames.length
+            ? matching.map(
+                (candidate) =>
+                  candidate.disambiguatedName ?? candidate.fullName ?? candidate.shortName,
+              )
+            : baseNames;
         throw new Error(ambiguousActionNameMsg(pattern, displayNames));
       }
       matchedKeys.push(matching[0].key);
