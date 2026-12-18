@@ -849,6 +849,28 @@ SELECT 1 as id
       expect(result.exitCode).not.equals(0);
       expect(result.stderr).contains("--output-include-deps");
     });
+
+    test("--output-actions selects by unqualified alias and rejects qualified aliases", async () => {
+      writeDefinitionFile(
+        projectDir,
+        "midstream.sqlx",
+        `config { type: "table", alias: "mid" }\nSELECT * FROM \${ref("upstream")}`,
+      );
+
+      const ok = await runCli("compile", [
+        projectDir,
+        "--output-actions",
+        "mid",
+        "--output-include-deps",
+        "--json",
+      ]);
+      expect(ok.exitCode, ok.stderr).equals(0);
+      expect(tableNames(ok.stdout)).deep.equals(["midstream", "upstream"]);
+
+      const bad = await runCli("compile", [projectDir, "--output-actions", "dataform.mid"]);
+      expect(bad.exitCode).not.equals(0);
+      expect(`${bad.stdout}\n${bad.stderr}`).contains('Action alias "mid" cannot be qualified');
+    });
   });
 
   suite("extension config", ({ afterEach }) => {
