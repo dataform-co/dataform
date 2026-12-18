@@ -74,9 +74,10 @@ function formatSqlx(node: SyntaxTreeNode, indent = "") {
     } = {};
     const unformattedPlaceholderSql = stripUnformattableText(sqlxStatement, placeholders).join("");
     const formattedPlaceholderSql = queryFormatter.formatQuery(unformattedPlaceholderSql);
-    return formatEveryLine(
+    return indentLinesOutsideJsTemplateLiterals(
       replacePlaceholders(formattedPlaceholderSql, placeholders),
-      (line) => `${indent}${line}`,
+      indent,
+      false,
     );
   });
 
@@ -267,7 +268,127 @@ function formatJavaScriptPlaceholder(node: SyntaxTreeNode, jsIndent: string) {
   const finalJs = textInsideBraces.trim().includes("\n")
     ? `\${${textInsideBraces}}`
     : `\${${textInsideBraces.trim()}}`;
-  return formatEveryLine(finalJs, (line) => `${jsIndent}${line}`);
+  return indentLinesOutsideJsTemplateLiterals(finalJs, jsIndent, true);
+}
+
+// Adding indent inside a JS template literal changes its value and is never undone by
+// js-beautify, which leaves template literal contents as they are. Skip those lines.
+function indentLinesOutsideJsTemplateLiterals(
+  text: string,
+  indent: string,
+  startsInJsPlaceholder: boolean,
+): string {
+  if (!indent) {
+    return text;
+  }
+  const linesInside = linesInsideJsTemplateLiterals(text, startsInJsPlaceholder);
+  return text
+    .split("\n")
+    .map((line, index) => (linesInside.has(index) ? line : `${indent}${line}`))
+    .join("\n");
+}
+
+type ScanFrame = {
+  kind: "sql" | "sqlString" | "code" | "string" | "template" | "lineComment" | "blockComment";
+  quote?: string;
+  braceDepth?: number;
+  placeholder?: boolean;
+};
+
+function linesInsideJsTemplateLiterals(text: string, startsInJsPlaceholder: boolean) {
+  const linesInside = new Set<number>();
+  const stack: ScanFrame[] = [
+    startsInJsPlaceholder ? { kind: "code", braceDepth: 0 } : { kind: "sql" },
+  ];
+  let line = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1] ?? "";
+    const frame = stack[stack.length - 1];
+    if (ch === "\n") {
+      if (frame.kind === "lineComment") {
+        stack.pop();
+      }
+      line++;
+      if (stack.some((f) => f.kind === "template")) {
+        linesInside.add(line);
+      }
+      continue;
+    }
+    switch (frame.kind) {
+      case "sql":
+        if (ch === "$" && next === "{") {
+          stack.push({ kind: "code", braceDepth: 1, placeholder: true });
+          i++;
+        } else if (ch === "'" || ch === '"' || ch === "`") {
+          stack.push({ kind: "sqlString", quote: ch });
+        } else if (ch === "-" && next === "-") {
+          stack.push({ kind: "lineComment" });
+          i++;
+        } else if (ch === "/" && next === "*") {
+          stack.push({ kind: "blockComment" });
+          i++;
+        }
+        break;
+      case "sqlString":
+        if (ch === "\\" && frame.quote !== "`") {
+          i++;
+        } else if (ch === frame.quote) {
+          if (frame.quote === "'" && next === "'") {
+            i++;
+          } else {
+            stack.pop();
+          }
+        }
+        break;
+      case "code":
+        if (ch === "'" || ch === '"') {
+          stack.push({ kind: "string", quote: ch });
+        } else if (ch === "`") {
+          stack.push({ kind: "template" });
+        } else if (ch === "/" && next === "/") {
+          stack.push({ kind: "lineComment" });
+          i++;
+        } else if (ch === "/" && next === "*") {
+          stack.push({ kind: "blockComment" });
+          i++;
+        } else if (ch === "{") {
+          frame.braceDepth = (frame.braceDepth ?? 0) + 1;
+        } else if (ch === "}") {
+          frame.braceDepth = (frame.braceDepth ?? 0) - 1;
+          if (frame.braceDepth === 0 && frame.placeholder) {
+            stack.pop();
+          }
+        }
+        break;
+      case "string":
+        if (ch === "\\") {
+          i++;
+        } else if (ch === frame.quote) {
+          stack.pop();
+        }
+        break;
+      case "template":
+        if (ch === "\\") {
+          i++;
+        } else if (ch === "`") {
+          stack.pop();
+        } else if (ch === "$" && next === "{") {
+          stack.push({ kind: "code", braceDepth: 1, placeholder: true });
+          i++;
+        }
+        break;
+      case "blockComment":
+        if (ch === "*" && next === "/") {
+          stack.pop();
+          i++;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  return linesInside;
 }
 
 function formatEveryLine(text: string, mapFn: (line: string) => string) {
