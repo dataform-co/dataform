@@ -220,6 +220,54 @@ SELECT  1  as   test
       expect(fs.readFileSync(externalJsPath, "utf8")).equals(unformattedJs);
     });
 
+    test("format rejects an --actions with no file patterns", async () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      await setupProject(tmpDirFixture, projectDir);
+      const unformattedSqlx = 'config {   type:  "table" }\nSELECT  1\n';
+      writeDefinitionFile(projectDir, "table.sqlx", unformattedSqlx);
+      const tablePath = path.join(projectDir, "definitions", "table.sqlx");
+
+      const cases: string[][] = [
+        ["--actions"],
+        ["--actions", ""],
+        ["--actions", "", "--actions", ""],
+        ["--actions="],
+        ["--actions", ","],
+        ["--actions", "--check"],
+        ["--actions", "", "--check"],
+        ["--actions=", "--check"],
+      ];
+      for (const args of cases) {
+        // Rejected while parsing arguments, before reading or formatting project files.
+        const result = await runCli("format", [projectDir, ...args]);
+        expect(result.exitCode, `${args.join(" ")}: ${result.stdout}`).equals(1);
+        expect(result.stderr, args.join(" ")).contains(
+          "--actions needs at least one file pattern. To format the default files, leave out " +
+            "--actions.",
+        );
+        expect(result.stdout, args.join(" ")).equals("");
+        expect(fs.readFileSync(tablePath, "utf8"), args.join(" ")).equals(unformattedSqlx);
+      }
+    });
+
+    test("format accepts an --actions list with at least one file pattern", async () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      await setupProject(tmpDirFixture, projectDir);
+      const unformattedSqlx = 'config {   type:  "table" }\nSELECT  1\n';
+      writeDefinitionFile(projectDir, "table.sqlx", unformattedSqlx);
+      writeDefinitionFile(projectDir, "other.sqlx", unformattedSqlx);
+
+      const result = await runCli("format", [projectDir, "--actions", "definitions/table.sqlx,"]);
+
+      expect(result.exitCode, result.stderr).equals(0);
+      expect(fs.readFileSync(path.join(projectDir, "definitions", "table.sqlx"), "utf8")).equals(
+        'config {\n  type: "table"\n}\n\nSELECT\n  1\n',
+      );
+      expect(fs.readFileSync(path.join(projectDir, "definitions", "other.sqlx"), "utf8")).equals(
+        unformattedSqlx,
+      );
+    });
+
     test("format fails on a dangling symlink without creating its target", async () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
       const outsideDir = tmpDirFixture.createNewTmpDir();

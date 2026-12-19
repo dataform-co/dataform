@@ -8,6 +8,7 @@ import {
   assertProjectDirExists,
   IActionsArgs,
   IProjectDirArgs,
+  nonEmptySelector,
   projectDirOption,
   splitCommas,
 } from "df/cli/common_options";
@@ -37,6 +38,7 @@ const formatFilesOption: INamedOption<yargs.Options, IFormatArgs> = {
     coerce: splitCommas,
   },
   docs: { default: `\`${defaultFormatGlob("*.{js,sqlx}")}\`` },
+  check: nonEmptySelector(actionsOption.name, "file pattern", "format the default files"),
 };
 
 const fmtIgnoreJsOption: INamedOption<yargs.Options, IFormatArgs> = {

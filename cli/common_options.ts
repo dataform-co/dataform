@@ -39,7 +39,8 @@ export const splitCommas = (raw: string[] | null) =>
 
 // Rejects a selector flag that is given but whose entries are all empty, e.g. `--actions`,
 // `--actions ""`, `--actions ,` or `--actions $UNSET`. With no entries, the flag would otherwise
-// select every action, as if it were absent; with only empty entries, it would select nothing.
+// act as if it were absent and select every action; with only empty entries, it would select
+// nothing, or for `--tags` only actions tagged "".
 // A list with at least one non-empty entry, such as `--tags a,`, is left as it is.
 export const nonEmptySelector =
   (name: string, noun: string, everyAction = "select every action") =>
