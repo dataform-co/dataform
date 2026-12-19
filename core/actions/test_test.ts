@@ -1103,5 +1103,47 @@ SELECT 1 AS id`,
       ]);
       expect(tests.get("string_test").ignoreRowOrder).equals(false);
     });
+
+    test(`an undefined value is treated as unset`, () => {
+      const { errors, tests } = compileProject({
+        "action.sqlx": `
+config { type: "view" }
+SELECT 1 AS id`,
+        "sqlx_test.sqlx": `
+config { type: "test", dataset: "action", ignoreRowOrder: undefined }
+SELECT 1 AS id`,
+        "file.js": `
+function forwardingTest(name, { ignoreRowOrder } = {}) {
+  return test(name).dataset("action").config({ ignoreRowOrder });
+}
+forwardingTest("js_test").expect("SELECT 1 AS id");`,
+      });
+
+      expect(errors).deep.equals([]);
+      for (const name of ["sqlx_test", "js_test"]) {
+        expect(asPlainObject(tests.get(name))).not.to.have.property("ignoreRowOrder");
+      }
+    });
+
+    test(`null and number values are compile errors`, () => {
+      const { errors, tests } = compileProject({
+        "action.sqlx": `
+config { type: "view" }
+SELECT 1 AS id`,
+        "null_test.sqlx": `
+config { type: "test", dataset: "action", ignoreRowOrder: null }
+SELECT 1 AS id`,
+        "number_test.sqlx": `
+config { type: "test", dataset: "action", ignoreRowOrder: 1 }
+SELECT 1 AS id`,
+      });
+
+      expect(errors.map((e) => [e.fileName, e.message])).deep.equals([
+        ["definitions/null_test.sqlx", "ignoreRowOrder must be true or false."],
+        ["definitions/number_test.sqlx", "ignoreRowOrder must be true or false."],
+      ]);
+      expect(tests.get("null_test").ignoreRowOrder).equals(false);
+      expect(tests.get("number_test").ignoreRowOrder).equals(false);
+    });
   });
 });

@@ -182,7 +182,7 @@ export class Test extends ActionBuilder<dataform.Test> {
     if (config.hasOwnProperty("jobLabels")) {
       setActionJobLabels(this.proto, config.jobLabels, this.session);
     }
-    if (config.hasOwnProperty("ignoreRowOrder")) {
+    if (config.ignoreRowOrder !== undefined) {
       if (typeof config.ignoreRowOrder !== "boolean") {
         this.session.compileError(
           new Error("ignoreRowOrder must be true or false."),
