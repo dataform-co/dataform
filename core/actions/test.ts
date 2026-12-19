@@ -43,6 +43,16 @@ export interface ITestConfig extends INamedConfig {
    * default value.
    */
   jobLabels?: { [key: string]: string };
+
+  /**
+   * If true, rows are compared regardless of their order. Use this when the tested query has no
+   * `ORDER BY`, so the order of its rows isn't defined.
+   *
+   * Rows are matched as a multiset: each distinct row must appear the same number of times in both
+   * results. Values are compared the same way as when order matters, and column names are still
+   * matched regardless of case. Elements of an `ARRAY` column are still compared in order.
+   */
+  ignoreRowOrder?: boolean;
 }
 
 /** @hidden */
@@ -53,6 +63,7 @@ const ITestConfigProperties = strictKeysOf<ITestConfig>()([
   "filename",
   "tags",
   "jobLabels",
+  "ignoreRowOrder",
 ]);
 
 /**
@@ -171,6 +182,16 @@ export class Test extends ActionBuilder<dataform.Test> {
     if (config.hasOwnProperty("jobLabels")) {
       setActionJobLabels(this.proto, config.jobLabels, this.session);
     }
+    if (config.ignoreRowOrder !== undefined) {
+      if (typeof config.ignoreRowOrder !== "boolean") {
+        this.session.compileError(
+          new Error("ignoreRowOrder must be true or false."),
+          this.proto.fileName,
+        );
+      } else {
+        this.proto.ignoreRowOrder = config.ignoreRowOrder;
+      }
+    }
     return this;
   }
 
@@ -187,6 +208,17 @@ export class Test extends ActionBuilder<dataform.Test> {
    */
   public jobLabels(jobLabels: { [key: string]: string }): this {
     this.config({ jobLabels });
+    return this;
+  }
+
+  /**
+   * Compares rows regardless of their order, for a tested query without `ORDER BY`. Each distinct
+   * row must still appear the same number of times in both results.
+   *
+   * In a SQLX file, set `ignoreRowOrder: true` in the config block.
+   */
+  public ignoreRowOrder(ignoreRowOrder = true): this {
+    this.config({ ignoreRowOrder });
     return this;
   }
 
