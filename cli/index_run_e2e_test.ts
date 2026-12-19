@@ -112,6 +112,13 @@ select 1 as \${dataform.projectConfig.vars.testVar2}
       console.error("GOLDEN PATH FAILED. STDERR:", runResult.stderr);
     }
     expect(runResult.exitCode).equals(0);
+    // Only the entries that match no action are reported, on stderr.
+    expect(runResult.stderr).contains('Warning: --tags entry "someOtherTag" matched no actions.');
+    expect(runResult.stderr).contains(
+      'Warning: --actions entry "someOtherAction" matched no actions.',
+    );
+    expect(runResult.stderr).not.contains('entry "someTag"');
+    expect(runResult.stderr).not.contains('entry "example"');
 
     expect(JSON.parse(runResult.stdout)).deep.equals({
       actions: [

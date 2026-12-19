@@ -174,13 +174,23 @@ export function findUnmatchedSelectors(
   compiledGraph: dataform.ICompiledGraph,
   runConfig: dataform.IRunConfig,
 ): { actions: string[]; tags: string[] } {
+  const uniqueActions = [...new Set(runConfig.actions || [])];
+  const uniqueTags = [...new Set(runConfig.tags || [])];
+  if (uniqueActions.length === 0 && uniqueTags.length === 0) {
+    return { actions: [], tags: [] };
+  }
   const keyedActions = keySelectableActions(compiledGraph);
-  const candidates = keyedActions.map(({ action, key }) => toMatchCandidate(action, key));
-  const allTags = new Set(keyedActions.flatMap(({ action }) => action.tags || []));
-  return {
-    actions: [...new Set(runConfig.actions || [])].filter(
+  let actions: string[] = [];
+  if (uniqueActions.length > 0) {
+    const candidates = keyedActions.map(({ action, key }) => toMatchCandidate(action, key));
+    actions = uniqueActions.filter(
       (entry) => utils.matchCandidatePatterns([entry], candidates).length === 0,
-    ),
-    tags: [...new Set(runConfig.tags || [])].filter((entry) => !allTags.has(entry)),
-  };
+    );
+  }
+  let tags: string[] = [];
+  if (uniqueTags.length > 0) {
+    const allTags = new Set(keyedActions.flatMap(({ action }) => action.tags || []));
+    tags = uniqueTags.filter((entry) => !allTags.has(entry));
+  }
+  return { actions, tags };
 }

@@ -89,6 +89,13 @@ suite("findUnmatchedSelectors", () => {
     ).deep.equals({ actions: ["nope*", "*.nope.*"], tags: [] });
   });
 
+  test("reports an unmatched --tags entry when no --actions are given", () => {
+    expect(findUnmatchedSelectors(makeCompiledGraph(), { tags: ["daily", "nope"] })).deep.equals({
+      actions: [],
+      tags: ["nope"],
+    });
+  });
+
   test("a tag carried only by a property graph counts as matched", () => {
     const graph = { ...makeCompiledGraph(), propertyGraphs: [TAGGED_GRAPH_ACTION] };
     expect(findUnmatchedSelectors(graph, { tags: ["nightly"] })).deep.equals({

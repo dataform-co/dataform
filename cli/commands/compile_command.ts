@@ -22,6 +22,7 @@ import { ProjectConfigOptions } from "df/cli/project_config_options";
 import { setSignalHandler } from "df/cli/signals";
 import { compiledGraphHasErrors } from "df/cli/util";
 import { ICommand } from "df/cli/yargswrapper";
+import { dataform } from "df/protos/ts";
 
 const RECOMPILE_DELAY = 500;
 
@@ -63,16 +64,14 @@ export const compileCommand: ICommand<ICompileArgs> = {
       // plus the errors, keeping graph-level errors as-is.
       const hasSelector =
         (argv.outputActions?.length ?? 0) > 0 || (argv.outputTags?.length ?? 0) > 0;
-      const outputGraph =
-        hasSelector && !compiledGraphHasErrors(compiledGraph)
-          ? prune(compiledGraph, {
-              actions: argv.outputActions,
-              tags: argv.outputTags,
-              includeDependencies: argv.outputIncludeDeps,
-              includeDependents: argv.outputIncludeDependents,
-            })
-          : compiledGraph;
+      let outputGraph: dataform.ICompiledGraph = compiledGraph;
       if (hasSelector && !compiledGraphHasErrors(compiledGraph)) {
+        outputGraph = prune(compiledGraph, {
+          actions: argv.outputActions,
+          tags: argv.outputTags,
+          includeDependencies: argv.outputIncludeDeps,
+          includeDependents: argv.outputIncludeDependents,
+        });
         // Selector entries that matched nothing are reported on stderr, keeping --json valid.
         printUnmatchedSelectorWarnings(
           findUnmatchedSelectors(compiledGraph, {

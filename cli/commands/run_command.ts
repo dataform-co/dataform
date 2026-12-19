@@ -257,11 +257,14 @@ export const runCommand: ICommand<IRunArgs> = {
       },
       dbadapter,
     );
-    // Selector entries that matched nothing are reported on stderr, keeping --json valid.
-    printUnmatchedSelectorWarnings(
-      findUnmatchedSelectors(compiledGraph, { actions: argv.actions, tags: argv.tags }),
-      { actions: actionsOption.name, tags: tagsOption.name },
-    );
+    const hasSelector = (argv.actions?.length ?? 0) > 0 || (argv.tags?.length ?? 0) > 0;
+    if (hasSelector) {
+      // Selector entries that matched nothing are reported on stderr, keeping --json valid.
+      printUnmatchedSelectorWarnings(
+        findUnmatchedSelectors(compiledGraph, { actions: argv.actions, tags: argv.tags }),
+        { actions: actionsOption.name, tags: tagsOption.name },
+      );
+    }
 
     // BigQuery rejects jobs with more than 64 labels, so check before anything runs.
     const jobLabelLimitError = checkJobLabelLimit(

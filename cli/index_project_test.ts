@@ -282,41 +282,6 @@ SELECT  1  as   test
     });
   });
 
-  suite("run selector warnings", () => {
-    test("run warns on stderr about each selector entry that matches no action", async () => {
-      const projectDir = tmpDirFixture.createNewTmpDir();
-      await runCli("init", [
-        projectDir,
-        "--default-database=dataform-database",
-        "--default-location=us-central1",
-      ]);
-      fs.writeFileSync(
-        path.join(projectDir, ".df-credentials.json"),
-        JSON.stringify({ projectId: "dataform-database", location: "us-central1" }),
-      );
-      // An operation needs no warehouse state, so --build-only doesn't contact BigQuery.
-      writeDefinitionFile(projectDir, "op.sqlx", `config { type: "operations" }\nSELECT 1`);
-
-      const result = await runCli("run", [
-        projectDir,
-        "--actions",
-        "op,nope",
-        "--tags",
-        "missing",
-        "--build-only",
-        "--json",
-      ]);
-
-      expect(result.exitCode, result.stderr).equals(0);
-      expect(result.stderr).contains('Warning: --actions entry "nope" matched no actions.');
-      expect(result.stderr).contains('Warning: --tags entry "missing" matched no actions.');
-      expect(result.stderr).not.contains('"op"');
-      expect(
-        JSON.parse(result.stdout).actions.map((action: any) => action.target.name),
-      ).deep.equals(["op"]);
-    });
-  });
-
   suite("run command", () => {
     test("--override-protected without --full-refresh is rejected", async () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
