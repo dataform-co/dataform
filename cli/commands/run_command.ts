@@ -227,7 +227,8 @@ export const runCommand: ICommand<IRunArgs> = {
       return 1;
     }
     logger.success("Compiled successfully.\n");
-    const hasSelector = (argv.actions?.length ?? 0) > 0 || (argv.tags?.length ?? 0) > 0;
+    const hasSelector =
+      (argv.actions?.length ?? 0) > 0 || (argv.tags?.length ?? 0) > 0 || !!argv.filter;
     if (hasSelector) {
       // Selector entries that matched nothing are reported on stderr, keeping --json valid. This
       // runs before credentials are read or BigQuery is contacted, so a failure there can't hide it.

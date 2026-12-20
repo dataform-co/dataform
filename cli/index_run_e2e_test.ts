@@ -798,10 +798,12 @@ SELECT 1 AS id
       ]);
 
       expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(1);
-      expect(result.stderr).contains("Missing credentials JSON file");
-      expect(result.stderr).contains(
+      const warningIndex = result.stderr.indexOf(
         'Warning: --actions entry "nonexistent_action" matched no actions.',
       );
+      const credentialsErrorIndex = result.stderr.indexOf("Missing credentials JSON file");
+      expect(warningIndex, result.stderr).to.be.at.least(0);
+      expect(credentialsErrorIndex, result.stderr).to.be.greaterThan(warningIndex);
     });
 
     test(
