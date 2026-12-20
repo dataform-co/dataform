@@ -227,6 +227,15 @@ export const runCommand: ICommand<IRunArgs> = {
       return 1;
     }
     logger.success("Compiled successfully.\n");
+    const hasSelector = (argv.actions?.length ?? 0) > 0 || (argv.tags?.length ?? 0) > 0;
+    if (hasSelector) {
+      // Selector entries that matched nothing are reported on stderr, keeping --json valid. This
+      // runs before credentials are read or BigQuery is contacted, so a failure there can't hide it.
+      printUnmatchedSelectorWarnings(
+        findUnmatchedSelectors(compiledGraph, { actions: argv.actions, tags: argv.tags }),
+        { actions: actionsOption.name, tags: tagsOption.name },
+      );
+    }
     const readCredentials = credentials.read(actuallyResolve(argv.projectDir, argv.credentials));
     const defaultLocation = compiledGraph.projectConfig?.defaultLocation ?? undefined;
     if (
@@ -257,14 +266,6 @@ export const runCommand: ICommand<IRunArgs> = {
       },
       dbadapter,
     );
-    const hasSelector = (argv.actions?.length ?? 0) > 0 || (argv.tags?.length ?? 0) > 0;
-    if (hasSelector) {
-      // Selector entries that matched nothing are reported on stderr, keeping --json valid.
-      printUnmatchedSelectorWarnings(
-        findUnmatchedSelectors(compiledGraph, { actions: argv.actions, tags: argv.tags }),
-        { actions: actionsOption.name, tags: tagsOption.name },
-      );
-    }
 
     // BigQuery rejects jobs with more than 64 labels, so check before anything runs.
     const jobLabelLimitError = checkJobLabelLimit(

@@ -103,6 +103,29 @@ suite("findUnmatchedSelectors", () => {
       tags: [],
     });
   });
+
+  test("a tag carried only by an operation or an assertion counts as matched", () => {
+    const opTarget: dataform.ITarget = { database: "p", schema: "d", name: "op" };
+    const assertionTarget: dataform.ITarget = { database: "p", schema: "d", name: "check" };
+    const graph = {
+      ...makeCompiledGraph(),
+      operations: [
+        { target: opTarget, canonicalTarget: opTarget, queries: ["select 1"], tags: ["ops"] },
+      ],
+      assertions: [
+        {
+          target: assertionTarget,
+          canonicalTarget: assertionTarget,
+          query: "select 1",
+          tags: ["checks"],
+        },
+      ],
+    };
+    expect(findUnmatchedSelectors(graph, { tags: ["ops", "checks", "nope"] })).deep.equals({
+      actions: [],
+      tags: ["nope"],
+    });
+  });
 });
 
 suite("prune", () => {

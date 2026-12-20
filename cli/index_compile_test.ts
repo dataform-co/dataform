@@ -884,6 +884,18 @@ SELECT 1 as id
       expect(result.stderr).not.contains("Warning");
     });
 
+    test("no warning is printed when compilation has errors", async () => {
+      writeDefinitionFile(
+        projectDir,
+        "broken.sqlx",
+        'config { type: "view" }\nSELECT * FROM ${ref("missing_thing")}',
+      );
+      const result = await runCli("compile", [projectDir, "--output-actions", "nope", "--json"]);
+      expect(result.exitCode).not.equals(0);
+      expect(result.stdout).contains('Could not resolve \\"missing_thing\\"');
+      expect(result.stderr).not.contains("matched no actions");
+    });
+
     test("selector matching nothing emits an empty graph and exits zero", async () => {
       const result = await runCli("compile", [projectDir, "--output-actions", "nope", "--json"]);
       expect(result.exitCode, result.stderr).equals(0);

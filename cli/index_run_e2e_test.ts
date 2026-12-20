@@ -729,6 +729,22 @@ SELECT 1 AS id
       );
     });
 
+    test("run warns about an unmatched entry before reading credentials", async () => {
+      const result = await runCli("run", [
+        projectDir,
+        "--credentials",
+        path.join(projectDir, "missing-credentials.json"),
+        "--json",
+        "--actions=nonexistent_action",
+      ]);
+
+      expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(1);
+      expect(result.stderr).contains("Missing credentials JSON file");
+      expect(result.stderr).contains(
+        'Warning: --actions entry "nonexistent_action" matched no actions.',
+      );
+    });
+
     test(
       "run --dry-run --json --run-tests keeps stdout valid JSON when tests pass",
       { timeout: 120000 },
