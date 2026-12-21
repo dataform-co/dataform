@@ -54,7 +54,8 @@ export function read(credentialsPath: string): dataform.IBigQuery {
  * google-auth prefers a hand-set `universeDomain` over the key's `universe_domain` and does not
  * report a disagreement, so a mismatch is rejected. When the root field is absent, google-auth
  * uses the key's universe. Copy a non-default value onto `credentials.universeDomain` so BigQuery
- * and lineage target that same universe. `googleapis.com` is left unset, matching init-creds.
+ * targets that same universe, while lineage emission and Knowledge Catalog metadata writes are
+ * skipped outside the default universe. `googleapis.com` is left unset, matching init-creds.
  */
 function assertUniverseDomainMatchesKey(credentials: dataform.IBigQuery): void {
   const configured = (credentials.universeDomain || "").trim().toLowerCase();
