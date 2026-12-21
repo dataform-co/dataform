@@ -62,9 +62,9 @@ export const actionsOption: INamedOption<yargs.Options, IActionsArgs> = {
   name: "actions",
   option: {
     describe:
-      "Actions to run (comma-separated or repeatable). Each entry is an action name or a " +
-      "fully-qualified database.schema.name (or 4-part database.catalog.namespace.name) target, " +
-      "and may include '*' wildcards.",
+      "Actions to run (comma-separated or repeatable). Each entry is an action name, an " +
+      "unqualified action alias, or a fully-qualified database.schema.name (or 4-part " +
+      "database.catalog.namespace.name) target, and may include '*' wildcards.",
     type: "array",
     coerce: splitCommas,
   },
