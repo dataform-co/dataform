@@ -46,6 +46,7 @@ ts_library(
         "actions/notebook.ts",
         "actions/operation.ts",
         "actions/property_graph.ts",
+        "actions/property_graph_sources.ts",
         "actions/property_graph_utils.ts",
         "actions/property_graph_validation.ts",
         "actions/table.ts",
