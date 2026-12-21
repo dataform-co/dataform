@@ -58,7 +58,10 @@ export function resolveSourceRef(
   if (ref.database) {
     plainRef.database = ref.database;
   }
-  if (typeof ref.includeDependentAssertions === "boolean") {
+  if (
+    Object.prototype.hasOwnProperty.call(ref, "includeDependentAssertions") &&
+    typeof ref.includeDependentAssertions === "boolean"
+  ) {
     plainRef.includeDependentAssertions = ref.includeDependentAssertions;
   }
   if (hasCatalogOrNamespace || hasLakehouse) {

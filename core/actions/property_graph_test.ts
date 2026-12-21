@@ -2,6 +2,7 @@ import { expect } from "chai";
 
 import { Structs } from "df/common/protos/structs";
 import { PropertyGraph } from "df/core/actions/property_graph";
+import { resolveSourceRef } from "df/core/actions/property_graph_sources";
 import { normalizePropertyGraphConfig } from "df/core/actions/property_graph_utils";
 import { Session } from "df/core/session";
 import { loadYaml } from "df/core/yaml";
@@ -2158,5 +2159,26 @@ suite("property_graph", () => {
         ),
       ).to.throw(error);
     }
+  });
+
+  test("preserves unset includeDependentAssertions on DataSourceRef protobuf instances", () => {
+    const unsetTarget = resolveSourceRef(
+      dataform.DataSourceRef.create({ name: "t" }),
+      undefined,
+      "Property graph 'G': entity 'E'",
+    );
+    expect(Object.prototype.hasOwnProperty.call(unsetTarget, "includeDependentAssertions")).equals(
+      false,
+    );
+
+    const explicitFalseTarget = resolveSourceRef(
+      dataform.DataSourceRef.create({ name: "t", includeDependentAssertions: false }),
+      undefined,
+      "Property graph 'G': entity 'E'",
+    );
+    expect(
+      Object.prototype.hasOwnProperty.call(explicitFalseTarget, "includeDependentAssertions"),
+    ).equals(true);
+    expect(explicitFalseTarget.includeDependentAssertions).equals(false);
   });
 });
