@@ -185,6 +185,7 @@ Compiles the project and prints a summary (or JSON / Graphviz DOT / Mermaid repr
 | `--output-filter` | string | — | Filters the printed output by tag with a subset of AIP-160 filtering, e.g. 'tags:a AND NOT tags:b'. OR binds tighter than AND, so use parentheses when mixing them. Cannot be combined with --output-actions or --output-tags. |
 | `--output-include-deps` | boolean | — | Also includes upstream dependencies of the selected actions in the output. Requires --output-actions, --output-tags or --output-filter. |
 | `--output-include-dependents` | boolean | — | Also includes downstream dependents of the selected actions in the output. Requires --output-actions, --output-tags or --output-filter. |
+| `--output-include-assertions` | boolean | — | Also includes built-in assertions associated with included actions in the output. Requires --output-actions, --output-tags or --output-filter. |
 | Project-config overrides | — | — | See [Shared project-config flags](#shared-project-config-flags). |
 <!-- END GENERATED: options compile -->
 
@@ -397,6 +398,8 @@ dataform compile --mermaid --output-actions=my_table --output-include-deps
 # Only show a subset of the graph (by unambiguous action name or full database.schema.name target)
 dataform compile --output-actions=my_table --output-include-deps
 dataform compile --output-actions=my-gcp-project-id.my_schema.my_table --output-include-deps
+# Also include built-in assertions for selected actions and upstream dependencies
+dataform compile --output-actions=my_table --output-include-deps --output-include-assertions
 ```
 
 ### Running unit tests before deploying changes

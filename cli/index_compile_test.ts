@@ -737,6 +737,138 @@ SELECT 1 as id
       ]);
     });
 
+    test("--output-include-assertions includes assertions of upstream dependencies", async () => {
+      writeDefinitionFile(
+        projectDir,
+        "asserted_upstream.sqlx",
+        `config {
+          type: "table",
+          assertions: { uniqueKey: ["id"] }
+        }
+        SELECT 1 AS id`,
+      );
+
+      writeDefinitionFile(
+        projectDir,
+        "asserted_downstream.sqlx",
+        `config { type: "table" }
+        SELECT * FROM \${ref("asserted_upstream")}`,
+      );
+
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-actions",
+        "asserted_downstream",
+        "--output-include-deps",
+        "--output-include-assertions",
+        "--json",
+      ]);
+
+      expect(result.exitCode, result.stderr).equals(0);
+
+      const graph = JSON.parse(result.stdout);
+      expect(graph.tables.map((table: any) => table.target.name).sort()).deep.equals([
+        "asserted_downstream",
+        "asserted_upstream",
+      ]);
+      expect(graph.assertions).to.have.length(1);
+      expect(graph.assertions[0].parentAction.name).equals("asserted_upstream");
+    });
+
+    test("--output-include-assertions includes built-in assertions", async () => {
+      writeDefinitionFile(
+        projectDir,
+        "asserted_table.sqlx",
+        `config {
+          type: "table",
+          assertions: {
+            uniqueKey: ["id"]
+          }
+        }
+        SELECT 1 AS id`,
+      );
+
+      const withoutFlag = await runCli("compile", [
+        projectDir,
+        "--output-actions",
+        "asserted_table",
+        "--json",
+      ]);
+
+      expect(withoutFlag.exitCode, withoutFlag.stderr).equals(0);
+      expect(JSON.parse(withoutFlag.stdout).assertions).deep.equals([]);
+
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-actions",
+        "asserted_table",
+        "--output-include-assertions",
+        "--json",
+      ]);
+
+      expect(result.exitCode, result.stderr).equals(0);
+
+      const graph = JSON.parse(result.stdout);
+      expect(graph.tables.map((table: any) => table.target.name)).deep.equals(["asserted_table"]);
+      expect(graph.assertions).to.have.length(1);
+      expect(graph.assertions[0].parentAction.name).equals("asserted_table");
+    });
+
+    test("--output-filter supports --output-include-assertions", async () => {
+      writeDefinitionFile(
+        projectDir,
+        "filtered_asserted.sqlx",
+        `config {
+          type: "table",
+          tags: ["daily"],
+          assertions: { uniqueKey: ["id"] }
+        }
+        SELECT 1 AS id`,
+      );
+
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-filter",
+        "tags:daily",
+        "--output-include-assertions",
+        "--json",
+      ]);
+
+      expect(result.exitCode, result.stderr).equals(0);
+
+      const graph = JSON.parse(result.stdout);
+      expect(graph.assertions.map((a: any) => a.parentAction.name)).to.include("filtered_asserted");
+    });
+
+    test("--output-tags supports --output-include-assertions", async () => {
+      writeDefinitionFile(
+        projectDir,
+        "tagged_asserted.sqlx",
+        `config {
+          type: "table",
+          tags: ["assertion_test"],
+          assertions: { uniqueKey: ["id"] }
+        }
+        SELECT 1 AS id`,
+      );
+
+      const result = await runCli("compile", [
+        projectDir,
+        "--output-tags",
+        "assertion_test",
+        "--output-include-assertions",
+        "--json",
+      ]);
+
+      expect(result.exitCode, result.stderr).equals(0);
+
+      const graph = JSON.parse(result.stdout);
+      expect(graph.tables.map((table: any) => table.target.name)).deep.equals(["tagged_asserted"]);
+      expect(graph.assertions.map((assertion: any) => assertion.parentAction.name)).deep.equals([
+        "tagged_asserted",
+      ]);
+    });
+
     test("--output-actions --output-include-deps pulls in upstream dependencies", async () => {
       const result = await runCli("compile", [
         projectDir,
@@ -911,6 +1043,13 @@ SELECT 1 as id
       const result = await runCli("compile", [projectDir, "--output-include-deps", "--json"]);
       expect(result.exitCode).not.equals(0);
       expect(result.stderr).contains("--output-include-deps");
+    });
+
+    test("--output-include-assertions without a selector is rejected", async () => {
+      const result = await runCli("compile", [projectDir, "--output-include-assertions", "--json"]);
+
+      expect(result.exitCode).not.equals(0);
+      expect(result.stderr).contains("--output-include-assertions");
     });
   });
 

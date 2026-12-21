@@ -66,6 +66,7 @@ export const compileCommand: ICommand<ICompileArgs> = {
               filter: argv.outputFilter,
               includeDependencies: argv.outputIncludeDeps,
               includeDependents: argv.outputIncludeDependents,
+              includeAssertions: argv.outputIncludeAssertions,
             })
           : compiledGraph;
       printCompiledGraph(outputGraph, outputType, argv.quiet);

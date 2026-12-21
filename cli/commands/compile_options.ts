@@ -24,6 +24,7 @@ export interface ICompileArgs
   outputFilter?: string;
   outputIncludeDeps?: boolean;
   outputIncludeDependents?: boolean;
+  outputIncludeAssertions?: boolean;
   verbose: boolean;
 }
 
@@ -92,6 +93,22 @@ export const outputIncludeDependentsOption: INamedOption<yargs.Options, ICompile
   },
   check: requiresSelection(
     "output-include-dependents",
+    outputActionsOption,
+    outputTagsOption,
+    outputFilterOption,
+  ),
+};
+
+export const outputIncludeAssertionsOption: INamedOption<yargs.Options, ICompileArgs> = {
+  name: "output-include-assertions",
+  option: {
+    describe:
+      "Also includes built-in assertions associated with included actions in the output. Requires " +
+      "--output-actions, --output-tags or --output-filter.",
+    type: "boolean",
+  },
+  check: requiresSelection(
+    "output-include-assertions",
     outputActionsOption,
     outputTagsOption,
     outputFilterOption,
@@ -175,5 +192,6 @@ export const compileOptions: Array<INamedOption<yargs.Options, ICompileArgs>> = 
   outputFilterOption,
   outputIncludeDepsOption,
   outputIncludeDependentsOption,
+  outputIncludeAssertionsOption,
   ...ProjectConfigOptions.allYargsOptions,
 ];
