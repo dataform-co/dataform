@@ -71,13 +71,10 @@ export class Session {
 
   public actions: Action[];
   public indexedActions: ResolvableMap<Action>;
+  private actionsByAlias: Map<string, Action[]> = new Map();
 
   // Tests need to be resolved after config is applied, which is why we keep them separate from other actions.
   public tests: Action[];
-
-  // This map holds information about what assertions are dependent
-  // upon a certain action in our actions list. We use this later to resolve dependencies.
-  public actionAssertionMap = new ResolvableMap<Action>();
 
   public graphErrors: dataform.IGraphErrors;
 
@@ -109,6 +106,7 @@ export class Session {
       dataform.ProjectConfig.create(originalProjectConfig || projectConfig || DEFAULT_CONFIG),
     );
     this.actions = [];
+    this.actionsByAlias = new Map();
     this.tests = [];
     this.graphErrors = { compilationErrors: [] };
     this.jitContextData = new google.protobuf.Struct();
@@ -312,11 +310,37 @@ export class Session {
     }
   }
 
+  /** @hidden */
+  public getActionsByAlias(alias: string | null | undefined): Action[] {
+    return alias ? this.actionsByAlias.get(alias) || [] : [];
+  }
+
+  /** @hidden */
+  public findActionsByTarget(refTarget: dataform.ITarget): {
+    actions: Action[];
+    qualifiedAlias?: string;
+  } {
+    const nameMatches = this.indexedActions.find(refTarget);
+    const aliasMatches = this.getActionsByAlias(refTarget.name);
+    const isQualified = Boolean(refTarget.database || refTarget.schema);
+    if (isQualified) {
+      if (nameMatches.length === 0 && aliasMatches.length > 0) {
+        return { actions: [], qualifiedAlias: refTarget.name };
+      }
+      return { actions: nameMatches };
+    }
+    return { actions: [...nameMatches, ...aliasMatches] };
+  }
+
   public resolve(ref: Resolvable | string[], ...rest: string[]): string {
     ref = toResolvable(ref, rest);
-    const allResolved = this.indexedActions.find(
+    const { actions: allResolved, qualifiedAlias } = this.findActionsByTarget(
       utils.resolvableAsTarget(ref, this.projectConfig?.defaultLakehouseConfig),
     );
+    if (qualifiedAlias) {
+      this.compileError(new Error(utils.qualifiedAliasErrorMsg(qualifiedAlias)));
+      return "";
+    }
     if (allResolved.length > 1) {
       this.compileError(new Error(utils.ambiguousActionNameMsg(ref, allResolved)));
       return "";
@@ -343,10 +367,10 @@ export class Session {
     ...rest: string[]
   ): dataform.ITarget | undefined {
     ref = toResolvable(ref, rest);
-    const allResolved = this.indexedActions.find(
+    const { actions: allResolved, qualifiedAlias } = this.findActionsByTarget(
       utils.resolvableAsTarget(ref, this.projectConfig?.defaultLakehouseConfig),
     );
-    if (allResolved.length !== 1) {
+    if (qualifiedAlias || allResolved.length !== 1) {
       return undefined;
     }
     const resolved = allResolved[0];
@@ -569,10 +593,30 @@ export class Session {
 
   public compile(): dataform.CompiledGraph {
     const lakehouseCompiledActions = new Set<ActionProto>();
-    this.actions.push(...this.tests);
     this.indexedActions = new ResolvableMap(
       this.actions.map((action) => ({ actionTarget: action.getTarget(), value: action })),
     );
+    this.actionsByAlias = new Map();
+    for (const action of this.actions) {
+      const alias = action.getAlias();
+      if (alias) {
+        const existing = this.actionsByAlias.get(alias);
+        if (existing) {
+          existing.push(action);
+        } else {
+          this.actionsByAlias.set(alias, [action]);
+        }
+      }
+    }
+    // Resolve alias-targeted unit tests before indexing them so each test's target schema/database
+    // in `indexedActions` matches the tested action (needed by `includeTestsInCompiledGraph`).
+    for (const testAction of this.tests) {
+      if (testAction instanceof Test) {
+        testAction.prepareAliasTarget();
+      }
+      this.actions.push(testAction);
+      this.indexedActions.set(testAction.getTarget(), testAction);
+    }
 
     // defaultLocation is no longer a required parameter to support location auto-selection.
     if (
@@ -656,6 +700,8 @@ export class Session {
         compiledGraph.tests,
       ),
     );
+
+    this.removeAliasConflictsFromCompiledGraph(compiledGraph);
 
     this.alterActionName(
       [].concat(
@@ -794,15 +840,37 @@ export class Session {
   }
 
   private fullyQualifyDependencies(actions: ActionProto[]) {
+    const resolvedByAction = new Map<
+      ActionProto,
+      Array<{ target: dataform.ITarget; includeDependentAssertions: boolean }>
+    >();
+    const assertionsByTargetKey = new Map<string, dataform.Assertion[]>();
+
+    // Pass 1: resolve every dependency to its pre-finalization target, detect
+    // includeDependentAssertions conflicts across distinct spellings (e.g. name vs. alias), and
+    // index assertions by their resolved dependency target.
     actions.forEach((action) => {
-      const fullyQualifiedDependencies: { [name: string]: dataform.ITarget } = {};
       if (action instanceof dataform.Declaration || !action.dependencyTargets) {
         // Declarations cannot have dependencies.
         return;
       }
+      const resolvedDeps: Array<{
+        target: dataform.ITarget;
+        includeDependentAssertions: boolean;
+      }> = [];
+      const includeAssertionsByResolvedKey = new Map<string, boolean>();
       for (const dependency of action.dependencyTargets) {
-        const possibleDeps = this.indexedActions.find(dependency);
-        if (possibleDeps.length === 0) {
+        if (!dependency) {
+          continue;
+        }
+        const { actions: possibleDeps, qualifiedAlias } = this.findActionsByTarget(dependency);
+        if (qualifiedAlias) {
+          this.compileError(
+            new Error(utils.qualifiedAliasErrorMsg(qualifiedAlias)),
+            action.fileName,
+            action.target,
+          );
+        } else if (possibleDeps.length === 0) {
           // We couldn't find a matching target.
           this.compileError(
             new Error(
@@ -814,25 +882,61 @@ export class Session {
             action.target,
           );
         } else if (possibleDeps.length === 1) {
-          // We found a single matching target, and fully-qualify it if it's a normal dependency.
           const dependencyTarget = possibleDeps[0].getTarget();
-          fullyQualifiedDependencies[targetAsReadableString(dependencyTarget)] = dependencyTarget;
-
-          if (dependency.includeDependentAssertions) {
-            this.actionAssertionMap
-              .find(dependency)
-              .forEach(
-                (assertion) =>
-                  (fullyQualifiedDependencies[targetAsReadableString(assertion.getTarget())] =
-                    assertion.getTarget()),
-              );
+          const resolvedKey = targetIdentityKey(dependencyTarget);
+          const includeDependentAssertions = Boolean(dependency.includeDependentAssertions);
+          const previousInclude = includeAssertionsByResolvedKey.get(resolvedKey);
+          if (previousInclude !== undefined && previousInclude !== includeDependentAssertions) {
+            this.compileError(
+              new Error(
+                `Conflicting "includeDependentAssertions" properties are not allowed. Dependency ${dependencyTarget.name} has different values set for this property.`,
+              ),
+              action.fileName,
+              action.target,
+            );
+            continue;
           }
+          if (previousInclude === undefined && action instanceof dataform.Assertion) {
+            const existing = assertionsByTargetKey.get(resolvedKey);
+            if (existing) {
+              existing.push(action);
+            } else {
+              assertionsByTargetKey.set(resolvedKey, [action]);
+            }
+          }
+          includeAssertionsByResolvedKey.set(resolvedKey, includeDependentAssertions);
+          resolvedDeps.push({ target: dependencyTarget, includeDependentAssertions });
         } else {
           // Too many targets matched the dependency.
           this.compileError(
             new Error(utils.ambiguousActionNameMsg(dependency, possibleDeps)),
             action.fileName,
             action.target,
+          );
+        }
+      }
+      resolvedByAction.set(action, resolvedDeps);
+    });
+
+    // Pass 2: materialize deduplicated dependencyTargets, expanding dependent assertions using the
+    // resolved target keys from Pass 1 so assertions match regardless of name vs. alias.
+    actions.forEach((action) => {
+      if (action instanceof dataform.Declaration) {
+        return;
+      }
+      const resolvedDeps = resolvedByAction.get(action);
+      if (!resolvedDeps) {
+        return;
+      }
+      const fullyQualifiedDependencies: { [name: string]: dataform.ITarget } = {};
+      for (const { target: dependencyTarget, includeDependentAssertions } of resolvedDeps) {
+        fullyQualifiedDependencies[targetAsReadableString(dependencyTarget)] = dependencyTarget;
+        if (includeDependentAssertions) {
+          (assertionsByTargetKey.get(targetIdentityKey(dependencyTarget)) || []).forEach(
+            (assertion) => {
+              fullyQualifiedDependencies[targetAsReadableString(assertion.target)] =
+                assertion.target;
+            },
           );
         }
       }
@@ -990,15 +1094,108 @@ export class Session {
     }
   }
 
-  private removeNonUniqueActionsFromCompiledGraph(compiledGraph: dataform.CompiledGraph) {
-    function targetIdentityKey(target: dataform.ITarget): string {
-      return targetStringifier.stringify({
-        database: target.database || "",
-        schema: target.schema || "",
-        name: target.name || "",
-      });
+  // Run before alterActionName so aliases are compared against pre-finalization names (before
+  // tablePrefix is applied), since aliases live in the unprefixed reference namespace.
+  private removeAliasConflictsFromCompiledGraph(compiledGraph: dataform.CompiledGraph) {
+    const actions: ActionProto[] = [].concat(
+      compiledGraph.tables,
+      compiledGraph.assertions,
+      compiledGraph.operations,
+      compiledGraph.declarations,
+      compiledGraph.notebooks,
+      compiledGraph.dataPreparations,
+      compiledGraph.propertyGraphs,
+      compiledGraph.tests,
+    );
+
+    const actionsByName = new Map<string, ActionProto[]>();
+    const actionsByAlias = new Map<string, ActionProto[]>();
+    const getAlias = (action: ActionProto) =>
+      "alias" in action && action.alias ? action.alias : undefined;
+    const pushToMap = (map: Map<string, ActionProto[]>, key: string, action: ActionProto) => {
+      const existing = map.get(key);
+      if (existing) {
+        existing.push(action);
+      } else {
+        map.set(key, [action]);
+      }
+    };
+    actions.forEach((action) => {
+      const name = action.target?.name || "";
+      if (name) {
+        pushToMap(actionsByName, name, action);
+      }
+      const alias = getAlias(action);
+      if (alias) {
+        pushToMap(actionsByAlias, alias, action);
+      }
+    });
+
+    if (actionsByAlias.size === 0) {
+      return;
     }
 
+    const hasNoAliasConflict = (action: ActionProto) => {
+      const name = action.target?.name || "";
+      const alias = getAlias(action);
+      const collidingAliasedActions = name ? actionsByAlias.get(name) : undefined;
+      const nameConflictsWithAlias = Boolean(collidingAliasedActions?.length);
+      const collidingNamedActions = alias ? actionsByName.get(alias) : undefined;
+      const aliasConflictsWithName = Boolean(collidingNamedActions?.length);
+      const sameAliasActions = alias ? actionsByAlias.get(alias) : undefined;
+      const aliasConflictsWithAlias = (sameAliasActions?.length ?? 0) > 1;
+
+      if (nameConflictsWithAlias) {
+        const conflictingTargets = collidingAliasedActions
+          .map((other) => `"${targetAsReadableString(other.target)}"`)
+          .join(", ");
+        this.compileError(
+          new Error(
+            `Action name "${name}" conflicts with alias "${name}" on ${conflictingTargets}.`,
+          ),
+          action.fileName,
+          action.target,
+        );
+      }
+      if (aliasConflictsWithName) {
+        const conflictingTargets = collidingNamedActions
+          .map((other) => `"${targetAsReadableString(other.target)}"`)
+          .join(", ");
+        this.compileError(
+          new Error(
+            `Action alias "${alias}" conflicts with existing action name on ${conflictingTargets}.`,
+          ),
+          action.fileName,
+          action.target,
+        );
+      }
+      if (aliasConflictsWithAlias) {
+        const conflictingTargets = sameAliasActions
+          .map((other) => `"${targetAsReadableString(other.target)}"`)
+          .join(", ");
+        this.compileError(
+          new Error(
+            `Duplicate action alias detected. Aliases must be globally unique across all actions:\n"${alias}" (used by ${conflictingTargets})`,
+          ),
+          action.fileName,
+          action.target,
+        );
+      }
+
+      return !nameConflictsWithAlias && !aliasConflictsWithName && !aliasConflictsWithAlias;
+    };
+
+    compiledGraph.tables = compiledGraph.tables.filter(hasNoAliasConflict);
+    compiledGraph.operations = compiledGraph.operations.filter(hasNoAliasConflict);
+    compiledGraph.declarations = compiledGraph.declarations.filter(hasNoAliasConflict);
+    compiledGraph.assertions = compiledGraph.assertions.filter(hasNoAliasConflict);
+    compiledGraph.notebooks = compiledGraph.notebooks.filter(hasNoAliasConflict);
+    compiledGraph.dataPreparations = compiledGraph.dataPreparations.filter(hasNoAliasConflict);
+    compiledGraph.propertyGraphs = compiledGraph.propertyGraphs.filter(hasNoAliasConflict);
+    compiledGraph.tests = compiledGraph.tests.filter(hasNoAliasConflict);
+  }
+
+  private removeNonUniqueActionsFromCompiledGraph(compiledGraph: dataform.CompiledGraph) {
     function getNonUniqueTargets(targets: dataform.ITarget[]): Set<string> {
       const allTargets = new Set<string>();
       const nonUniqueTargets = new Set<string>();
@@ -1014,7 +1211,7 @@ export class Session {
       return nonUniqueTargets;
     }
 
-    const actions = [].concat(
+    const actions: ActionProto[] = [].concat(
       compiledGraph.tables,
       compiledGraph.assertions,
       compiledGraph.operations,
@@ -1069,6 +1266,14 @@ export class Session {
     compiledGraph.dataPreparations = compiledGraph.dataPreparations.filter(isUniqueAction);
     compiledGraph.propertyGraphs = compiledGraph.propertyGraphs.filter(isUniqueAction);
   }
+}
+
+function targetIdentityKey(target: dataform.ITarget): string {
+  return targetStringifier.stringify({
+    database: target.database || "",
+    schema: target.schema || "",
+    name: target.name || "",
+  });
 }
 
 function getCanonicalProjectConfig(originalProjectConfig: dataform.ProjectConfig) {

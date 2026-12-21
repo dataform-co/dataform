@@ -86,6 +86,7 @@ ts_library(
 ts_test_suite(
     name = "tests",
     srcs = [
+        "actions/alias_test.ts",
         "actions/assertion_config_test.ts",
         "actions/assertion_dependency_test.ts",
         "actions/assertion_test.ts",
