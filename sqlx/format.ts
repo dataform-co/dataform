@@ -150,8 +150,12 @@ function stripUnformattableText(
     [placeholderId: string]: SyntaxTreeNode;
   },
 ) {
+  // Tracks whether anything other than whitespace precedes the current part on its line.
+  let currentLineHasContent = false;
   return sqlxStatementParts.map((part) => {
     if (typeof part !== "string") {
+      const precededByContentOnSameLine = currentLineHasContent;
+      currentLineHasContent = true;
       const placeholderId = generatePlaceholderId();
       switch (part.type) {
         case SyntaxTreeNodeType.SQL_LITERAL_STRING:
@@ -164,16 +168,26 @@ function stripUnformattableText(
         case SyntaxTreeNodeType.SQL_COMMENT: {
           // google-sql-syntax-ts knows how to format comments (as long as they keep to a single
           // line); give it a hint.
-          const commentPlaceholderId = part.concatenate().startsWith("--")
+          const isLineComment = part.concatenate().startsWith("--");
+          const commentPlaceholderId = isLineComment
             ? `--${placeholderId}`
             : `/*${placeholderId}*/`;
           placeholders[commentPlaceholderId] = part;
-          return commentPlaceholderId;
+          // Comments always end up on their own line. Move trailing line comments there before
+          // the SQL is formatted, so that google-sql-syntax-ts chooses their indentation.
+          return isLineComment && precededByContentOnSameLine
+            ? `\n${commentPlaceholderId}`
+            : commentPlaceholderId;
         }
         default:
           throw new Error(`Misplaced SyntaxTreeNodeType inside SQLX: ${part.type}`);
       }
     }
+    const lastNewlineIndex = part.lastIndexOf("\n");
+    currentLineHasContent =
+      lastNewlineIndex >= 0
+        ? part.slice(lastNewlineIndex + 1).trim().length > 0
+        : currentLineHasContent || part.trim().length > 0;
     return part;
   });
 }
