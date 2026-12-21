@@ -41,7 +41,5 @@ steps:
         echo "WARNING: re-running dependency PR tests failed" >&2
 substitutions:
   _CI_REGISTRY: "" # Optional; set in the trigger.
-  # test-dependency-branches-trigger still runs on the bot branches until it's
-  # deleted; a failed check that's never re-run would keep the PR from merging.
-  _RERUN_TRIGGER: "test-dependency-branches-trigger,test-push-trigger,canary-test-push-trigger" # Can be overridden in the trigger.
+  _RERUN_TRIGGER: "test-push-trigger,canary-test-push-trigger" # Can be overridden in the trigger.
 timeout: 600s

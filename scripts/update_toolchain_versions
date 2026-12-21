@@ -403,8 +403,9 @@ def update_summary(updates):
         "checksums for, the checksums of the Node.js archives (from the release's "
         "`SHASUMS256.txt`) are only pinned there.",
         "",
-        "To merge: check the release notes and the lockfile diff, approve, and comment "
-        "`/gcbrun`; auto-merge is enabled by the Dependency PR auto-merge workflow.",
+        "To merge: check the release notes and the lockfile diff, and approve. The Cloud "
+        "Build tests start on their own, and auto-merge is enabled by the Dependency PR "
+        "auto-merge workflow.",
     ]
     return "\n".join(lines) + "\n"
 

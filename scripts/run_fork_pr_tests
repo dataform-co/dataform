@@ -34,7 +34,7 @@ write access (write, maintain or admin), in one of two ways.
        again.
 
 Only the code from the default branch runs here; the triggers then build the
-fork's commit, like the `/gcbrun` command of the PR triggers.
+fork's commit.
 
 Environment:
   GITHUB_TOKEN    Token for the GitHub API: reads PRs, reviews, comments,
