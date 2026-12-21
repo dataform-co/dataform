@@ -108,6 +108,7 @@ ts_test_suite(
         "actions/table_iceberg_test.ts",
         "actions/table_lakehouse_test.ts",
         "actions/table_test.ts",
+        "actions/terminal_test.ts",
         "actions/test_test.ts",
         "actions/view_test.ts",
         "compilers_test.ts",
