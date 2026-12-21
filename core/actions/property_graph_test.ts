@@ -255,6 +255,9 @@ suite("property_graph", () => {
       "bigquery.googleapis.com/projects/google.com:bad.p/datasets/d/tables/T",
       "bigquery.googleapis.com/projects/p/datasets/bad.d/tables/T",
       "bigquery.googleapis.com/projects/p/datasets/d/tables/bad.T",
+      "biglake:p.c.n.T",
+      "https://biglake.googleapis.com/projects/p/catalogs/c/namespaces/n/tables/T",
+      "bigquery:biglake.googleapis.com/projects/p/catalogs/c/namespaces/n/tables/T",
     ]) {
       expect(() =>
         build(
@@ -270,11 +273,99 @@ suite("property_graph", () => {
       build(
         makeModelConfig({
           name: "G",
-          entities: [{ name: "Bad", source: "google.com:bad.proj.d.T", primary_key: ["id"] }],
+          entities: [{ name: "Bad", source: "google.com:bad.proj.cat.ns.T", primary_key: ["id"] }],
         }),
       ),
-    ).to.throw(
-      "Property graph 'G': entity 'Bad': Catalog-based data sources (BigLake/Iceberg/external catalogs) are not yet supported.",
+    ).to.throw("(got 'google.com:bad.proj.cat.ns.T')");
+
+    for (const invalidBigLakeSource of [
+      "//biglake.googleapis.com/projects/p/catalogs/c/namespaces/n/tables/T",
+      "biglake.googleapis.com/projects/p/catalogs/c/namespaces/n",
+      "biglake.googleapis.com/projects/:p/catalogs/c/namespaces/n/tables/T",
+      "biglake.googleapis.com/projects/google.com:bad.p/catalogs/c/namespaces/n/tables/T",
+      "biglake.googleapis.com/projects/p/catalogs/bad.c/namespaces/n/tables/T",
+      "biglake.googleapis.com/projects/p/catalogs/c/namespaces/bad.n/tables/T",
+      "biglake.googleapis.com/projects/p/catalogs/c/namespaces/n/tables/bad.T",
+    ]) {
+      expect(() =>
+        build(
+          makeModelConfig({
+            name: "G",
+            entities: [{ name: "Bad", source: invalidBigLakeSource, primary_key: ["id"] }],
+          }),
+        ),
+      ).to.throw(`(got '${invalidBigLakeSource}')`);
+    }
+
+    const catalogCompiled = compile(
+      makeModelConfig({
+        name: "CatalogGraph",
+        entities: [
+          { name: "LhBare", source: "p1.cat1.ns1.T1", primary_key: ["id"] },
+          { name: "LhPrefix", source: "bigquery:google.com:p2.cat2.ns2.T2", primary_key: ["id"] },
+          {
+            name: "LhUri",
+            source: "biglake.googleapis.com/projects/p3/catalogs/cat3/namespaces/ns3/tables/T3",
+            primary_key: ["id"],
+          },
+          {
+            name: "LhDomainUri",
+            source:
+              "biglake.googleapis.com/projects/google.com:p4/catalogs/cat4/namespaces/ns4/tables/T4",
+            primary_key: ["id"],
+          },
+        ],
+      }),
+    );
+    expect(asPlainObject(catalogCompiled.nodes)).deep.equals([
+      {
+        name: "LhBare",
+        dataSource: {
+          database: "p1",
+          schema: "cat1.ns1",
+          name: "T1",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
+        },
+        keys: ["id"],
+      },
+      {
+        name: "LhPrefix",
+        dataSource: {
+          database: "google.com:p2",
+          schema: "cat2.ns2",
+          name: "T2",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
+        },
+        keys: ["id"],
+      },
+      {
+        name: "LhUri",
+        dataSource: {
+          database: "p3",
+          schema: "cat3.ns3",
+          name: "T3",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
+        },
+        keys: ["id"],
+      },
+      {
+        name: "LhDomainUri",
+        dataSource: {
+          database: "google.com:p4",
+          schema: "cat4.ns4",
+          name: "T4",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
+        },
+        keys: ["id"],
+      },
+    ]);
+    expect(catalogCompiled.graphBody).equals(
+      "NODE TABLES (\n" +
+        "  `p1.cat1.ns1.T1` AS LhBare KEY (id) PROPERTIES ALL COLUMNS,\n" +
+        "  `google.com:p2.cat2.ns2.T2` AS LhPrefix KEY (id) PROPERTIES ALL COLUMNS,\n" +
+        "  `p3.cat3.ns3.T3` AS LhUri KEY (id) PROPERTIES ALL COLUMNS,\n" +
+        "  `google.com:p4.cat4.ns4.T4` AS LhDomainUri KEY (id) PROPERTIES ALL COLUMNS\n" +
+        ")",
     );
 
     const badDeploySession = makeSession();
@@ -1949,5 +2040,123 @@ suite("property_graph", () => {
     ).to.throw(
       "Property graph 'G': metric 'process_count': 'expression' must be a string; multi-dialect 'dialects' objects are not supported in V1.",
     );
+  });
+
+  test("resolves Lakehouse fields on source.ref and compiles 4-part DDL", () => {
+    const sessionWithDefaults = new Session(
+      "/tmp/root",
+      dataform.ProjectConfig.create({
+        defaultDatabase: "defaultProject",
+        defaultSchema: "defaultDataset",
+        defaultLakehouseConfig: { catalog: "def_cat", namespace: "def_ns" },
+      }),
+    );
+    sessionWithDefaults.resolveTarget = (ref: dataform.ITarget) =>
+      dataform.Target.create({
+        database: ref.database || "defaultProject",
+        schema: ref.schema || "defaultDataset",
+        name: ref.name,
+        ...(ref.schema?.includes(".")
+          ? { targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE }
+          : {}),
+      });
+
+    const action = new PropertyGraph(
+      sessionWithDefaults,
+      makeModelConfig({
+        name: "LhRefGraph",
+        entities: [
+          {
+            name: "DirectCat",
+            source: { ref: { name: "t1", catalog: "c1", namespace: "n1" } },
+            primary_key: ["id"],
+          },
+          {
+            name: "BlockLh",
+            source: {
+              ref: { name: "t2", database: "customProj", lakehouse: { catalog: "c2" } },
+            },
+            primary_key: ["id"],
+          },
+        ],
+        relationships: [
+          {
+            name: "Rel",
+            from: "DirectCat",
+            to: "BlockLh",
+            from_columns: ["target_id"],
+            to_columns: ["id"],
+          },
+        ],
+      }),
+      "definitions/graph.yaml",
+    );
+    const compiled = action.compile();
+    action.finalize();
+
+    expect(asPlainObject(compiled.dependencyTargets)).deep.equals([
+      { schema: "c1.n1", name: "t1", includeDependentAssertions: false },
+      {
+        database: "customProj",
+        schema: "c2.def_ns",
+        name: "t2",
+        includeDependentAssertions: false,
+      },
+    ]);
+    expect(compiled.graphBody).equals(
+      "NODE TABLES (\n" +
+        "  `defaultProject.c1.n1.t1` AS DirectCat KEY (id) PROPERTIES ALL COLUMNS,\n" +
+        "  `customProj.c2.def_ns.t2` AS BlockLh KEY (id) PROPERTIES ALL COLUMNS\n" +
+        ")\n" +
+        "EDGE TABLES (\n" +
+        "  `defaultProject.c1.n1.t1` AS Rel KEY (id) " +
+        "SOURCE KEY (id) REFERENCES DirectCat (id) " +
+        "DESTINATION KEY (target_id) REFERENCES BlockLh (id) NO PROPERTIES\n" +
+        ")",
+    );
+  });
+
+  test("rejects invalid Lakehouse source.ref combinations", () => {
+    const invalidRefCases: Array<{
+      ref: { [k: string]: unknown };
+      error: string;
+    }> = [
+      {
+        ref: { name: "t", catalog: "c", lakehouse: { namespace: "n" } },
+        error:
+          "Property graph 'G': entity 'Bad': 'source.ref' cannot specify both 'lakehouse' and 'catalog'/'namespace'.",
+      },
+      {
+        ref: { name: "t", schema: "ds", catalog: "c" },
+        error:
+          "Property graph 'G': entity 'Bad': 'source.ref' cannot specify both 'schema' and 'lakehouse'/'catalog'/'namespace'.",
+      },
+      {
+        ref: { name: "t", catalog: "bad.cat", namespace: "n" },
+        error:
+          "Property graph 'G': entity 'Bad': 'source.ref' catalog cannot include '.' (got 'bad.cat').",
+      },
+      {
+        ref: { name: "t", lakehouse: { catalog: "c", namespace: "bad.ns" } },
+        error:
+          "Property graph 'G': entity 'Bad': 'source.ref' namespace cannot include '.' (got 'bad.ns').",
+      },
+      {
+        ref: { name: "t", catalog: "only_cat" },
+        error:
+          "Lakehouse target reference must specify both 'catalog' and 'namespace' (or set defaultLakehouseConfig in workflow_settings.yaml).",
+      },
+    ];
+
+    for (const { ref, error } of invalidRefCases) {
+      expect(() =>
+        build(
+          makeModelConfig({
+            name: "G",
+            entities: [{ name: "Bad", source: { ref }, primary_key: ["id"] }],
+          }),
+        ),
+      ).to.throw(error);
+    }
   });
 });

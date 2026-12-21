@@ -1191,6 +1191,153 @@ semantic_model:
         },
       ],
     },
+    {
+      testName:
+        "compiles property graph with 4-part Lakehouse ref, string and BigLake URI sources while keeping graph target 3-part",
+      workflowSettings: `defaultProject: my-project
+defaultDataset: my_dataset
+defaultLocation: US
+defaultLakehouseConfig:
+  catalog: def_cat
+  namespace: def_ns
+`,
+      definitionFiles: [
+        {
+          name: "lh_customers.sqlx",
+          contents: `config { type: "table", lakehouse: { catalog: "c1", namespace: "n1" } }\nSELECT 1 AS id`,
+        },
+        {
+          name: "lh_orders.sqlx",
+          contents: `config { type: "declaration", name: "lh_orders", lakehouse: {} }`,
+        },
+        {
+          name: "graph.yaml",
+          contents: `version: 0.2.0.dev0/google
+semantic_model:
+  - name: LakehouseGraph
+    entities:
+      - name: Customer
+        source:
+          ref:
+            name: lh_customers
+            catalog: c1
+            namespace: n1
+        primary_key: id
+      - name: Order
+        source:
+          ref:
+            name: lh_orders
+            lakehouse: {}
+        primary_key: id
+      - name: ExtProduct
+        source: my-project.ext_cat.ext_ns.products
+        primary_key: id
+      - name: BigLakeSupplier
+        source: biglake.googleapis.com/projects/my-project/catalogs/bl_cat/namespaces/bl_ns/tables/suppliers
+        primary_key: id
+    relationships:
+      - name: Placed
+        from: Order
+        to: Customer
+        from_columns: customer_id
+        to_columns: id
+`,
+        },
+      ],
+      expectedPropertyGraphs: [
+        dataform.PropertyGraph.create({
+          target: { database: "my-project", schema: "my_dataset", name: "LakehouseGraph" },
+          canonicalTarget: {
+            database: "my-project",
+            schema: "my_dataset",
+            name: "LakehouseGraph",
+          },
+          fileName: "definitions/graph.yaml",
+          dependencyTargets: [
+            {
+              database: "my-project",
+              schema: "c1.n1",
+              name: "lh_customers",
+              targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+            },
+            {
+              database: "my-project",
+              schema: "def_cat.def_ns",
+              name: "lh_orders",
+              targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+            },
+          ],
+          nodes: [
+            {
+              name: "Customer",
+              dataSource: {
+                database: "my-project",
+                schema: "c1.n1",
+                name: "lh_customers",
+                targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+              },
+              keys: ["id"],
+            },
+            {
+              name: "Order",
+              dataSource: {
+                database: "my-project",
+                schema: "def_cat.def_ns",
+                name: "lh_orders",
+                targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+              },
+              keys: ["id"],
+            },
+            {
+              name: "ExtProduct",
+              dataSource: {
+                database: "my-project",
+                schema: "ext_cat.ext_ns",
+                name: "products",
+                targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+              },
+              keys: ["id"],
+            },
+            {
+              name: "BigLakeSupplier",
+              dataSource: {
+                database: "my-project",
+                schema: "bl_cat.bl_ns",
+                name: "suppliers",
+                targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+              },
+              keys: ["id"],
+            },
+          ],
+          edges: [
+            {
+              name: "Placed",
+              dataSource: {
+                database: "my-project",
+                schema: "def_cat.def_ns",
+                name: "lh_orders",
+                targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+              },
+              keys: ["id"],
+              source: { node: "Order", edgeColumns: ["id"], nodeColumns: ["id"] },
+              destination: { node: "Customer", edgeColumns: ["customer_id"], nodeColumns: ["id"] },
+            },
+          ],
+          graphBody:
+            "NODE TABLES (\n" +
+            "  `my-project.c1.n1.lh_customers` AS Customer KEY (id) PROPERTIES ALL COLUMNS,\n" +
+            "  `my-project.def_cat.def_ns.lh_orders` AS `Order` KEY (id) PROPERTIES ALL COLUMNS,\n" +
+            "  `my-project.ext_cat.ext_ns.products` AS ExtProduct KEY (id) PROPERTIES ALL COLUMNS,\n" +
+            "  `my-project.bl_cat.bl_ns.suppliers` AS BigLakeSupplier KEY (id) PROPERTIES ALL COLUMNS\n" +
+            ")\n" +
+            "EDGE TABLES (\n" +
+            "  `my-project.def_cat.def_ns.lh_orders` AS Placed KEY (id) " +
+            "SOURCE KEY (id) REFERENCES `Order` (id) " +
+            "DESTINATION KEY (customer_id) REFERENCES Customer (id) NO PROPERTIES\n" +
+            ")",
+        }),
+      ],
+    },
   ];
 
   testCases.forEach((testParameters) => {
