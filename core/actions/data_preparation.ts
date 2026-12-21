@@ -73,6 +73,10 @@ export class DataPreparation extends ActionBuilder<dataform.DataPreparation> {
     }
 
     setActionJobLabels(this.proto, config.jobLabels, this.session);
+    const alias = this.configureAlias(config, this.proto.target, this.proto.fileName);
+    if (alias) {
+      this.proto.alias = alias;
+    }
   }
 
   /**

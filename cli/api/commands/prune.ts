@@ -51,6 +51,42 @@ function toMatchCandidate(action: CompileAction, key: string): utils.IMatchCandi
   };
 }
 
+// Matches each --actions entry against every selectable action's target and alias. Returns the
+// matched action keys for each entry, in order. Throws if an entry qualifies an alias.
+function matchActionSelectors(
+  keyedActions: Array<{ action: CompileAction; key: string }>,
+  patterns: string[],
+): string[][] {
+  const fullNames = new Set<string>();
+  const allAliases = new Set<string>();
+  const candidates: utils.IMatchCandidate[] = [];
+  keyedActions.forEach(({ action, key }) => {
+    const candidate = toMatchCandidate(action, key);
+    fullNames.add(candidate.fullName);
+    candidates.push(candidate);
+    const alias = "alias" in action ? action.alias : undefined;
+    if (alias) {
+      allAliases.add(alias);
+      if (alias !== action.target.name) {
+        candidates.push({
+          shortName: alias,
+          key,
+          disambiguatedName: `${candidate.fullName} (alias: ${alias})`,
+        });
+      }
+    }
+  });
+  return patterns.map((pattern) => {
+    if (pattern.includes(".") && !pattern.includes("*") && !fullNames.has(pattern)) {
+      const lastSegment = pattern.split(".").slice(-1)[0];
+      if (allAliases.has(lastSegment)) {
+        throw new Error(utils.qualifiedAliasErrorMsg(lastSegment));
+      }
+    }
+    return utils.matchCandidatePatterns([pattern], candidates);
+  });
+}
+
 export function prune(
   compiledGraph: dataform.ICompiledGraph,
   runConfig: dataform.IRunConfig,
@@ -105,10 +141,9 @@ function computeIncludedActionKeys(
 
   // Add all actions included by action filters.
   if (hasActionSelector) {
-    const candidates = keyedActions.map(({ action, key }) => toMatchCandidate(action, key));
-    utils
-      .matchCandidatePatterns(runConfig.actions, candidates)
-      .forEach((actionKey) => includedActionKeys.add(actionKey));
+    matchActionSelectors(keyedActions, runConfig.actions).forEach((matchedKeys) =>
+      matchedKeys.forEach((actionKey) => includedActionKeys.add(actionKey)),
+    );
   }
 
   if (hasFilter) {
@@ -198,10 +233,8 @@ export function findUnmatchedSelectors(
   const keyedActions = keySelectableActions(compiledGraph);
   let actions: string[] = [];
   if (uniqueActions.length > 0) {
-    const candidates = keyedActions.map(({ action, key }) => toMatchCandidate(action, key));
-    actions = uniqueActions.filter(
-      (entry) => utils.matchCandidatePatterns([entry], candidates).length === 0,
-    );
+    const matchedKeysByEntry = matchActionSelectors(keyedActions, uniqueActions);
+    actions = uniqueActions.filter((_, i) => matchedKeysByEntry[i].length === 0);
   }
   let tags: string[] = [];
   if (uniqueTags.length > 0) {

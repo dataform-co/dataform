@@ -164,6 +164,73 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
     ]);
   });
 
+  test("logs warning and skips updateEntry for non-default universeDomain without instantiating client", async () => {
+    let clientProviderCalled = false;
+    const stderrMessages: string[] = [];
+
+    const writer = new KnowledgeCatalogMetadataWriter(
+      dataform.BigQuery.create({
+        projectId: "default-proj",
+        location: "us-central1",
+        universeDomain: "s3nsapis.fr",
+      }),
+      {
+        clientProvider: () => {
+          clientProviderCalled = true;
+          throw new Error("Should not be called");
+        },
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
+      },
+    );
+
+    await writer.writeMetadata(
+      { database: "target-proj", schema: "my_dataset", name: "my_table" },
+      "us-central1",
+      dataform.Metadata.create({ overview: "Table overview." }),
+    );
+
+    expect(clientProviderCalled).to.equal(false);
+    expect(stderrMessages).to.deep.equal([
+      "Warning: Skipping Knowledge Catalog metadata write for target-proj.my_dataset.my_table: " +
+        "Knowledge Catalog is not supported when credentials.universeDomain targets a non-default universe.\n",
+    ]);
+  });
+
+  test("calls updateEntry when universeDomain is googleapis.com (GDU)", async () => {
+    for (const universeDomain of ["googleapis.com", " googleapis.com ", "GOOGLEAPIS.COM"]) {
+      const capturedRequests: IUpdateEntryRequest[] = [];
+      const stderrMessages: string[] = [];
+
+      const mockClient = createMockCatalogClient({
+        updateEntry: (async (req: IUpdateEntryRequest) => {
+          capturedRequests.push(req);
+          return [{}];
+        }) as ICatalogClient["updateEntry"],
+      });
+
+      const writer = new KnowledgeCatalogMetadataWriter(
+        dataform.BigQuery.create({
+          projectId: "default-proj",
+          location: "us-central1",
+          universeDomain,
+        }),
+        {
+          clientProvider: () => mockClient,
+          stderr: { write: (msg: string) => stderrMessages.push(msg) },
+        },
+      );
+
+      await writer.writeMetadata(
+        { database: "target-proj", schema: "my_dataset", name: "my_table" },
+        "us-central1",
+        dataform.Metadata.create({ overview: "Table overview." }),
+      );
+
+      expect(stderrMessages).to.deep.equal([]);
+      expect(capturedRequests).to.have.lengthOf(1);
+    }
+  });
+
   test("does not instantiate client or log warning when metadata has no supported aspects", async () => {
     let clientProviderCalled = false;
     const stderrMessages: string[] = [];
