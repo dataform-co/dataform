@@ -8,6 +8,7 @@ import { LineageEmitter } from "df/cli/api/lineage/emitter";
 import { createLineageEmitter as createLineageEmitterFromFactory } from "df/cli/api/lineage/emitter_factory";
 import { prettyJsonStringify } from "df/cli/api/utils";
 import { buildDryRunValidationQueries } from "df/cli/api/utils/dry_run_validation";
+import { targetIdentityKey } from "df/cli/api/utils/targets";
 import {
   buildOnlyOption,
   dryRunOption,
@@ -46,15 +47,29 @@ import { dataform } from "df/protos/ts";
 // unaffected.
 const LINEAGE_DRAIN_TIMEOUT_MS = 15_000;
 
+/** Returns the `targetIdentityKey`s of targets that already exist in the warehouse as tables. */
+function getExistingTableTargets(executionGraph: dataform.IExecutionGraph): Set<string> {
+  return new Set(
+    (executionGraph.warehouseState?.tables ?? [])
+      .filter((table) => table.target && table.type === dataform.TableMetadata.Type.TABLE)
+      .map((table) => targetIdentityKey(table.target!)),
+  );
+}
+
+/** Returns the `targetIdentityKey`s of the compiled tables that are marked as protected. */
+function getProtectedTargets(compiledTables: dataform.ITable[]): Set<string> {
+  return new Set(
+    compiledTables
+      .filter((table) => table.protected && table.target)
+      .map((table) => targetIdentityKey(table.target!)),
+  );
+}
+
 export function warnAboutOverrideProtectedFullRefresh(
   executionGraph: dataform.IExecutionGraph,
   compiledTables: dataform.ITable[] = [],
 ) {
-  const existingTableTargets = new Set(
-    (executionGraph.warehouseState?.tables ?? [])
-      .filter((table) => table.target && table.type !== dataform.TableMetadata.Type.VIEW)
-      .map((table) => targetStringifier.stringify(table.target!)),
-  );
+  const existingTableTargets = getExistingTableTargets(executionGraph);
 
   const incrementalActions = (executionGraph.actions ?? []).filter(
     (action) =>
@@ -62,22 +77,16 @@ export function warnAboutOverrideProtectedFullRefresh(
       action.tableType === "incremental" &&
       ((action.tasks?.length ?? 0) > 0 || !!action.jitCode) &&
       !!action.target &&
-      existingTableTargets.has(targetStringifier.stringify(action.target)),
+      existingTableTargets.has(targetIdentityKey(action.target)),
   );
   if (incrementalActions.length === 0) {
     return;
   }
 
-  const protectedTargets = new Set(
-    compiledTables
-      .filter((table) => table.protected && table.target)
-      .map((table) => targetStringifier.stringify(table.target!)),
-  );
+  const protectedTargets = getProtectedTargets(compiledTables);
 
   const affectedTables = incrementalActions
-    .filter(
-      (action) => action.target && protectedTargets.has(targetStringifier.stringify(action.target)),
-    )
+    .filter((action) => action.target && protectedTargets.has(targetIdentityKey(action.target)))
     .map((action) => {
       const name = targetAsReadableString(action.target!);
       return `  ${name}`;
@@ -108,9 +117,43 @@ function createLineageEmitter(
   });
 }
 
+/**
+ * Returns the `targetIdentityKey`s of incremental table actions that update an existing table
+ * rather than (re)creating it, matching `ExecutionSql.shouldWriteIncrementally`.
+ */
+export function getIncrementallyUpdatedTargets(
+  executionGraph: dataform.IExecutionGraph,
+  compiledTables: dataform.ITable[] = [],
+): Set<string> {
+  const isFullRefresh = Boolean(executionGraph.runConfig?.fullRefresh);
+  const overrideProtected = Boolean(executionGraph.runConfig?.overrideProtected);
+  if (isFullRefresh && overrideProtected) {
+    return new Set();
+  }
+
+  const existingTableTargets = getExistingTableTargets(executionGraph);
+  const protectedTargets = isFullRefresh ? getProtectedTargets(compiledTables) : undefined;
+
+  const updatedTargets = new Set<string>();
+  for (const action of executionGraph.actions ?? []) {
+    if (action.type !== "table" || action.tableType !== "incremental" || !action.target) {
+      continue;
+    }
+    const targetKey = targetIdentityKey(action.target);
+    if (!existingTableTargets.has(targetKey)) {
+      continue;
+    }
+    if (!isFullRefresh || protectedTargets!.has(targetKey)) {
+      updatedTargets.add(targetKey);
+    }
+  }
+  return updatedTargets;
+}
+
 export function createExecutedGraphPrinter(
   actionsByTarget: ReadonlyMap<string, dataform.IExecutionAction>,
   dryRun?: boolean,
+  incrementallyUpdatedTargets: ReadonlySet<string> = new Set(),
 ): (executedGraph: dataform.IRunResult) => void {
   const alreadyPrintedActions = new Set<string>();
   return (executedGraph: dataform.IRunResult) => {
@@ -121,11 +164,20 @@ export function createExecutedGraphPrinter(
       ) {
         continue;
       }
+      // Two different keys are used for the same target on purpose:
+      // - `targetKey` is the full stringified target, matching the keys of `actionsByTarget`.
+      // - `incrementallyUpdatedTargets` is keyed by `targetIdentityKey`, which ignores
+      //   `targetType` so that action targets match the ones built from warehouse state.
       const targetKey = targetStringifier.stringify(executedAction.target);
       if (alreadyPrintedActions.has(targetKey)) {
         continue;
       }
-      printExecutedAction(executedAction, actionsByTarget.get(targetKey), dryRun);
+      printExecutedAction(
+        executedAction,
+        actionsByTarget.get(targetKey),
+        dryRun,
+        incrementallyUpdatedTargets.has(targetIdentityKey(executedAction.target)),
+      );
       alreadyPrintedActions.add(targetKey);
     }
   };
@@ -197,6 +249,7 @@ export const runCommand: ICommand<IRunArgs> = {
         includeDependencies: argv.includeDeps,
         includeDependents: argv.includeDependents,
         tags: argv.tags,
+        filter: argv.filter,
         timeoutMillis: argv.executionTimeout || undefined,
         jitTimeoutMillis: argv.jitTimeout || undefined,
       },
@@ -305,7 +358,15 @@ export const runCommand: ICommand<IRunArgs> = {
     // The first Ctrl+C cancels the run gracefully; a second one exits immediately.
     setSignalHandler("SIGINT", () => runner.cancel());
 
-    const printExecutedGraph = createExecutedGraphPrinter(actionsByTarget, argv.dryRun);
+    const incrementallyUpdatedTargets = getIncrementallyUpdatedTargets(
+      executionGraph,
+      compiledGraph.tables,
+    );
+    const printExecutedGraph = createExecutedGraphPrinter(
+      actionsByTarget,
+      argv.dryRun,
+      incrementallyUpdatedTargets,
+    );
 
     if (!argv.json) {
       runner.onChange(printExecutedGraph);

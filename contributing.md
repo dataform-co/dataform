@@ -70,6 +70,8 @@ Integration tests run against BigQuery using [Application Default Credentials (A
    - `roles/bigquery.jobUser` (BigQuery Job User)
    - `roles/bigquery.dataEditor` (BigQuery Data Editor)
 
+   Additionally, the Lakehouse E2E suite (`//cli:index_lakehouse_e2e_test`) requires a pre-existing BigLake Iceberg `lakehouse` catalog and namespace in your project (`df_integration_test_catalog` / `df_integration_test_ns` by default, in your test location) with permissions to create, alter, and drop tables in that namespace (for example `roles/biglake.admin` and `roles/storage.objectAdmin` on the catalog's bucket). To point the test at a custom catalog, namespace, or location on your own project, set `INTEGRATION_TEST_LAKEHOUSE_CATALOG`, `INTEGRATION_TEST_LAKEHOUSE_NAMESPACE`, and/or `INTEGRATION_TEST_LAKEHOUSE_LOCATION` in your environment when running with `--config=integration`.
+
 3. **Configure the target GCP project (optional for `dataform-open-source` members):**
 
    By default, the committed `test_credentials/bigquery.default.json` points to `"projectId": "dataform-open-source"` and `"location": "US"`, and sets `"impersonateServiceAccount"` to the test service account.
@@ -181,6 +183,23 @@ Once this file is provided, you can also run the canary test itself on your own 
 ./scripts/run_canary_test
 ```
 
+### Negative canary test
+
+Another script, running on each PR that touches relevant paths as well as periodically on `main`, checks that the canary test fails as expected when provided with a faulty Core bundle. The purpose is to guard against potential false negatives introduced by changes to the tests or the Cloud backend.
+
+The script reuses `./scripts/run_canary_test`, and thus requires the same configuration to run locally.
+
+To run the negative test, provide the path to a test case directory containing the Core bundle (`package.tar.gz`) and one of:
+
+- `expected_error.json`, with the expected compilation error, or
+- `version.txt`, with the expected Core version, if the bundle is expected to compile but return unexpected output.
+
+The existing test cases are described in [`tools/canary/negative/README.md`](tools/canary/negative/README.md). Example:
+
+```bash
+./scripts/run_negative_canary_test tools/canary/negative/failed_import
+```
+
 ### Building
 
 Building the CLI will build most of the required components.
@@ -206,7 +225,7 @@ prefixing them with `//:node_modules/...`.
 
 ### Update Transitive NPM Dependencies
 
-With pnpm, Dependabot can only update direct dependencies (the ones listed in `package.json`). A vulnerable transitive dependency is fixed by adding or updating an entry in `pnpm.overrides` in `package.json` and regenerating the lockfile:
+With pnpm, Dependabot can only update direct dependencies (the ones listed in `package.json`). A vulnerable transitive dependency is fixed by adding or updating an entry in `overrides` in `pnpm-workspace.yaml` and regenerating the lockfile:
 
 ```bash
 $ bazel run -- @pnpm --dir "$PWD" install --lockfile-only
@@ -220,22 +239,24 @@ Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 - **Security updates:** Dependabot updates vulnerable direct dependencies, and the Security updates workflow fixes vulnerable transitive ones (`deps/security-updates`).
 - **Version updates:** every night Dependabot checks for new minor and patch versions of all direct npm dependencies and Bazel modules (`MODULE.bazel`), and every week for new versions of the GitHub Actions used by the workflows, including major ones (a new major of an action usually only moves it to a newer Node.js runtime, and GitHub retires the old runtimes). They're grouped into a few PRs (npm `dependencies`, npm `devDependencies`, Bazel modules, GitHub Actions), and each group PR is kept updated to the newest versions. npm versions are proposed 21 days after their release, when they're usually available in the registry used by CI.
-- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates the Node.js and pnpm versions in `MODULE.bazel` and `package.json` within their current major version, and opens or updates a PR from `deps/toolchain-updates`.
-- **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand.
+- **Toolchain updates:** every night the Toolchain updates workflow (`scripts/update_toolchain_versions`) updates Bazel (`.bazelversion` and the `gcr.io/bazel-public/bazel` image of the Cloud Build steps, together), Node.js (`MODULE.bazel`) and pnpm (`packageManager` in `package.json`) within their current major version, and opens or updates a PR from `deps/toolchain-updates` (labels `dependencies` and `toolchain`).
+- **Majors** (except for GitHub Actions) aren't proposed automatically; they're updated by hand. Every Monday the Major updates report workflow (`scripts/report_major_updates`) lists the newer majors of the toolchain (Bazel, Node.js, pnpm, with end-of-life dates), Bazel modules and direct npm dependencies in the "Major updates available" issue (label `major-updates`), to plan the upgrades. To see the report locally, run `./scripts/report_major_updates`.
 
 `pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.
 
-To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
+To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the checks have already finished when you approve, the workflow merges the PR right away, but only if no check failed: a `neutral` result passes (the `CodeQL` check is sometimes `neutral` with "configurations not found" on Dependabot PRs, which means the analyses didn't run on that commit, not that anything was found), while a failed check that isn't required leaves the PR unmerged with a warning in the workflow run. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
+
+To bring a Dependabot PR (`dependabot/*` branches) up to date with `main`, comment `@dependabot rebase` instead of clicking **Update branch**. "Update branch" adds a merge commit made by you, and Dependabot then treats the branch as edited by someone else: it stops rebasing the PR and moving it to newer versions. If that already happened, comment `@dependabot recreate` (it drops any commits that were added to the branch). Dependabot confirms a command with a thumbs-up reaction on the comment within a few seconds. Sometimes it doesn't pick a command up (there's no reaction): try again later, or wait for its nightly run, which also rebases its PRs. The Dependency PR auto-merge workflow keeps a note about this at the top of each Dependabot PR (`scripts/dependabot_pr_note`). The PRs from `deps/security-updates` and `deps/toolchain-updates` are opened by our own workflows, so "Update branch" is fine there.
 
 ### Automated Version Bumps
 
-Merging a change of `DF_VERSION` in `version.bzl` to `main` publishes the npm packages. Every week a scheduled Cloud Build trigger runs `cloudbuild-version.yaml` (`scripts/create_version_bump_pr`), which opens a PR titled `chore: bump DF_VERSION from X to Y (automated)` from the branch `npm_version_<version>` that increases the patch version:
+Merging a change of `DF_VERSION` in `version.bzl` to `main` publishes the npm packages. Every week a scheduled Cloud Build trigger runs `cloudbuild-version.yaml` (`scripts/create_version_bump_pr`), which opens a PR titled `chore: bump DF_VERSION from X to Y (automated)` from the branch `npm_version_<version>` that increases the patch version (or bumps the minor version and resets patch to `0` when unreleased commits include a Conventional Commits breaking change):
 
 - If `main` has no commits since the last change of `version.bzl`, there is nothing to release and no PR is opened.
 - If an automated bump PR for the next version is already open, it is kept and its branch is brought up to date with `main`. If it changes anything other than `version.bzl`, the job disables auto-merge on it and leaves it alone.
-- Automated bump PRs for any other version (for example after a manual version bump was merged) are closed and their branches are deleted.
+- Automated bump PRs for any other version (for example after a manual version bump was merged or a breaking commit landed on `main`) are closed and their branches are deleted.
 
-To release, check that the PR only changes the version in `version.bzl` and approve it. Auto-merge is normally already enabled (the job logs a warning if it couldn't enable it), so GitHub merges the PR once the required checks pass and its branch is up to date with `main`. If `main` moves ahead before that, update the branch or wait for the next run of the job. To release at any other time, or to bump the minor or major version, open a version bump PR by hand.
+To release, check that the PR only changes the version in `version.bzl` and approve it. Auto-merge is normally already enabled (the job logs a warning if it couldn't enable it), so GitHub merges the PR once the required checks pass and its branch is up to date with `main`. If `main` moves ahead before that, update the branch or wait for the next run of the job. To release at any other time, or to bump the minor or major version manually, open a version bump PR by hand.
 
 To hold a release, don't approve the PR. Turning auto-merge off or closing the PR doesn't hold it: the next run enables auto-merge again or opens a new PR. Don't push other changes to an `npm_version_<version>` branch, since the job resets such a branch when no open PR uses it.
 
@@ -247,7 +268,7 @@ The Dataform CLI is supported on Windows 10 and 11 in both **Command Prompt (`cm
 
 ### Prerequisites & Setup
 
-- **Node.js**: Node 22.12+ LTS is required.
+- **Node.js**: Node.js 24.15+ LTS is required.
 - **Git line endings**: This repository includes a `.gitattributes` file (`* text=auto eol=lf`) that enforces LF line endings automatically without changing your global Git configuration. For user Dataform projects checked out with CRLF (`core.autocrlf=true`), `dataform format` and `dataform format --check` are CRLF-aware and normalize line endings before comparing.
 - **Symlinks & Long Paths**: If using Bazel or deep `node_modules` hierarchies on Windows, enable [Windows Developer Mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development) or enable `core.longpaths` for this repository:
   ```bash
@@ -292,9 +313,10 @@ the `dataform.cmd` launcher), which also works on Linux and macOS.
 
 ### Windows CI on GitHub Actions
 
-All pull requests run the `CLI smoke tests (Windows, Node 22.12.0)` and
-`CLI smoke tests (Windows, Node 24)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
-as well as `CLI unsupported Node check (Linux, Node 20.18.3)` on `ubuntu-latest`.
+All pull requests run the `CLI smoke tests (Windows, Node 24.15.0)`,
+`CLI smoke tests (Windows, Node 24)`, and
+`CLI smoke tests (Windows, Node 26)` jobs on `windows-latest` via `.github/workflows/test.yaml`,
+as well as `CLI unsupported Node check (Linux, Node 22)` on `ubuntu-latest`.
 Each installs the CLI tarball built by the Linux job and runs the smoke tests under both PowerShell
 and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
 

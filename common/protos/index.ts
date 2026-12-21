@@ -257,6 +257,18 @@ export function encode64<IProto, Proto>(
   return toBase64(protoType.encode(protoType.create(value)).finish());
 }
 
+/**
+ * Returns the given bytes as a standalone Uint8Array: one that spans its whole backing
+ * ArrayBuffer. protobufjs writers can return a view into a shared buffer pool, so callers that
+ * read the backing ArrayBuffer directly (for example native embedders) would otherwise see bytes
+ * that don't belong to the message. Copies only when needed.
+ */
+export function toStandaloneUint8Array(bytes: Uint8Array): Uint8Array {
+  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes
+    : new Uint8Array(bytes);
+}
+
 export function decode64<Proto>(protoType: IProtoClass<any, Proto>, encodedValue?: string): Proto {
   if (!encodedValue) {
     return protoType.create();

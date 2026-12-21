@@ -6,7 +6,7 @@ export interface IQueryExecutor {
 }
 
 const UNIQUE_SUFFIX_BYTES = 4;
-const UNIQUE_SUFFIX_PATTERN = `[0-9a-f]{${UNIQUE_SUFFIX_BYTES * 2}}`;
+export const UNIQUE_SUFFIX_PATTERN = `[0-9a-f]{${UNIQUE_SUFFIX_BYTES * 2}}`;
 const DATASET_PREFIX_REGEX = /^[A-Za-z0-9_]+$/;
 
 const DEFAULT_STALE_DATASET_MIN_AGE_HOURS = 6;

@@ -7,6 +7,16 @@ import { suite, test } from "df/testing";
 
 suite("@dataform/sqlx", () => {
   suite("formatter", () => {
+    test("formats JavaScript consistently", () => {
+      const input = "function foo(){return 1;}";
+      const expected = "function foo() {\n  return 1;\n}\n";
+
+      const formatted = format(input, "js");
+
+      expect(formatted).equal(expected);
+      expect(format(formatted, "js")).equal(formatted);
+    });
+
     test("correctly formats a simple SQLX file", async () => {
       const filePath = path.join(process.env.TEST_TMPDIR, "simple.sqlx");
       const fileContents = `config { type: "view",
@@ -286,6 +296,146 @@ post_operations {
     """1""" AS inner_sql
 }
 `);
+    });
+
+    test("preserves backtick-quoted identifiers containing comment syntax and escapes", async () => {
+      const filePath = path.join(process.env.TEST_TMPDIR, "backtick_identifiers.sqlx");
+      const fileContents = `config {
+  type: "table",
+}
+
+SELECT
+  source_data_json.timestamp,
+  source_data_json.\`TEMPERATURE--BODY\`,
+  source_data_json.\`ENERGY_ACTIVE_IMPORT_REGISTER--BODY\`,
+
+   FROM
+  \`XXX.YYY.ZZZ\`
+`;
+      const expected = `config {
+  type: "table",
+}
+
+SELECT
+  source_data_json.timestamp,
+  source_data_json.\`TEMPERATURE--BODY\`,
+  source_data_json.\`ENERGY_ACTIVE_IMPORT_REGISTER--BODY\`,
+FROM
+  \`XXX.YYY.ZZZ\`
+`;
+      fs.writeFileSync(filePath, fileContents);
+      expect(await formatFile(filePath)).equal(expected);
+
+      const edgeCases = `# stray \` in hash comment
+SELECT
+  \`a/*b*/c\`,
+  \`d#e\`,
+  \`f\\\`--g\`,
+  \`h'i"j\`,
+  \`select\`,
+  \`col_$&_$$\`,
+  \`col--\${suffix}\`
+FROM
+  \`my-project.\${dataset}.my_table\`
+
+pre_operations {
+  select \`k}--m\` from t
+}
+`;
+      const expectedEdgeCases = `# stray \` in hash comment
+SELECT
+  \`a/*b*/c\`,
+  \`d#e\`,
+  \`f\\\`--g\`,
+  \`h'i"j\`,
+  \`select\`,
+  \`col_$&_$$\`,
+  \`col--\${suffix}\`
+FROM
+  \`my-project.\${dataset}.my_table\`
+
+pre_operations {
+  SELECT
+    \`k}--m\`
+  FROM
+    t
+}
+`;
+      const formatted = format(edgeCases, "sqlx");
+      expect(formatted).equal(expectedEdgeCases);
+      expect(format(formatted, "sqlx")).equal(formatted);
+    });
+  });
+
+  suite("formatter with dollar signs", () => {
+    // String.prototype.replace expands $', $`, $& and $$ in a replacement string. The formatter
+    // must insert text literally, wherever on the line these sequences appear.
+    const cases: Array<{ name: string; input: string; expected: string }> = [
+      {
+        name: "$' in a string literal before a trailing comment",
+        input: `SELECT JSON_EXTRACT(j, '$') AS root -- doc\n`,
+        expected: `SELECT\n  JSON_EXTRACT(j, '$') AS root\n  -- doc\n`,
+      },
+      {
+        name: "$' in a comment on its own line",
+        input: `SELECT\n  -- JSON_EXTRACT(x, '$')\n  a\nFROM t\n`,
+        expected: `SELECT\n  -- JSON_EXTRACT(x, '$')\n  a\nFROM\n  t\n`,
+      },
+      {
+        name: "$` in a comment",
+        input: `SELECT\n  a, -- x $\` y\n  b\nFROM t\n`,
+        expected: `SELECT\n  a,\n  -- x $\` y\n  b\nFROM\n  t\n`,
+      },
+      {
+        name: "$& in a comment",
+        input: `SELECT\n  a, -- see $& here\n  b\nFROM t\n`,
+        expected: `SELECT\n  a,\n  -- see $& here\n  b\nFROM\n  t\n`,
+      },
+      {
+        name: "$$ in a comment",
+        input: `SELECT\n  a, -- costs $$\n  b\nFROM t\n`,
+        expected: `SELECT\n  a,\n  -- costs $$\n  b\nFROM\n  t\n`,
+      },
+      {
+        name: "$$ in a string literal on the same line as a comment",
+        input: `SELECT '$$' AS a -- plain\n`,
+        expected: `SELECT\n  '$$' AS a\n  -- plain\n`,
+      },
+      {
+        name: "$$ in a placeholder on the same line as a comment",
+        input: `SELECT \${"$$"} /* plain */ AS a\n`,
+        expected: `SELECT\n  \${"$$"}\n  /* plain */\n  AS a\n`,
+      },
+      {
+        name: "$' in a multi-line placeholder",
+        input: `SELECT\n  \${[\n  "$'"].join()}\nFROM t\n`,
+        expected: `SELECT\n  \${\n    [\n      "$'"\n    ].join()\n  }\nFROM\n  t\n`,
+      },
+      {
+        name: "$ followed by a digit",
+        input: `SELECT\n  a, -- costs $5\n  b\nFROM t\n`,
+        expected: `SELECT\n  a,\n  -- costs $5\n  b\nFROM\n  t\n`,
+      },
+    ];
+
+    for (const { name, input, expected } of cases) {
+      test(name, () => {
+        const formatted = format(input, "sqlx");
+        expect(formatted).equal(expected);
+        expect(format(formatted, "sqlx")).equal(formatted);
+      });
+    }
+
+    test("writes $& followed by $$ unchanged", async () => {
+      // The text added by $& and removed by each $$ used to cancel out, so the corrupted
+      // result passed formatFile's checks and was written to the file.
+      const comment = `-- x $& ${Array(17).fill("$$").join(" ")}`;
+      const filePath = path.join(process.env.TEST_TMPDIR, "dollar_signs.sqlx");
+      fs.writeFileSync(filePath, `SELECT\n  a, ${comment}\n  b\nFROM t\n`);
+      await formatFile(filePath, { overwriteFile: true });
+      expect(fs.readFileSync(filePath, "utf8")).equal(
+        `SELECT\n  a,\n  ${comment}\n  b\nFROM\n  t\n`,
+      );
     });
   });
 

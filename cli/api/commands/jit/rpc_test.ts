@@ -89,12 +89,40 @@ suite("jit_rpc", () => {
       instance(mockClient),
       "DeleteTable",
       encodedRequest,
+      { location: "europe-west1" },
     );
 
-    verify(mockAdapter.deleteTable(anything())).once();
-    const capturedTarget = capture(mockAdapter.deleteTable).last()[0];
+    verify(mockAdapter.deleteTable(anything(), anything())).once();
+    const [capturedTarget, capturedOptions] = capture(mockAdapter.deleteTable).last();
     expect(dataform.Target.create(capturedTarget)).deep.equals(dataform.Target.create(target));
+    expect(capturedOptions).deep.equals({ bigquery: { location: "europe-west1" } });
     expect(response.length).equals(0);
+  });
+
+  test("DeleteTable RPC preserves TARGET_TYPE_LAKEHOUSE on target", async () => {
+    const mockAdapter = mock<IDbAdapter>();
+    const mockClient = mock<IDbClient>();
+
+    const target: dataform.ITarget = {
+      database: "db",
+      schema: "cat.ns",
+      name: "lh_tab",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    };
+    const request = dataform.DeleteTableRequest.create({ target });
+    const encodedRequest = dataform.DeleteTableRequest.encode(request).finish();
+
+    await handleDbRequest(
+      instance(mockAdapter),
+      instance(mockClient),
+      "DeleteTable",
+      encodedRequest,
+      { location: "us-central1" },
+    );
+
+    verify(mockAdapter.deleteTable(anything(), anything())).once();
+    const [capturedTarget] = capture(mockAdapter.deleteTable).last();
+    expect(capturedTarget.targetType).equals(dataform.TargetType.TARGET_TYPE_LAKEHOUSE);
   });
 
   test("Execute RPC handles null and empty result sets", async () => {
@@ -274,7 +302,7 @@ suite("jit_rpc", () => {
     );
 
     // Verify that the adapter method was NOT called
-    verify(mockAdapter.deleteTable(anything())).never();
+    verify(mockAdapter.deleteTable(anything(), anything())).never();
   });
 
   test("Execute RPC respects global dryRun flag", async () => {

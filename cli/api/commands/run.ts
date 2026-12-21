@@ -2,6 +2,12 @@ import EventEmitter from "events";
 
 import { buildCatalogAspects } from "df/cli/api/catalog/request_builder";
 import { JitCompileChildProcess, JitCompiler } from "df/cli/api/commands/jit/compiler";
+import {
+  DELETE_TABLE_TASK_TYPE,
+  fetchExistingTarget,
+  prepareTarget,
+  targetTypeOf,
+} from "df/cli/api/commands/target_type";
 import * as dbadapters from "df/cli/api/dbadapters";
 import {
   hasBigQueryTableMetadata,
@@ -18,11 +24,12 @@ import {
   CREATE_SCHEMA_WRAPPER_LINE_OFFSET,
   wrapWithCreateSchemaIfNotExists,
 } from "df/cli/api/utils/query_transforms";
+import { isLakehouseTarget, targetIdentityKey } from "df/cli/api/utils/targets";
 import { Timer } from "df/cli/api/utils/timer";
 import { Flags } from "df/common/flags";
 import { retry } from "df/common/promises";
-import { deepClone, equals } from "df/common/protos";
-import { targetAsReadableString, targetStringifier } from "df/core/targets";
+import { deepClone } from "df/common/protos";
+import { targetAsReadableString } from "df/core/targets";
 import { version } from "df/core/version";
 import { dataform } from "df/protos/ts";
 
@@ -159,6 +166,12 @@ function skippedTaskResults(
   );
 }
 
+interface IDryRunValidation {
+  query: string;
+  skipPrimary?: boolean;
+  lineOffset: number;
+}
+
 /** A target dataset that doesn't exist yet. */
 interface IMissingSchema {
   // Unset if the action's target has no database and there's no default database, in which case
@@ -216,7 +229,7 @@ export class Runner {
   private lastNotificationTimestampMillis = 0;
   private stopped = false;
   private cancelled = false;
-  private timeout: NodeJS.Timer;
+  private timeout: NodeJS.Timeout;
   private timedOut = false;
   private skipReason: string = "";
   private executionTask: Promise<dataform.IRunResult>;
@@ -242,27 +255,24 @@ export class Runner {
     }
     this.executionSql = new ExecutionSql(graph.projectConfig, version);
     this.allActionTargets = new Set<string>(
-      graph.actions.map((action) => targetStringifier.stringify(action.target)),
+      graph.actions.map((action) => targetIdentityKey(action.target)),
     );
     this.warehouseStateByTarget = new Map<string, dataform.ITableMetadata>();
     graph.warehouseState.tables?.forEach((tableMetadata) =>
-      this.warehouseStateByTarget.set(
-        targetStringifier.stringify(tableMetadata.target),
-        tableMetadata,
-      ),
+      this.warehouseStateByTarget.set(targetIdentityKey(tableMetadata.target), tableMetadata),
     );
     this.executedActionTargets = new Set(
       this.runResult.actions
         .filter((action) => action.status !== dataform.ActionResult.ExecutionStatus.RUNNING)
-        .map((action) => targetStringifier.stringify(action.target)),
+        .map((action) => targetIdentityKey(action.target)),
     );
     this.successfullyExecutedActionTargets = new Set<string>(
       this.runResult.actions
         .filter(isSuccessfulAction)
-        .map((action) => targetStringifier.stringify(action.target)),
+        .map((action) => targetIdentityKey(action.target)),
     );
     this.pendingActions = graph.actions.filter(
-      (action) => !this.executedActionTargets.has(targetStringifier.stringify(action.target)),
+      (action) => !this.executedActionTargets.has(targetIdentityKey(action.target)),
     );
     this.eEmitter = new EventEmitter();
     // There could feasibly be thousands of listeners to this, 0 makes the limit infinite.
@@ -406,25 +416,22 @@ export class Runner {
   }
 
   /**
-   * Returns the target datasets of pending actions that don't exist yet, keyed by `schemaKey()`.
+   * Returns the datasets required by pending actions that don't exist yet, keyed by `schemaKey()`.
    */
   private async findMissingSchemas(): Promise<Map<string, IMissingSchema>> {
     // Work out all the schemas we are going to need.
     const databaseSchemas = new Map<string | undefined, Set<string>>();
     this.pendingActions
-      .filter(
-        (action) =>
-          (action.tasks?.length > 0 || !!action.jitCode) &&
-          !!action.target &&
-          !!action.target.schema &&
-          writesToTarget(action),
-      )
-      .forEach(({ target }) => {
-        const trueDatabase = this.targetDatabase(target!);
-        if (!databaseSchemas.has(trueDatabase)) {
-          databaseSchemas.set(trueDatabase, new Set<string>());
+      .filter((action) => action.tasks?.length > 0 || !!action.jitCode)
+      .forEach((action) => {
+        const dataset = this.actionDatasetToCreate(action);
+        if (!dataset) {
+          return;
         }
-        databaseSchemas.get(trueDatabase).add(target.schema);
+        if (!databaseSchemas.has(dataset.database)) {
+          databaseSchemas.set(dataset.database, new Set<string>());
+        }
+        databaseSchemas.get(dataset.database).add(dataset.schema);
       });
 
     // Find all nonexistent schemas.
@@ -442,14 +449,37 @@ export class Runner {
     return missingSchemas;
   }
 
+  /**
+   * Returns the BigQuery dataset that must exist before `action` runs, or null if none is needed.
+   * Standard actions need their own target dataset; incremental Lakehouse actions with
+   * `onSchemaChange` (`FAIL`, `EXTEND`, or `SYNCHRONIZE`) may write a temporary schema-inspection
+   * table to the project's `defaultDataset` (with suffixes). Other Lakehouse actions write only to
+   * `catalog.namespace`, which cannot be created via CREATE SCHEMA; it must exist before the run.
+   */
+  private actionDatasetToCreate(action: dataform.IExecutionAction): IMissingSchema | null {
+    if (!action.target?.schema || !writesToTarget(action)) {
+      return null;
+    }
+    if (isLakehouseTarget(action.target)) {
+      const onSchemaChange = action.onSchemaChange ?? dataform.OnSchemaChange.IGNORE;
+      return action.tableType === "incremental" && onSchemaChange !== dataform.OnSchemaChange.IGNORE
+        ? this.executionSql.lakehouseScratchDataset()
+        : null;
+    }
+    return {
+      database: this.targetDatabase(action.target),
+      schema: action.target.schema,
+    };
+  }
+
   private targetDatabase(target: dataform.ITarget): string | undefined {
     // Either may be unset (e.g. no defaultProject in workflow_settings.yaml, or older versions of
     // dataform), in which case BigQuery uses the project of the credentials.
     return target.database || this.graph.projectConfig?.defaultDatabase || undefined;
   }
 
-  private schemaKey(target: dataform.ITarget): string {
-    return `${this.targetDatabase(target)}.${target.schema}`;
+  private schemaKey(schema: IMissingSchema): string {
+    return `${schema.database}.${schema.schema}`;
   }
 
   private async executeAllActionsReadyForExecution() {
@@ -482,8 +512,8 @@ export class Runner {
         // have executed successfully.
         pendingAction.dependencyTargets.every(
           (dependency) =>
-            !this.allActionTargets.has(targetStringifier.stringify(dependency)) ||
-            this.successfullyExecutedActionTargets.has(targetStringifier.stringify(dependency)),
+            !this.allActionTargets.has(targetIdentityKey(dependency)) ||
+            this.successfullyExecutedActionTargets.has(targetIdentityKey(dependency)),
         )
       ) {
         executableActions.push(pendingAction);
@@ -492,8 +522,8 @@ export class Runner {
         // exist in the graph, or have completed execution.
         pendingAction.dependencyTargets.every(
           (dependency) =>
-            !this.allActionTargets.has(targetStringifier.stringify(dependency)) ||
-            this.executedActionTargets.has(targetStringifier.stringify(dependency)),
+            !this.allActionTargets.has(targetIdentityKey(dependency)) ||
+            this.executedActionTargets.has(targetIdentityKey(dependency)),
         )
       ) {
         skippableActions.push(pendingAction);
@@ -514,7 +544,7 @@ export class Runner {
           });
           // A skipped action has completed too, so that the actions depending on it are skipped
           // in turn rather than left pending forever.
-          this.executedActionTargets.add(targetStringifier.stringify(skippableAction.target));
+          this.executedActionTargets.add(targetIdentityKey(skippableAction.target));
         });
         if (skippableActions.length > 0) {
           this.notifyListeners();
@@ -524,11 +554,9 @@ export class Runner {
       Promise.all(
         executableActions.map(async (executableAction) => {
           const actionResult = await this.executeAction(executableAction);
-          this.executedActionTargets.add(targetStringifier.stringify(executableAction.target));
+          this.executedActionTargets.add(targetIdentityKey(executableAction.target));
           if (isSuccessfulAction(actionResult)) {
-            this.successfullyExecutedActionTargets.add(
-              targetStringifier.stringify(executableAction.target),
-            );
+            this.successfullyExecutedActionTargets.add(targetIdentityKey(executableAction.target));
           }
           await this.executeAllActionsReadyForExecution();
         }),
@@ -563,8 +591,9 @@ export class Runner {
       return actionResult;
     }
 
-    const resumedActionResult = this.runResult.actions.find((existingActionResult) =>
-      equals(dataform.Target, existingActionResult.target, action.target),
+    const actionKey = targetIdentityKey(action.target);
+    const resumedActionResult = this.runResult.actions.find(
+      (existingActionResult) => targetIdentityKey(existingActionResult.target) === actionKey,
     );
     if (resumedActionResult) {
       actionResult = resumedActionResult;
@@ -579,9 +608,10 @@ export class Runner {
     }
     this.notifyListeners();
 
+    let jitResponse: dataform.IJitCompilationResponse | undefined;
     if (action.jitCode) {
       try {
-        await this.compileJitAction(action, this.dbadapter);
+        jitResponse = await this.compileJitAction(action, this.dbadapter);
       } catch (e) {
         actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
         actionResult.tasks.push({
@@ -597,9 +627,96 @@ export class Runner {
       }
     }
 
+    if (this.stopped) {
+      return actionResult;
+    }
+
     try {
-      // Start running tasks from the last executed task (if any), onwards.
-      for (const task of action.tasks.slice(actionResult.tasks.length)) {
+      let existingFromJit: dataform.ITableMetadata | null | undefined;
+      let ready = true;
+      let dryRunTypeConflict = false;
+
+      if (jitResponse) {
+        if (this.cancelled) {
+          actionResult.status = dataform.ActionResult.ExecutionStatus.CANCELLED;
+          actionResult.tasks.push({
+            status: dataform.TaskResult.ExecutionStatus.SKIPPED,
+            errorMessage: this.skipReason || "Task skipped after cancellation",
+          });
+          ready = false;
+        } else {
+          if (targetTypeOf(action) !== undefined) {
+            const lookup = await fetchExistingTarget({
+              target: action.target,
+              dbadapter: this.dbadapter,
+              actionResult,
+              isCancelled: () => this.cancelled,
+            });
+            if (lookup.status !== "ok") {
+              actionResult.status =
+                lookup.status === "cancelled"
+                  ? dataform.ActionResult.ExecutionStatus.CANCELLED
+                  : dataform.ActionResult.ExecutionStatus.FAILED;
+              ready = false;
+            } else {
+              existingFromJit = lookup.existing;
+            }
+          }
+          if (this.stopped) {
+            return actionResult;
+          }
+          if (ready) {
+            try {
+              action.tasks = this.createTasksFromJitResponse(action, jitResponse, existingFromJit);
+              const query = actionDryRunValidationQuery(
+                jitResponse.table || jitResponse.incrementalTable?.regular || jitResponse.assertion,
+              );
+              if (query) {
+                this.jitDryRunValidationQueries.set(dryRunValidationQueryKey(action.target), query);
+              }
+            } catch (e) {
+              // Building the tasks is still part of JiT compilation, as it was inside
+              // compileJitAction(): keep the same error wording.
+              actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
+              actionResult.tasks.push({
+                status: dataform.TaskResult.ExecutionStatus.FAILED,
+                errorMessage: `JiT compilation error: ${e?.message || String(e)}`,
+              });
+              ready = false;
+            }
+          }
+        }
+      }
+
+      if (ready) {
+        const prepareResult = await prepareTarget({
+          action,
+          actionResult,
+          dbadapter: this.dbadapter,
+          bigqueryOptions: this.getBigQueryExecutionOptions(action),
+          dryRun: this.executionOptions.bigquery?.dryRun,
+          plannedType: this.plannedTypeIfSqlDependsOnIt(action),
+          existingMetadata: existingFromJit,
+          isStopped: () => this.stopped,
+          isCancelled: () => this.cancelled,
+          notifyListeners: () => this.notifyListeners(),
+        });
+        if (prepareResult.status === "failed") {
+          actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
+          ready = false;
+        } else if (prepareResult.status === "cancelled") {
+          actionResult.status = dataform.ActionResult.ExecutionStatus.CANCELLED;
+          ready = false;
+        } else {
+          dryRunTypeConflict = prepareResult.dryRunTypeConflict;
+        }
+      }
+      // Results of API steps (e.g. delete_table) have no counterpart in action.tasks.
+      const sqlTasksDone = actionResult.tasks.filter(
+        (taskResult) => taskResult.type !== DELETE_TABLE_TASK_TYPE,
+      ).length;
+      // Start running tasks from the last executed SQL task (if any), onwards.
+      for (const task of ready ? action.tasks.slice(sqlTasksDone) : []) {
         if (
           actionResult.status === dataform.ActionResult.ExecutionStatus.RUNNING &&
           !this.stopped &&
@@ -622,6 +739,7 @@ export class Runner {
             action,
             task,
             actionResult,
+            dryRunTypeConflict,
           );
           if (taskStatus === dataform.TaskResult.ExecutionStatus.FAILED) {
             actionResult.status = dataform.ActionResult.ExecutionStatus.FAILED;
@@ -666,7 +784,9 @@ export class Runner {
       action.type === "table"
     ) {
       try {
-        await this.dbadapter.setMetadata(action);
+        await this.dbadapter.setMetadata(action, {
+          bigquery: this.getBigQueryExecutionOptions(action),
+        });
       } catch (e) {
         // TODO: Setting the metadata is not a task itself, so we have nowhere to surface this error cleanly.
         // For now, we can attach the error to the last task in the action so it gets
@@ -681,7 +801,7 @@ export class Runner {
       }
     }
 
-    this.warehouseStateByTarget.delete(targetStringifier.stringify(action.target));
+    this.warehouseStateByTarget.delete(targetIdentityKey(action.target));
 
     if (actionResult.status === dataform.ActionResult.ExecutionStatus.RUNNING) {
       actionResult.status = dataform.ActionResult.ExecutionStatus.SUCCESSFUL;
@@ -695,6 +815,24 @@ export class Runner {
     return actionResult;
   }
 
+  private plannedTypeIfSqlDependsOnIt(
+    action: dataform.IExecutionAction,
+  ): dataform.TableMetadata.Type | undefined {
+    // Only AoT incremental actions choose different SQL (DML vs CREATE OR REPLACE) based on
+    // whether a TABLE existed when build() ran.
+    if (action.type !== "table" || action.tableType !== "incremental" || action.jitCode) {
+      return undefined;
+    }
+    // When both fullRefresh and overrideProtected are enabled, ExecutionSql unconditionally emits
+    // CREATE OR REPLACE TABLE regardless of prior warehouse state or `protected`.
+    // When only fullRefresh is set (without overrideProtected), stay conservative because
+    // ExecutionAction does not carry `protected`, so a protected table may still have DML SQL.
+    if (this.graph.runConfig?.fullRefresh && this.graph.runConfig?.overrideProtected) {
+      return undefined;
+    }
+    return this.warehouseStateByTarget.get(targetIdentityKey(action.target))?.type;
+  }
+
   /**
    * Returns the target dataset to create in the same job as the given task, or null if there's
    * none. Every task in an action is checked.
@@ -703,7 +841,8 @@ export class Runner {
     action: dataform.IExecutionAction,
     task: dataform.IExecutionTask,
   ): IMissingSchema | null {
-    if (!action.target?.schema || !writesToTarget(action)) {
+    const dataset = this.actionDatasetToCreate(action);
+    if (!dataset) {
       return null;
     }
     // Assertion tasks must stay single statements: their result is read from the job's rows,
@@ -711,7 +850,7 @@ export class Runner {
     if (task.type === "assertion") {
       return null;
     }
-    return this.missingSchemas.get(this.schemaKey(action.target)) || null;
+    return this.missingSchemas.get(this.schemaKey(dataset)) || null;
   }
 
   /**
@@ -723,10 +862,11 @@ export class Runner {
     action: dataform.IExecutionAction,
     task: dataform.IExecutionTask,
   ): Promise<void> | undefined {
-    if (!this.missingSchemaToCreate(action, task)) {
+    const missingSchema = this.missingSchemaToCreate(action, task);
+    if (!missingSchema) {
       return undefined;
     }
-    return this.schemaCreations.get(this.schemaKey(action.target));
+    return this.schemaCreations.get(this.schemaKey(missingSchema));
   }
 
   /**
@@ -739,11 +879,22 @@ export class Runner {
     action: dataform.IExecutionAction,
     task: dataform.IExecutionTask,
     actionResult: dataform.IActionResult,
+    dryRunTypeConflict = false,
   ): Promise<dataform.TaskResult.ExecutionStatus> {
     const options = { bigquery: this.getBigQueryExecutionOptions(action) };
     const missingSchema = this.missingSchemaToCreate(action, task);
     if (!missingSchema) {
-      return this.executeTask(this.dbadapter, task, actionResult, options);
+      const validationQuery = dryRunTypeConflict
+        ? this.dryRunValidationQueryFor(action)
+        : undefined;
+      return this.executeTask(
+        this.dbadapter,
+        task,
+        actionResult,
+        options,
+        undefined,
+        validationQuery ? { query: validationQuery, skipPrimary: true, lineOffset: 0 } : undefined,
+      );
     }
     const statement = wrapWithCreateSchemaIfNotExists(
       missingSchema.database,
@@ -753,19 +904,26 @@ export class Runner {
     // Dry runs don't create the dataset, so there's no rate limit to protect, and nothing to wait
     // for: every task writing to the dataset is wrapped.
     if (this.executionOptions.bigquery?.dryRun) {
+      const validationQuery = this.dryRunValidationQueryFor(action);
       return this.executeTask(
         this.dbadapter,
         task,
         actionResult,
         options,
         statement,
-        this.dryRunValidationQueryFor(action),
+        validationQuery
+          ? {
+              query: validationQuery,
+              skipPrimary: dryRunTypeConflict,
+              lineOffset: CREATE_SCHEMA_WRAPPER_LINE_OFFSET,
+            }
+          : undefined,
       );
     }
 
     // Registered without awaiting anything since `schemaCreationToWaitFor()` returned nothing, so
     // no other task can become the creator in between.
-    const key = this.schemaKey(action.target);
+    const key = this.schemaKey(missingSchema);
     let release: () => void;
     this.schemaCreations.set(key, new Promise<void>((resolve) => (release = resolve)));
     try {
@@ -792,9 +950,11 @@ export class Runner {
    * Executes the given task. If set, `statementOverride` is executed instead of the task's
    * statement, and reported as its compiled SQL, so that error positions refer to what is shown.
    *
-   * If `dryRunValidationQuery` is also set (in dry runs, for tasks wrapped in a script creating a
-   * missing dataset, which BigQuery only syntax-checks), it is dry-run right after to fully check
-   * the action's SELECT query within the same task timing, metadata, and status update.
+   * If `dryRunValidation` is also set (in dry runs, either for tasks wrapped in a script creating a
+   * missing dataset or when `dryRunValidation.skipPrimary` is true because a conflicting target
+   * type was intentionally not deleted), `dryRunValidation.query` is dry-run to validate the
+   * action's SELECT query within the same task timing, metadata, and status update while keeping
+   * `compiledSql` set to the action's real DDL statement.
    */
   private async executeTask(
     client: dbadapters.IDbClient,
@@ -802,7 +962,7 @@ export class Runner {
     parentAction: dataform.IActionResult,
     options: { bigquery?: dataform.IBigQueryOptions & IBigQueryExecutionOptions },
     statementOverride?: string,
-    dryRunValidationQuery?: string,
+    dryRunValidation?: IDryRunValidation,
   ): Promise<dataform.TaskResult.ExecutionStatus> {
     const timer = Timer.start();
     const taskResult: dataform.ITaskResult = {
@@ -820,21 +980,27 @@ export class Runner {
     } else {
       let errorFromValidationQuery = false;
       try {
-        // Retry this function a given number of times, configurable by user
-        const { rows, metadata } = await retry(
-          () =>
-            client.execute(statementOverride ?? task.statement, {
-              onCancel: (handleCancel) => this.eEmitter.on(CANCEL_EVENT, handleCancel),
-              rowLimit: 1,
-              bigquery: options.bigquery,
-            }),
-          task.type === "operation" ? 1 : options.bigquery.actionRetryLimit + 1 || 1,
-        );
-        if (dryRunValidationQuery) {
+        let rows: any[] = [];
+        let metadata: dataform.IExecutionMetadata | undefined;
+        if (!dryRunValidation?.skipPrimary) {
+          // Retry this function a given number of times, configurable by user
+          const primaryResult = await retry(
+            () =>
+              client.execute(statementOverride ?? task.statement, {
+                onCancel: (handleCancel) => this.eEmitter.on(CANCEL_EVENT, handleCancel),
+                rowLimit: 1,
+                bigquery: options.bigquery,
+              }),
+            task.type === "operation" ? 1 : options.bigquery.actionRetryLimit + 1 || 1,
+          );
+          rows = primaryResult.rows;
+          metadata = primaryResult.metadata;
+        }
+        if (dryRunValidation) {
           errorFromValidationQuery = true;
           const validationResult = await retry(
             () =>
-              client.execute(dryRunValidationQuery, {
+              client.execute(dryRunValidation.query, {
                 onCancel: (handleCancel) => this.eEmitter.on(CANCEL_EVENT, handleCancel),
                 rowLimit: 1,
                 bigquery: options.bigquery,
@@ -858,17 +1024,19 @@ export class Runner {
         taskResult.status = this.cancelled
           ? dataform.TaskResult.ExecutionStatus.CANCELLED
           : dataform.TaskResult.ExecutionStatus.FAILED;
-        // The validation query has the same lines as the task's statement, shifted by the lines
-        // the wrapper adds, except for the `create or replace … as ` prefix before the start of
+        // The validation query has the same lines as the task's statement, shifted by
+        // `dryRunValidation.lineOffset` (0 when unwrapped, or the wrapper line offset when wrapped
+        // in `create schema`), except for the `create or replace … as ` prefix before the start of
         // the query. Map positions in its error to the compiled SQL shown.
-        const message = errorFromValidationQuery
-          ? mapErrorPositions(
-              e.message,
-              dryRunValidationQuery,
-              statementOverride ?? task.statement,
-              CREATE_SCHEMA_WRAPPER_LINE_OFFSET,
-            )
-          : e.message;
+        const message =
+          errorFromValidationQuery && dryRunValidation
+            ? mapErrorPositions(
+                e.message,
+                dryRunValidation.query,
+                statementOverride ?? task.statement,
+                dryRunValidation.lineOffset,
+              )
+            : e.message;
         taskResult.errorMessage = `${this.graph.projectConfig?.warehouse} error: ${message}`;
         if (e.metadata?.bigquery?.jobId) {
           taskResult.metadata = {
@@ -884,7 +1052,10 @@ export class Runner {
     return taskResult.status;
   }
 
-  private async compileJitAction(action: dataform.IExecutionAction, client: dbadapters.IDbClient) {
+  private async compileJitAction(
+    action: dataform.IExecutionAction,
+    client: dbadapters.IDbClient,
+  ): Promise<dataform.IJitCompilationResponse> {
     let compilationTargetType =
       dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_UNSPECIFIED;
     if (action.type === "table") {
@@ -910,7 +1081,7 @@ export class Runner {
 
     let cancelHandler: ((...args: any[]) => void) | undefined;
     try {
-      const jitResponse = await this.executionOptions.jitCompiler({
+      return await this.executionOptions.jitCompiler({
         request: jitRequest,
         projectDir: this.executionOptions.projectDir,
         dbadapter: this.dbadapter,
@@ -923,13 +1094,6 @@ export class Runner {
         },
         expectedCoreVersion: this.executionOptions.expectedCoreVersion,
       });
-      action.tasks = this.createTasksFromJitResponse(action, jitResponse);
-      const query = actionDryRunValidationQuery(
-        jitResponse.table || jitResponse.incrementalTable?.regular || jitResponse.assertion,
-      );
-      if (query) {
-        this.jitDryRunValidationQueries.set(dryRunValidationQueryKey(action.target), query);
-      }
     } finally {
       if (cancelHandler) {
         this.eEmitter.removeListener(CANCEL_EVENT, cancelHandler);
@@ -940,6 +1104,7 @@ export class Runner {
   private createTasksFromJitResponse(
     action: dataform.IExecutionAction,
     jitResponse: dataform.IJitCompilationResponse,
+    existingMetadata?: dataform.ITableMetadata | null,
   ): dataform.IExecutionTask[] {
     if (jitResponse.table) {
       const table = dataform.Table.create({
@@ -950,7 +1115,7 @@ export class Runner {
       return this.executionSql.createTableTasks(
         table,
         this.graph.runConfig,
-        this.warehouseStateByTarget.get(targetStringifier.stringify(action.target)),
+        existingMetadata ?? undefined,
       );
     } else if (jitResponse.operation) {
       const operation = dataform.Operation.create({
@@ -976,7 +1141,7 @@ export class Runner {
       return this.executionSql.createTableTasks(
         table,
         this.graph.runConfig,
-        this.warehouseStateByTarget.get(targetStringifier.stringify(action.target)),
+        existingMetadata ?? undefined,
       );
     }
     return [];

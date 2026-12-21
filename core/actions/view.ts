@@ -69,7 +69,7 @@ export type JitViewResult = string | dataform.IJitTableResult;
  * # definitions/actions.yaml
  * actions:
  * - view:
- *   filename: name.sql
+ *     filename: name.sql
  * ```
  *
  * ```sql
@@ -81,7 +81,7 @@ export type JitViewResult = string | dataform.IJitTableResult;
  *
  * ```js
  * // definitions/file.js
- * table("name", { type: "view" }).query("SELECT column FROM someTable")
+ * publish("name", { type: "view" }).query("SELECT column FROM someTable")
  * ```
  *
  * Note: When using the Javascript API, methods in this class can be accessed by the returned value.
@@ -107,10 +107,9 @@ export class View extends ActionBuilder<dataform.Table> {
   /**
    * @hidden Stores the generated proto for the compiled graph.
    */
-  private proto = dataform.Table.create({
+  private proto: dataform.Table = dataform.Table.create({
     type: "view",
     enumType: dataform.TableType.VIEW,
-    disabled: false,
     tags: [],
   });
 

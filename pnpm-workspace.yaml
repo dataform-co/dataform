@@ -6,3 +6,34 @@
 # parse them.
 packages:
   - "."
+allowBuilds:
+  protobufjs: true
+  fsevents: true
+
+overrides:
+  serialize-javascript: "^7.1.3"
+  glob-parent: "^5.1.2"
+  json-bigint: "^1.0.0"
+  y18n: "^5.0.5"
+  underscore: "^1.12.1"
+  ansi-regex: "^3.0.1"
+  mdurl: "^2.0.0"
+  wrap-ansi: "7.0.0"
+  string-width: "4.1.0"
+  "@eslint-community/eslint-utils": "^4.9.1"
+  brace-expansion: "5.0.12"
+  linkify-it: "^5.0.2"
+  "@eslint/plugin-kit": "^0.7.2"
+  fast-uri: "^3.1.7"
+  # Pin to 11.0.10, the newest registry-available patched version; switch back to "^11.0.10" once newer versions are available.
+  "minimatch@>=7.0.0": "11.0.10"
+  "glob@<14.0.6": "^14.0.6"
+  # Temporary pins to registry-available versions; safe to remove once newer versions are available.
+  "@rollup/plugin-commonjs>@rollup/pluginutils": "5.5.1"
+  "@types/estree": "1.0.10"
+
+# typescript-eslint@8.x still declares a peer dependency on typescript <6.1.0
+# while eslint.config.js redirects its TypeScript API imports to @typescript/typescript6.
+peerDependencyRules:
+  allowedVersions:
+    "typescript": "7"

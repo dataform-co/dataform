@@ -112,5 +112,100 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(tool.plan(pr(auto_merge=True), reviews), [("disable",)])
 
 
+
+def check(name, conclusion="success", status="completed", id=1):
+    return {"name": name, "status": status, "conclusion": conclusion, "id": id}
+
+
+class BlockingChecksTest(unittest.TestCase):
+
+    def test_passing(self):
+        runs = [check("Lint"), check("CodeQL", "neutral"), check("zizmor", "skipped")]
+        self.assertEqual(tool.blocking_checks(runs, [{"context": "cla", "state": "success"}]),
+                         ([], []))
+
+    def test_failing_and_pending(self):
+        runs = [check("Windows", "failure"), check("Linux", None, "in_progress"),
+                check("Cloud Build", "action_required")]
+        statuses = [{"context": "a", "state": "error"}, {"context": "b", "state": "pending"}]
+        self.assertEqual(tool.blocking_checks(runs, statuses),
+                         (["Cloud Build", "Windows", "a"], ["Linux", "b"]))
+
+    def test_latest_run_of_each_check_counts(self):
+        # e.g. "Needs /gcbrun" first, then the build after /gcbrun.
+        runs = [check("Cloud Build", "action_required", id=1), check("Cloud Build", id=2)]
+        self.assertEqual(tool.blocking_checks(runs, []), ([], []))
+
+    def test_own_check_is_ignored(self):
+        runs = [check(tool.SELF_CHECK, "failure", id=1),
+                check(tool.SELF_CHECK, None, "in_progress", id=2)]
+        self.assertEqual(tool.blocking_checks(runs, []), ([], []))
+
+
+class EnableAutoMergeTest(unittest.TestCase):
+
+    def run_enable(self, error=None, runs=(), statuses=()):
+        calls = []
+
+        def graphql(query, **variables):
+            calls.append(("graphql", variables))
+            if error:
+                raise RuntimeError(error)
+            return {}
+
+        def api(method, path, body=None, token=None):
+            if method == "GET":
+                calls.append(("read-token", token))
+                return ({"check_runs": list(runs)} if "check-runs" in path
+                        else {"statuses": list(statuses)})
+            calls.append((method, path, body))
+
+        old = tool.graphql, tool.api
+        tool.graphql, tool.api = graphql, api
+        try:
+            tool.enable_auto_merge(pr())
+        finally:
+            tool.graphql, tool.api = old
+        return calls
+
+    MERGE = ("PUT", "/repos/%s/pulls/1/merge" % tool.REPO, {"merge_method": "squash", "sha": HEAD})
+
+    def test_enables_auto_merge(self):
+        self.assertEqual(self.run_enable(), [("graphql", {"id": "PR_1", "head": HEAD})])
+
+    def test_merges_when_clean(self):
+        calls = self.run_enable("Pull request Pull request is in clean status")
+        self.assertEqual(calls[-1], self.MERGE)
+
+    def test_merges_unstable_with_only_neutral_checks(self):
+        for state in ("unstable", "has_hooks"):
+            calls = self.run_enable("Pull request Pull request is in %s status" % state,
+                                    runs=[check("Lint"), check("CodeQL", "neutral")])
+            self.assertEqual(calls[-1], self.MERGE, state)
+
+    def test_does_not_merge_unstable_with_a_failed_check(self):
+        calls = self.run_enable("Pull request Pull request is in unstable status",
+                                runs=[check("Lint"), check("Windows", "failure")])
+        self.assertNotIn(self.MERGE, calls)
+
+    def test_does_not_merge_unstable_with_a_pending_check(self):
+        calls = self.run_enable("Pull request Pull request is in unstable status",
+                                runs=[check("Windows", None, "queued")])
+        self.assertNotIn(self.MERGE, calls)
+
+    def test_checks_are_read_with_read_token(self):
+        os.environ["READ_TOKEN"] = "read-token-value"
+        try:
+            calls = self.run_enable("Pull request Pull request is in unstable status",
+                                    runs=[check("CodeQL", "neutral")])
+        finally:
+            del os.environ["READ_TOKEN"]
+        self.assertIn(("read-token", "read-token-value"), calls)
+
+    def test_other_errors_are_raised(self):
+        with self.assertRaises(RuntimeError):
+            self.run_enable("Pull request Pull request is in blocked status")
+
+
 if __name__ == "__main__":
     unittest.main()

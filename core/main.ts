@@ -1,6 +1,7 @@
 import {
   decode64,
   encode64,
+  toStandaloneUint8Array,
   verifyObjectMatchesProto,
   VerifyProtoErrorBehaviour,
 } from "df/common/protos";
@@ -85,7 +86,9 @@ export function main(coreExecutionRequest: Uint8Array | string): Uint8Array | st
     return encode64(dataform.CoreExecutionResponse, coreExecutionResponse);
   }
 
-  return dataform.CoreExecutionResponse.encode(coreExecutionResponse).finish();
+  return toStandaloneUint8Array(
+    dataform.CoreExecutionResponse.encode(coreExecutionResponse).finish(),
+  );
 }
 
 // Every action type that accepts a `filename` in actions.yaml, paired with its
@@ -193,6 +196,8 @@ function loadActionConfigs(session: Session, filePaths: string[]) {
             new Declaration(
               session,
               dataform.ActionConfig.DeclarationConfig.create(actionConfig.declaration),
+              undefined,
+              actionConfigsPath,
             ),
           );
         } else if (actionConfig.notebook) {

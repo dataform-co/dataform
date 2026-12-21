@@ -32,7 +32,7 @@ See [TableConfig.assertions](configs.md#dataform-ActionConfig-TableConfig)
 # definitions/actions.yaml
 actions:
 - assertion:
-  filename: name.sql
+    filename: name.sql
 ```
 
 ```sql

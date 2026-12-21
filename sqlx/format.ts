@@ -1,7 +1,7 @@
+import { randomUUID } from "crypto";
 import * as fs from "fs";
 import { GoogleSqlDefinition, QueryFormatter } from "google-sql-syntax-ts";
 import * as jsBeautify from "js-beautify";
-import { typeid } from "typeid-js";
 import { promisify } from "util";
 
 import { ErrorWithCause } from "df/common/errors/errors";
@@ -70,7 +70,7 @@ function formatSqlx(node: SyntaxTreeNode, indent = "") {
   // Second, format all the SQLX statements, replacing any placeholders with their formatted form.
   const formattedSqlxStatements = sqlxStatements.map((sqlxStatement) => {
     const placeholders: {
-      [placeholderId: string]: SyntaxTreeNode | string;
+      [placeholderId: string]: SyntaxTreeNode;
     } = {};
     const unformattedPlaceholderSql = stripUnformattableText(sqlxStatement, placeholders).join("");
     const formattedPlaceholderSql = queryFormatter.formatQuery(unformattedPlaceholderSql);
@@ -147,7 +147,7 @@ function separateSqlxIntoParts(nodeContents: Array<string | SyntaxTreeNode>) {
 function stripUnformattableText(
   sqlxStatementParts: Array<string | SyntaxTreeNode>,
   placeholders: {
-    [placeholderId: string]: SyntaxTreeNode | string;
+    [placeholderId: string]: SyntaxTreeNode;
   },
 ) {
   return sqlxStatementParts.map((part) => {
@@ -156,6 +156,7 @@ function stripUnformattableText(
       switch (part.type) {
         case SyntaxTreeNodeType.SQL_LITERAL_STRING:
         case SyntaxTreeNodeType.SQL_LITERAL_MULTILINE_STRING:
+        case SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER:
         case SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER: {
           placeholders[placeholderId] = part;
           return placeholderId;
@@ -180,25 +181,22 @@ function stripUnformattableText(
 function generatePlaceholderId() {
   // Add a leading character to ensure that the placeholder doesn't start with a number.
   // Identifiers beginning with a number cause errors when formatting.
-  // A shortened UUID is used to facilitate same-line strings.
-  // The last chunk of the UUID is used as it is the most random.
-  const uuid = typeid("p").toString().replace(/-/g, "");
+  // A shortened random UUID is used to facilitate same-line strings.
+  const uuid = randomUUID().replace(/-/g, "");
   return "_" + uuid.substring(uuid.length - 16);
 }
 
 function replacePlaceholders(
   formattedSql: string,
   placeholders: {
-    [placeholderId: string]: SyntaxTreeNode | string;
+    [placeholderId: string]: SyntaxTreeNode;
   },
 ) {
-  return Object.keys(placeholders).reduce((partiallyFormattedSql, placeholderId) => {
-    const placeholderValue = placeholders[placeholderId];
-    if (typeof placeholderValue === "string") {
-      return partiallyFormattedSql.replace(placeholderId, placeholderValue);
-    }
-    return formatPlaceholderInSqlx(placeholderId, placeholderValue, partiallyFormattedSql);
-  }, formattedSql);
+  return Object.keys(placeholders).reduce(
+    (partiallyFormattedSql, placeholderId) =>
+      formatPlaceholderInSqlx(placeholderId, placeholders[placeholderId], partiallyFormattedSql),
+    formattedSql,
+  );
 }
 
 function formatJavaScript(text: string) {
@@ -241,7 +239,7 @@ function formatPlaceholderInSqlx(
   if (textAfterPlaceholder.trim().length > 0) {
     newLines.push(`${indent}${textAfterPlaceholder.trim()}`);
   }
-  return sqlx.replace(wholeLine, newLines.join("\n"));
+  return sqlx.replace(wholeLine, () => newLines.join("\n"));
 }
 
 function formatSqlQueryPlaceholder(node: SyntaxTreeNode, jsIndent: string): string {
@@ -249,6 +247,7 @@ function formatSqlQueryPlaceholder(node: SyntaxTreeNode, jsIndent: string): stri
     case SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER:
       return formatJavaScriptPlaceholder(node, jsIndent);
     case SyntaxTreeNodeType.SQL_LITERAL_STRING:
+    case SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER:
     case SyntaxTreeNodeType.SQL_COMMENT:
       return formatEveryLine(node.concatenate(), (line) => `${jsIndent}${line.trimStart()}`);
     case SyntaxTreeNodeType.SQL_LITERAL_MULTILINE_STRING:

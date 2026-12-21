@@ -108,7 +108,7 @@ modules.exports = {
       // Ensure the js file didn't change
       const bufFromFile = fs.readFileSync(unformattedJsFilePath);
       const bufFromContents = Buffer.from(jsContents, "utf-8");
-      expect(bufFromContents.equals(bufFromFile)).equals(true);
+      expect(bufFromContents.equals(new Uint8Array(bufFromFile))).equals(true);
     });
 
     test("format --check accepts correctly formatted files with CRLF line endings", async () => {
@@ -298,6 +298,53 @@ SELECT  1  as   test
       expect(result.stderr).contains(
         "The --override-protected flag can only be supplied along with --full-refresh.",
       );
+    });
+
+    test("--filter is validated before compiling", async () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      await runCli("init", [
+        projectDir,
+        "--default-database=dataform-database",
+        "--default-location=us-central1",
+      ]);
+
+      for (const [args, message] of [
+        [["--filter", "tags:a and tags:b"], "write AND instead of 'and'"],
+        [["--filter", "tags:a", "--tags", "b"], "--filter cannot be combined with --tags"],
+        [["--filter", "tags:a", "--actions", "b"], "--filter cannot be combined with --actions"],
+      ]) {
+        const result = await runCli("run", [projectDir, ...args]);
+        expect(result.exitCode).not.equals(0);
+        expect(result.stderr).contains(message);
+        expect(result.stdout).not.contains("Compiling");
+      }
+    });
+
+    test("a filter starting with '-' must be passed with '='", async () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      await runCli("init", [
+        projectDir,
+        "--default-database=dataform-database",
+        "--default-location=us-central1",
+      ]);
+
+      // yargs reads "-tags:a" as the short flags t, a, g and s.
+      const result = await runCli("run", [projectDir, "--filter", "-tags:a"]);
+      expect(result.exitCode).not.equals(0);
+      expect(result.stderr).contains("Unknown arguments: t, a, g, s");
+    });
+
+    test("--include-deps without a selection names --filter", async () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      await runCli("init", [
+        projectDir,
+        "--default-database=dataform-database",
+        "--default-location=us-central1",
+      ]);
+
+      const result = await runCli("run", [projectDir, "--include-deps"]);
+      expect(result.exitCode).not.equals(0);
+      expect(result.stderr).contains("--actions, --tags or --filter");
     });
   });
 });

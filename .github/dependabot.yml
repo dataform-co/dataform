@@ -7,7 +7,7 @@ updates:
   # keeps updating to the newest versions. Majors are left to manual updates.
   # Note: with pnpm, Dependabot can only update direct dependencies (listed in
   # package.json). Vulnerable transitive dependencies are fixed with
-  # pnpm.overrides in package.json (see scripts/update_vulnerable_deps).
+  # overrides in pnpm-workspace.yaml.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -24,13 +24,7 @@ updates:
         update-types: ["version-update:semver-major"]
       # Keep @types/node at the major of the Node.js toolchain in MODULE.bazel.
       - dependency-name: "@types/node"
-        versions: [">=25"]
-      # google-gax 5.x (used by @google-cloud/dataplex and @google-cloud/lineage)
-      # pins google-auth-library to exactly 10.5.0. Another version adds a second
-      # copy whose AuthClient type doesn't match, and the TypeScript build fails.
-      # Remove this once those packages are on google-gax 6 (their next majors).
-      - dependency-name: "google-auth-library"
-        versions: [">10.5.0"]
+        versions: [">=27"]
     groups:
       npm-security-updates:
         applies-to: security-updates

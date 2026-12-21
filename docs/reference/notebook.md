@@ -15,7 +15,7 @@ following ways of creating notebooks.
 # definitions/actions.yaml
 actions:
 - notebook:
-  filename: name.ipynb
+    filename: name.ipynb
 ```
 
 ```ipynb
@@ -27,7 +27,7 @@ actions:
 
 ```js
 // definitions/file.js
-notebook("name", { filename: "name.ipynb" })
+notebook({ name: "name", filename: "name.ipynb" })
 ```
 
 ```ipynb

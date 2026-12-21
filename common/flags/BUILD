@@ -11,7 +11,6 @@ ts_library(
         exclude = ["*_test.ts", "*.spec.ts"],
     ),
     deps = [
-        "//:node_modules/@types/long",
         "//:node_modules/@types/node",
         "//:node_modules/long",
     ],

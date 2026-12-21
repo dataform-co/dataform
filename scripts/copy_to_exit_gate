@@ -31,10 +31,13 @@ staging_repo_path="projects/${STAGING_PROJECT}/locations/${LOCATION}/repositorie
 
 token() { gcloud auth print-access-token; }
 
+# Calls the Artifact Registry API. The access token is passed on stdin so it
+# doesn't appear in the process command line.
+# Arguments: curl arguments.
 call_ar_api() {
   local auth_token response
   auth_token=$(token)
-  if ! response=$(curl -sS --fail-with-body -H "Authorization: Bearer ${auth_token}" "$@"); then
+  if ! response=$(curl -sS --fail-with-body -H @- "$@" <<< "Authorization: Bearer ${auth_token}"); then
     if [[ -n "${response}" ]]; then
       printf '%s\n' "${response}" >&2
     fi

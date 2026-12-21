@@ -27,7 +27,7 @@ export class PropertyGraph extends ActionBuilder<dataform.PropertyGraph> {
   public session: Session;
   public dependOnDependencyAssertions: boolean = false;
 
-  private proto = dataform.PropertyGraph.create({ description: "", disabled: false });
+  private proto: dataform.PropertyGraph = dataform.PropertyGraph.create();
   // Populated during construction for entity configs that use a ref-style
   // source; drained in finalize() once all actions are indexed, since the target
   // schema/database of a ref cannot be resolved until every action is known.

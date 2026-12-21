@@ -63,7 +63,7 @@ export type JitOperationResult = string | string[] | dataform.IJitOperationResul
  * # definitions/actions.yaml
  * actions:
  * - operation:
- *   filename: name.sql
+ *     filename: name.sql
  * ```
  *
  * ```sql

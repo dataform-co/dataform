@@ -103,10 +103,9 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
   /**
    * @hidden Stores the generated proto for the compiled graph.
    */
-  private proto = dataform.Table.create({
+  private proto: dataform.Table = dataform.Table.create({
     type: "incremental",
     enumType: dataform.TableType.INCREMENTAL,
-    disabled: false,
     tags: [],
   });
 
@@ -598,6 +597,11 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
   /** @hidden */
   public getTarget() {
     return dataform.Target.create(this.proto.target);
+  }
+
+  /** @hidden */
+  public getCanonicalTarget() {
+    return dataform.Target.create(this.proto.canonicalTarget);
   }
 
   /** @hidden */

@@ -1,7 +1,9 @@
 import * as readlineSync from "readline-sync";
 
 import { IInitResult } from "df/cli/api/commands/init";
+import { DELETE_TABLE_TASK_TYPE } from "df/cli/api/commands/target_type";
 import { prettyJsonStringify } from "df/cli/api/utils";
+import { targetIdentityKey } from "df/cli/api/utils/targets";
 import { mermaidRepresentation, mermaidSizeWarning } from "df/cli/mermaid";
 import {
   formatBytesInHumanReadableFormat,
@@ -9,7 +11,6 @@ import {
   formatExecutionSuffix,
   tableTypeLabel,
 } from "df/cli/util";
-import { targetStringifier } from "df/core/targets";
 import { setOrValidateTableEnumType, tableTypeEnumToString } from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
@@ -355,7 +356,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
     const tableMetadataByTarget = new Map<string, dataform.ITableMetadata>();
     executionGraph.warehouseState?.tables?.forEach((tableMetadata) => {
       if (tableMetadata.target) {
-        tableMetadataByTarget.set(targetStringifier.stringify(tableMetadata.target), tableMetadata);
+        tableMetadataByTarget.set(targetIdentityKey(tableMetadata.target), tableMetadata);
       }
     });
 
@@ -381,7 +382,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
       writeStdOut(`${datasetActions.length} dataset(s):`);
       datasetActions.forEach((datasetAction) => {
         const tableMetadata = datasetAction.target
-          ? tableMetadataByTarget.get(targetStringifier.stringify(datasetAction.target))
+          ? tableMetadataByTarget.get(targetIdentityKey(datasetAction.target))
           : undefined;
         const datasetType = datasetAction.tableType || datasetAction.type;
         writeStdOut(
@@ -389,7 +390,7 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
             datasetAction.target,
             datasetType,
             datasetAction.tasks.length === 0,
-          )} ${formatDatasetWarehouseState(datasetType, tableMetadata)}`,
+          )} ${formatDatasetWarehouseState(datasetType, tableMetadata, datasetAction.materialized)}`,
           1,
         );
       });
@@ -425,6 +426,7 @@ export function printExecutedAction(
   executedAction: dataform.IActionResult,
   executionAction: dataform.IExecutionAction,
   dryRun?: boolean,
+  isIncrementalUpdate?: boolean,
 ) {
   const jobIds = executedAction.tasks
     .filter((task) => task.metadata?.bigquery?.jobId)
@@ -443,12 +445,15 @@ export function printExecutedAction(
       switch (executionAction.type) {
         case "table": {
           writeStdOut(
-            `${successOutput(`Table ${dryRun ? "dry run success" : "created"}: `)} ${datasetString(
+            `${successOutput(
+              `Table ${dryRun ? "dry run success" : isIncrementalUpdate ? "updated" : "created"}: `,
+            )} ${datasetString(
               executionAction.target,
               executionAction.tableType,
               executionAction.tasks.length === 0,
             )}${executionSuffix}`,
           );
+          printActionStepMessages(executedAction, writeStdOut);
           return;
         }
         case "assertion": {
@@ -490,7 +495,9 @@ export function printExecutedAction(
       switch (executionAction.type) {
         case "table": {
           writeStdErr(
-            `${errorOutput(`Dataset ${dryRun ? "dry run" : "creation"} failed: `)} ${datasetString(
+            `${errorOutput(
+              `Dataset ${dryRun ? "dry run" : isIncrementalUpdate ? "update" : "creation"} failed: `,
+            )} ${datasetString(
               executionAction.target,
               executionAction.tableType,
               executionAction.tasks.length === 0,
@@ -528,6 +535,7 @@ export function printExecutedAction(
           break;
         }
       }
+      printActionStepMessages(executedAction, writeStdErr);
       printExecutedActionErrors(executedAction, executionAction);
       return;
     }
@@ -537,7 +545,9 @@ export function printExecutedAction(
       switch (executionAction.type) {
         case "table": {
           writeStdOut(
-            `${warningOutput("Skipping dataset creation: ")} ${datasetString(
+            `${warningOutput(
+              `Skipping dataset ${isIncrementalUpdate ? "update" : "creation"}: `,
+            )} ${datasetString(
               executionAction.target,
               executionAction.tableType,
               executionAction.tasks.length === 0,
@@ -580,7 +590,9 @@ export function printExecutedAction(
       switch (executionAction.type) {
         case "table": {
           writeStdOut(
-            `${warningOutput("Dataset creation disabled: ")} ${datasetString(
+            `${warningOutput(
+              `Dataset ${isIncrementalUpdate ? "update" : "creation"} disabled: `,
+            )} ${datasetString(
               executionAction.target,
               executionAction.tableType,
               executionAction.tasks.length === 0,
@@ -742,6 +754,17 @@ export function dotRepresentation(graph: dataform.ICompiledGraph): string {
     ...edges.map((edge) => `${edge};`),
     "}",
   ].join("\n");
+}
+
+function printActionStepMessages(
+  executedAction: dataform.IActionResult,
+  write: (text: string, indentCount?: number) => void,
+) {
+  for (const task of executedAction.tasks || []) {
+    if (task.type === DELETE_TABLE_TASK_TYPE && task.message) {
+      write(task.message, 1);
+    }
+  }
 }
 
 function printExecutedActionErrors(

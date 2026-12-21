@@ -313,48 +313,192 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
     );
   });
 
-  test("logs per-entry warning and returns without retrying when follow-up getEntry succeeds or fails transiently", async () => {
-    for (const getEntryImpl of [
-      (async () => [{}]) as ICatalogClient["getEntry"],
-      (async () => {
+  test("retries updateEntry once without sleeping when follow-up getEntry succeeds after PERMISSION_DENIED", async () => {
+    let updateAttempts = 0;
+    let getAttempts = 0;
+    const sleepDelays: number[] = [];
+    const stderrMessages: string[] = [];
+
+    const mockClient: ICatalogClient = {
+      updateEntry: (async () => {
+        updateAttempts++;
+        if (updateAttempts === 1) {
+          const err = new Error(
+            "7 PERMISSION_DENIED: Permission denied on resource (or it may not exist).",
+          ) as Error & { code: number };
+          err.code = 7;
+          throw err;
+        }
+        return [{}];
+      }) as ICatalogClient["updateEntry"],
+      getEntry: (async () => {
+        getAttempts++;
+        return [{}];
+      }) as ICatalogClient["getEntry"],
+    };
+
+    const writer = new KnowledgeCatalogMetadataWriter(
+      dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
+      {
+        clientProvider: () => mockClient,
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+
+    await writer.writeMetadata(
+      { database: "target-proj", schema: "my_dataset", name: "table_1" },
+      "us-central1",
+      dataform.Metadata.create({ overview: "Table 1 overview." }),
+    );
+
+    expect(updateAttempts).to.equal(2);
+    expect(getAttempts).to.equal(1);
+    expect(sleepDelays).to.deep.equal([]);
+    expect(stderrMessages).to.deep.equal([]);
+  });
+
+  test("logs per-entry warning after a single immediate retry when updateEntry still fails with PERMISSION_DENIED after getEntry succeeds", async () => {
+    let updateAttempts = 0;
+    let getAttempts = 0;
+    const sleepDelays: number[] = [];
+    const stderrMessages: string[] = [];
+
+    const mockClient: ICatalogClient = {
+      updateEntry: (async () => {
+        updateAttempts++;
+        const err = new Error("7 PERMISSION_DENIED: denied") as Error & { code: number };
+        err.code = 7;
+        throw err;
+      }) as ICatalogClient["updateEntry"],
+      getEntry: (async () => {
+        getAttempts++;
+        return [{}];
+      }) as ICatalogClient["getEntry"],
+    };
+
+    const writer = new KnowledgeCatalogMetadataWriter(
+      dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
+      {
+        clientProvider: () => mockClient,
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+
+    await writer.writeMetadata(
+      { database: "target-proj", schema: "my_dataset", name: "table_1" },
+      "us-central1",
+      dataform.Metadata.create({ overview: "Table 1 overview." }),
+    );
+
+    expect(updateAttempts).to.equal(2);
+    expect(getAttempts).to.equal(1);
+    expect(sleepDelays).to.deep.equal([]);
+    expect(stderrMessages).to.deep.equal([
+      "Warning: Failed to write Knowledge Catalog metadata for target-proj.my_dataset.table_1: " +
+        "7 PERMISSION_DENIED: denied\n",
+    ]);
+  });
+
+  test("logs per-entry warning and returns without retrying when follow-up getEntry fails transiently", async () => {
+    let updateAttempts = 0;
+    const sleepDelays: number[] = [];
+    const stderrMessages: string[] = [];
+
+    const mockClient: ICatalogClient = {
+      updateEntry: (async () => {
+        updateAttempts++;
+        const err = new Error("7 PERMISSION_DENIED: denied") as Error & { code: number };
+        err.code = 7;
+        throw err;
+      }) as ICatalogClient["updateEntry"],
+      getEntry: (async () => {
         const err = new Error("14 UNAVAILABLE: transient") as Error & { code: number };
         err.code = 14;
         throw err;
       }) as ICatalogClient["getEntry"],
-    ]) {
-      let updateAttempts = 0;
-      const stderrMessages: string[] = [];
+    };
 
-      const mockClient: ICatalogClient = {
-        updateEntry: (async () => {
-          updateAttempts++;
-          const err = new Error("7 PERMISSION_DENIED: denied") as Error & { code: number };
+    const writer = new KnowledgeCatalogMetadataWriter(
+      dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
+      {
+        clientProvider: () => mockClient,
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
+        },
+      },
+    );
+
+    await writer.writeMetadata(
+      { database: "target-proj", schema: "my_dataset", name: "table_1" },
+      "us-central1",
+      dataform.Metadata.create({ overview: "Table 1 overview." }),
+    );
+
+    expect(updateAttempts).to.equal(1);
+    expect(sleepDelays).to.deep.equal([]);
+    expect(stderrMessages).to.deep.equal([
+      "Warning: Failed to write Knowledge Catalog metadata for target-proj.my_dataset.table_1: " +
+        "7 PERMISSION_DENIED: denied\n",
+    ]);
+  });
+
+  test("retries updateEntry once immediately when getEntry succeeds on the final NOT_FOUND attempt", async () => {
+    let updateAttempts = 0;
+    let getAttempts = 0;
+    const sleepDelays: number[] = [];
+    const stderrMessages: string[] = [];
+
+    const mockClient: ICatalogClient = {
+      updateEntry: (async () => {
+        updateAttempts++;
+        if (updateAttempts <= 5) {
+          const err = new Error(
+            "7 PERMISSION_DENIED: Permission denied on resource (or it may not exist).",
+          ) as Error & { code: number };
           err.code = 7;
           throw err;
-        }) as ICatalogClient["updateEntry"],
-        getEntry: getEntryImpl,
-      };
+        }
+        return [{}];
+      }) as ICatalogClient["updateEntry"],
+      getEntry: (async () => {
+        getAttempts++;
+        if (getAttempts < 5) {
+          const err = new Error("5 NOT_FOUND: Entry not found") as Error & { code: number };
+          err.code = 5;
+          throw err;
+        }
+        return [{}];
+      }) as ICatalogClient["getEntry"],
+    };
 
-      const writer = new KnowledgeCatalogMetadataWriter(
-        dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
-        {
-          clientProvider: () => mockClient,
-          stderr: { write: (msg: string) => stderrMessages.push(msg) },
+    const writer = new KnowledgeCatalogMetadataWriter(
+      dataform.BigQuery.create({ projectId: "default-proj", location: "US" }),
+      {
+        clientProvider: () => mockClient,
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
+        sleepFn: async (millis: number) => {
+          sleepDelays.push(millis);
         },
-      );
+      },
+    );
 
-      await writer.writeMetadata(
-        { database: "target-proj", schema: "my_dataset", name: "table_1" },
-        "us-central1",
-        dataform.Metadata.create({ overview: "Table 1 overview." }),
-      );
+    await writer.writeMetadata(
+      { database: "target-proj", schema: "my_dataset", name: "table_1" },
+      "US",
+      dataform.Metadata.create({ overview: "Table 1 overview." }),
+    );
 
-      expect(updateAttempts).to.equal(1);
-      expect(stderrMessages).to.deep.equal([
-        "Warning: Failed to write Knowledge Catalog metadata for target-proj.my_dataset.table_1: " +
-          "7 PERMISSION_DENIED: denied\n",
-      ]);
-    }
+    expect(updateAttempts).to.equal(6);
+    expect(getAttempts).to.equal(5);
+    expect(sleepDelays).to.deep.equal([1000, 2000, 4000, 8000]);
+    expect(stderrMessages).to.deep.equal([]);
   });
 
   test("retries transient PERMISSION_DENIED when getEntry reports NOT_FOUND", async () => {

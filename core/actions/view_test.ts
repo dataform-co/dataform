@@ -56,7 +56,6 @@ actions:
             query: "SELECT 1",
             type: "view",
             enumType: "VIEW",
-            disabled: false,
           },
         ]),
       );
@@ -375,7 +374,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
         },
         type: "view",
         enumType: "VIEW",
-        disabled: false,
         hermeticity: "NON_HERMETIC",
         fileName: "definitions/valid_view.sqlx",
         query: "\n      SELECT 1",
@@ -440,7 +438,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.js",
           jitCode:
@@ -462,7 +459,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.js",
           jitCode: '(jctx) => Promise.resolve(\"select 1\")',
@@ -483,7 +479,6 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.js",
           jitCode: '(jctx) => Promise.resolve(\"select 1\")',
@@ -549,7 +544,6 @@ SELECT 1`,
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.sqlx",
           jitCode: `async (jctx) => {
@@ -564,6 +558,7 @@ SELECT 1`,
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 
@@ -627,7 +622,6 @@ post_operations {
           },
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           hermeticity: "NON_HERMETIC",
           fileName: "definitions/view.sqlx",
           jitCode: `async (jctx) => {
@@ -642,6 +636,7 @@ post_operations {
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 
@@ -781,6 +776,7 @@ SELECT * FROM \${ref({ project: "p", catalog: "c", namespace: "n", name: "t" })}
           database: "p",
           schema: "c.n",
           name: "t",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       ]);
     });

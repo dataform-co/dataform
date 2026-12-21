@@ -1,4 +1,4 @@
-import { default as TarjanGraphConstructor, Graph as TarjanGraph } from "tarjan-graph";
+import TarjanGraph from "tarjan-graph";
 
 import {
   encode64,
@@ -11,6 +11,11 @@ import { AContextable, Assertion, AssertionContext } from "df/core/actions/asser
 import { DataPreparation, DataPreparationContext } from "df/core/actions/data_preparation";
 import { Declaration } from "df/core/actions/declaration";
 import { IncrementalTable } from "df/core/actions/incremental_table";
+import {
+  projectUsesLakehouse,
+  validateLakehouseDeclarations,
+  validateLakehouseDefaultDatasets,
+} from "df/core/actions/lakehouse";
 import { Notebook } from "df/core/actions/notebook";
 import { Operation, OperationContext } from "df/core/actions/operation";
 import { PropertyGraph } from "df/core/actions/property_graph";
@@ -476,7 +481,7 @@ export class Session {
   }
 
   /**
-   * Declares an external data source (`{ database?, schema?, name, description?, columns? }`).
+   * Declares an external data source (`{ database?, schema?, name, description?, columns?, tags? }`, or `project?` / `dataset?` aliases).
    *
    * Available only in the `/definitions` directory.
    *
@@ -624,6 +629,21 @@ export class Session {
     }
 
     this.checkPropertyGraphTargetsHaveDataset(compiledGraph.propertyGraphs);
+
+    if (projectUsesLakehouse(this)) {
+      validateLakehouseDefaultDatasets(this);
+      validateLakehouseDeclarations(
+        this,
+        this.actions
+          .filter((action): action is Declaration => action instanceof Declaration)
+          .map((declaration) => ({
+            configuredDataset: declaration.getConfiguredDataset(),
+            fileName: declaration.getErrorFileName(),
+            target: declaration.getTarget(),
+            isLakehouse: declaration.isLakehouse(),
+          })),
+      );
+    }
 
     this.fullyQualifyDependencies(
       [].concat(
@@ -910,8 +930,7 @@ export class Session {
       actions.map((action) => [targetStringifier.stringify(action.target), action]),
     );
 
-    // Type exports for tarjan-graph are unfortunately wrong, so we have to do this minor hack.
-    const tarjanGraph: TarjanGraph = new (TarjanGraphConstructor as any)();
+    const tarjanGraph = new TarjanGraph();
     actions.forEach((action) => {
       // Declarations cannot have dependencies.
       const cleanedDependencies = (
@@ -972,15 +991,24 @@ export class Session {
   }
 
   private removeNonUniqueActionsFromCompiledGraph(compiledGraph: dataform.CompiledGraph) {
+    function targetIdentityKey(target: dataform.ITarget): string {
+      return targetStringifier.stringify({
+        database: target.database || "",
+        schema: target.schema || "",
+        name: target.name || "",
+      });
+    }
+
     function getNonUniqueTargets(targets: dataform.ITarget[]): Set<string> {
       const allTargets = new Set<string>();
       const nonUniqueTargets = new Set<string>();
 
       targets.forEach((target) => {
-        if (allTargets.has(targetStringifier.stringify(target))) {
-          nonUniqueTargets.add(targetStringifier.stringify(target));
+        const key = targetIdentityKey(target);
+        if (allTargets.has(key)) {
+          nonUniqueTargets.add(key);
         }
-        allTargets.add(targetStringifier.stringify(target));
+        allTargets.add(key);
       });
 
       return nonUniqueTargets;
@@ -1002,11 +1030,9 @@ export class Session {
     );
 
     const isUniqueAction = (action: ActionProto) => {
-      const isNonUniqueTarget = nonUniqueActionsTargets.has(
-        targetStringifier.stringify(action.target),
-      );
+      const isNonUniqueTarget = nonUniqueActionsTargets.has(targetIdentityKey(action.target));
       const isNonUniqueCanonicalTarget = nonUniqueActionsCanonicalTargets.has(
-        targetStringifier.stringify(action.canonicalTarget),
+        targetIdentityKey(action.canonicalTarget),
       );
 
       if (isNonUniqueTarget) {

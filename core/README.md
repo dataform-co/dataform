@@ -116,7 +116,7 @@ my-dataform-project/
 | `defaultIcebergConfig` | `object` | — | Project-level defaults for BigQuery Apache Iceberg tables (`bucketName`, `tableFolderRoot`, `tableFolderSubpath`, `connection`). |
 | `extension` | `object` | — | External compilation extension package configuration (`name`, `compilationMode`, `options`). |
 | `lineage` | `object` | — | Knowledge Catalog Data Lineage settings (`lineage: { enabled: true }`). See [Data Lineage guide](https://github.com/dataform-co/dataform/blob/main/docs/lineage.md). |
-| `defaultLakehouseConfig` | `object` | — | Project-level defaults for 4-part Lakehouse targets (`catalog`, `namespace`). |
+| `defaultLakehouseConfig` | `object` | — | Project-level defaults for 4-part Lakehouse targets (`catalog`, `namespace`). See [BigQuery Lakehouse guide](https://github.com/dataform-co/dataform/blob/main/docs/lakehouse.md). |
 <!-- END GENERATED: workflow-settings -->
 
 ---
@@ -124,6 +124,8 @@ my-dataform-project/
 ## SQLX Syntax Reference
 
 A `.sqlx` file combines a `config {}` metadata block, optional JavaScript (`js {}`) and hook blocks, and a SQL body with `${...}` JavaScript template interpolation.
+
+If a `${...}` placeholder in SQL evaluates to `undefined`, compilation fails with an error naming the expression (for JiT actions, when the action is JiT-compiled). Use an explicit fallback such as `${value ?? ""}` to emit an empty string instead. Other values—including `null`, `""`, `0`, and `false`—are interpolated as before.
 
 ### SQLX Code Blocks
 
@@ -155,6 +157,8 @@ Inside the SQL body and operation blocks of a `.sqlx` file (or via the `ctx` arg
 | `when` | `when(condition, trueCase, falseCase = "")` | Returns `trueCase` when `condition` is truthy and `falseCase` otherwise. |
 | `incremental` | `incremental()` | Returns `true` when compiling the incremental update query of an `incremental` table, or `false` when compiling its initial/full-refresh query (`table`, `incremental`, `view`, `dataPreparation`). |
 <!-- END GENERATED: sqlx-context-functions -->
+
+`ref()` and `resolve()` match actions and declarations compiled in the **same repository** case-sensitively at compile time (they do not query BigQuery). Omitted `database` or `schema` arguments match any project or dataset in the repository rather than defaulting to `defaultProject` or `defaultDataset`. Compilation fails with `Could not resolve` if zero actions match, or `Ambiguous Action name` if multiple actions match.
 
 ---
 
@@ -232,7 +236,9 @@ Incremental-specific config properties (in addition to `table` properties):
 - `uniqueKey`: Column name(s) used to `MERGE` rows on incremental updates; if omitted, new rows are appended (`INSERT`).
 - `incrementalStrategy`: `"merge"` (requires `uniqueKey`) or `"insert_overwrite"` (requires `partitionBy`) in SQLX and JavaScript (or `"INCREMENTAL_STRATEGY_MERGE"` / `"INCREMENTAL_STRATEGY_INSERT_OVERWRITE"` in `actions.yaml`).
 - `updatePartitionFilter` / `incrementalPredicates`: Mutually exclusive SQL filter(s) restricting target partitions scanned during incremental updates (setting both is a compile error; prefer `incrementalPredicates`).
-- `onSchemaChange`: `"IGNORE"` (default), `"FAIL"`, `"EXTEND"`, or `"SYNCHRONIZE"`.
+- `onSchemaChange`: `"IGNORE"` (default), `"FAIL"`, `"EXTEND"`, or `"SYNCHRONIZE"`. Governs what happens if the column set of the query differs from the existing table. With `"IGNORE"`, new columns are ignored and omitting a column causes an error. With `"FAIL"`, adding or omitting any column causes an error. With `"EXTEND"`, new columns will be added to the table, but omitting existing columns causes an error. With `"SYNCHRONIZE"`, columns will be added and deleted to match the query.
+  - Renaming columns is not supported — changing the name of a column with `"SYNCHRONIZE"` will cause the column to be deleted with all its data, and a new one to be created. If needed, columns can be renamed manually by running an `ALTER TABLE project.dataset.table RENAME COLUMN old_name TO new_name` statement.
+  - Changing column types is not supported; when types differ, the values to be inserted will be coerced to the column's type if possible, or an error will be thrown. If needed, columns can be manually changed between some types by running an `ALTER TABLE project.dataset.table ALTER COLUMN column_name SET DATA TYPE new_type` statement.
 - `protected` (default `false`): Prevents the table from being dropped and rebuilt from scratch on `--full-refresh`. Set `protected: true` on specific incremental tables to avoid overwriting them on full refreshes. If you need to override the protection and rebuild all (even protected) tables for a single run, pass `--override-protected` alongside `--full-refresh` (be careful, as this can wipe data that you might not be able to recover).
 
 ---
@@ -420,7 +426,7 @@ Inside `definitions/**/*.js` files (and `js {}` blocks in `.sqlx` files), Datafo
 | `publish` | `publish(name, queryOrConfig?)` | Creates a `table`, `view` (default if `type` is omitted), or `incremental` action. Returns a `Table`, `View`, or `IncrementalTable` builder (`.query(ctx => ...)`). |
 | `operate` | `operate(name, queriesOrConfig?)` | Creates an `operations` action. Returns an `Operation` builder (`.queries(ctx => ...)`). |
 | `assert` | `assert(name, queryOrConfig?)` | Creates an `assertion` action. Returns an `Assertion` builder (`.query(ctx => ...)`). |
-| `declare` | `declare(config)` | Declares an external data source (`{ database?, schema?, name, description?, columns? }`). |
+| `declare` | `declare(config)` | Declares an external data source (`{ database?, schema?, name, description?, columns?, tags? }`, or `project?` / `dataset?` aliases). |
 | `test` | `test(name)` | Creates a unit test action (`.dataset(target).input(refName, sql).expect(sql)`). |
 | `notebook` | `notebook(config)` | Creates a `Notebook` action (`{ name?, filename, location?, project?, dependencyTargets?, tags?, disabled?, description? }`). |
 | `getContents` | `getContents(relativeMdPath)` | Reads a `.md` file inside the project directory (resolved relative to the caller file) and returns its contents as a string for `description` fields. |
@@ -487,6 +493,7 @@ The published `@dataform/core` package includes the canonical `.proto` definitio
 - [Dataform JavaScript `Session` Reference](https://github.com/dataform-co/dataform/blob/main/docs/reference/session.md)
 - [Dataform CLI Reference (`@dataform/cli`)](https://github.com/dataform-co/dataform/blob/main/cli/README.md)
 - [BigQuery Property Graphs Guide (`graph.yaml`)](https://github.com/dataform-co/dataform/blob/main/docs/property_graphs.md)
+- [BigQuery Lakehouse (4-Part Targets) Guide](https://github.com/dataform-co/dataform/blob/main/docs/lakehouse.md)
 - [Knowledge Catalog Data Lineage Guide](https://github.com/dataform-co/dataform/blob/main/docs/lineage.md)
 - [Stateless Installs Guide (`.dataformignore`)](https://github.com/dataform-co/dataform/blob/main/docs/stateless-install.md)
 - [GitHub Repository & Issue Tracker](https://github.com/dataform-co/dataform)

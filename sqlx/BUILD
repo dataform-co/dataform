@@ -6,6 +6,7 @@ package(default_visibility = ["//visibility:public"])
 ts_library(
     name = "lexer",
     srcs = [
+        "js_lex_state.ts",
         "lexer.ts",
     ],
     deps = [
@@ -25,7 +26,6 @@ ts_library(
         "//:node_modules/@types/node",
         "//:node_modules/google-sql-syntax-ts",
         "//:node_modules/js-beautify",
-        "//:node_modules/typeid-js",
         "//common/errors",
     ],
 )

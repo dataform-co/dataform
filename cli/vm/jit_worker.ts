@@ -20,7 +20,8 @@ export function handleRpcResponse(res: any) {
   if (callback) {
     pendingRpcCallbacks.delete(res.correlationId);
     // An empty error message is still an error. Only a missing one means success.
-    callback(res.error ?? null, res.response ? Buffer.from(res.response) : null);
+    // The parent process sends the response bytes as a plain array of numbers.
+    callback(res.error ?? null, res.response ? new Uint8Array(res.response) : null);
   }
 }
 

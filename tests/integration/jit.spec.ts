@@ -62,9 +62,8 @@ defaultDataset: ${datasetName}
     );
   }
 
-  // Each test owns its project directory and its dataset, and removes both when it ends. The tests
-  // run in parallel, so a cleanup shared by the suite (like TmpDirFixture with afterEach) would
-  // delete the project of a test that's still running.
+  // Each test owns its project directory and its dataset, and removes both together in finally
+  // when the test ends.
   async function withJitProject(
     datasetPrefix: string,
     fn: (projectDir: string, datasetName: string) => Promise<void>,
@@ -135,7 +134,7 @@ defaultDataset: ${datasetName}
       // Verify that the table was NOT created
       const tables = await dbadapter.schemas(INTEGRATION_TEST_PROJECT).then((schemas) => {
         if (!schemas.includes(datasetName)) {
-          return [];
+          return [] as dataform.ITableMetadata[];
         }
         return dbadapter.tables(INTEGRATION_TEST_PROJECT, datasetName);
       });

@@ -1,10 +1,10 @@
 import { expect } from "chai";
-import { load as loadYaml } from "js-yaml";
 
 import { Structs } from "df/common/protos/structs";
 import { PropertyGraph } from "df/core/actions/property_graph";
 import { normalizePropertyGraphConfig } from "df/core/actions/property_graph_utils";
 import { Session } from "df/core/session";
+import { loadYaml } from "df/core/yaml";
 import { dataform } from "df/protos/ts";
 import { asPlainObject, suite, test } from "df/testing";
 
@@ -63,8 +63,6 @@ suite("property_graph", () => {
         target: graphTarget("Simple"),
         canonicalTarget: graphTarget("Simple"),
         fileName: "definitions/graph.yaml",
-        description: "",
-        disabled: false,
         nodes: [
           {
             name: "Account",
@@ -352,8 +350,6 @@ suite("property_graph", () => {
         target: graphTarget("UniGraph"),
         canonicalTarget: graphTarget("UniGraph"),
         fileName: "definitions/graph.yaml",
-        description: "",
-        disabled: false,
         nodes: [
           {
             name: "Process",
@@ -1760,15 +1756,17 @@ suite("property_graph", () => {
         "        primary_key: [id]",
       ].join("\n"),
     );
-    expect(() => build(yamlParsedWithDate)).to.throw(
-      "Property graph 'G': 'ai_context.custom' contains an unsupported non-plain object; expected strings, finite numbers, booleans, null, arrays, or plain objects.",
-    );
+    const normalizedWithDate = normalizePropertyGraphConfig(yamlParsedWithDate);
+    expect(Structs.toObject(normalizedWithDate.semanticModel[0].aiContext.custom)).to.deep.equal({
+      verified_on: "2026-05-01",
+    });
 
     for (const nonPlain of [
       { re: /pattern/ },
       { map: new Map([["k", "v"]]) },
       { set: new Set(["v"]) },
       { instance: new CustomMetadata() },
+      { verified_on: new Date("2026-05-01T00:00:00.000Z") },
       new Date("2026-05-01T00:00:00.000Z"),
     ]) {
       expect(() =>

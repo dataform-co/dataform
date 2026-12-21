@@ -11,6 +11,8 @@ ts_test_suite(
         "jit.spec.ts",
         "property_graph.spec.ts",
         "run.spec.ts",
+        "run_incremental_and_metadata.spec.ts",
+        "table_type_changes.spec.ts",
         "utils.ts",
     ],
     data = [
@@ -26,12 +28,13 @@ ts_test_suite(
     deps = [
         "//:node_modules/@types/chai",
         "//:node_modules/@types/fs-extra",
-        "//:node_modules/@types/long",
         "//:node_modules/@types/node",
         "//:node_modules/chai",
         "//:node_modules/fs-extra",
+        "//:node_modules/long",
         "//cli:index_test_base",
         "//cli/api",
+        "//cli/api/utils",
         "//core",
         "//protos:ts",
         "//testing",

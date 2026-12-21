@@ -74,7 +74,7 @@ export type JitTableResult = string | dataform.IJitTableResult;
  * # definitions/actions.yaml
  * actions:
  * - table:
- *   filename: name.sql
+ *     filename: name.sql
  * ```
  *
  * ```sql
@@ -86,7 +86,7 @@ export type JitTableResult = string | dataform.IJitTableResult;
  *
  * ```js
  * // definitions/file.js
- * table("name", { type: "table" }).query("SELECT 1 AS TEST")
+ * publish("name", { type: "table" }).query("SELECT 1 AS TEST")
  * ```
  *
  * Note: When using the Javascript API, methods in this class can be accessed by the returned value.
@@ -111,10 +111,9 @@ export class Table extends ActionBuilder<dataform.Table> {
   /**
    * @hidden Stores the generated proto for the compiled graph.
    */
-  private proto = dataform.Table.create({
+  private proto: dataform.Table = dataform.Table.create({
     type: "table",
     enumType: dataform.TableType.TABLE,
-    disabled: false,
     tags: [],
   });
 
@@ -563,6 +562,11 @@ export class Table extends ActionBuilder<dataform.Table> {
   /** @hidden */
   public getTarget() {
     return dataform.Target.create(this.proto.target);
+  }
+
+  /** @hidden */
+  public getCanonicalTarget() {
+    return dataform.Target.create(this.proto.canonicalTarget);
   }
 
   /** @hidden */

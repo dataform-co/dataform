@@ -3,6 +3,7 @@ import Long from "long";
 import * as path from "path";
 
 import { toLineageActionType } from "df/cli/api/lineage/action_type";
+import { isLakehouseTarget } from "df/cli/api/utils/targets";
 import { version } from "df/core/version";
 import { dataform } from "df/protos/ts";
 
@@ -81,13 +82,21 @@ export class LineagePayloadBuilder {
       }
     }
 
-    const emitDatasets = eventType === "COMPLETE" && hasLineageOutput(action, actionType);
-
+    // Data Lineage expects 3-part `<project>.<dataset>.<table>` BigQuery dataset names; a 4-part
+    // Lakehouse target (`project.catalog.namespace.table`) would be misparsed as project
+    // `project.catalog`. Skip Lakehouse targets in `inputs`, and omit `inputs`/`outputs` altogether
+    // when the action's own target is a Lakehouse target.
+    const emitDatasets =
+      eventType === "COMPLETE" &&
+      hasLineageOutput(action, actionType) &&
+      !isLakehouseTarget(action.target);
     const inputs = emitDatasets
-      ? (action.dependencyTargets || []).map((dep) => ({
-          namespace: "bigquery",
-          name: toFqn(dep, projectId),
-        }))
+      ? (action.dependencyTargets || [])
+          .filter((dep) => !isLakehouseTarget(dep))
+          .map((dep) => ({
+            namespace: "bigquery",
+            name: toFqn(dep, projectId),
+          }))
       : [];
 
     const outputs = emitDatasets
@@ -240,9 +249,10 @@ function toMillis(val: Long | number | undefined | null): number | undefined {
  * `ExecutionSql.publishTasks` concatenates `pre_operations`, the main DDL/DML
  * statement and `post_operations` into a single task.
  *
- * `Runner.executeAction` in `cli/api/commands/run.ts` pushes one `ITaskResult`
- * per `action.tasks` entry in order, so `actionResult.tasks` is index-aligned
- * with `action.tasks`.
+ * `Runner.executeAction` in `cli/api/commands/run.ts` may prepend a non-SQL
+ * `delete_table` task result (which has no `jobId`) before the `action.tasks`
+ * results; assertions do not perform pre-action target deletion, so `action.tasks[i]`
+ * remains aligned for assertion actions.
  */
 function extractTargetWritingBqJobId(
   action: dataform.IExecutionAction,

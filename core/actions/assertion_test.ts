@@ -537,6 +537,7 @@ SELECT * FROM \${ref("p", "c", "n", "t")} WHERE id IS NULL
           database: "p",
           schema: "c.n",
           name: "t",
+          targetType: "TARGET_TYPE_LAKEHOUSE",
         },
       ]);
     });
@@ -636,6 +637,7 @@ SELECT 1 WHERE FALSE`,
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 

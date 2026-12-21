@@ -222,7 +222,21 @@ export function resolvableAsTarget(
       includeDependentAssertions: actionConfigTarget.includeDependentAssertions,
     });
   }
-  return dataform.Target.create(resolvable);
+  return dataform.Target.create({
+    ...(Object.prototype.hasOwnProperty.call(obj, "name") && obj.name !== undefined
+      ? { name: obj.name }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(obj, "schema") && obj.schema !== undefined
+      ? { schema: obj.schema }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(obj, "database") && obj.database !== undefined
+      ? { database: obj.database }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(obj, "includeDependentAssertions") &&
+    obj.includeDependentAssertions !== undefined
+      ? { includeDependentAssertions: obj.includeDependentAssertions }
+      : {}),
+  });
 }
 
 export function stringifyResolvable(res: Resolvable) {
@@ -613,6 +627,7 @@ export function actionConfigToCompiledGraphTarget(
     const schema = resolveLakehouseSchema(actionConfig.lakehouse, defaultLakehouseConfig);
     if (schema) {
       compiledGraphTarget.schema = schema;
+      compiledGraphTarget.targetType = dataform.TargetType.TARGET_TYPE_LAKEHOUSE;
     }
   }
   return compiledGraphTarget;

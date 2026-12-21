@@ -394,6 +394,34 @@ publish("a_leaky", { type: "table" }).query("SELECT 1");`,
     expect(messages[1].response.operation.queries).to.deep.equal(["SELECT 2"]);
   });
 
+  test("handleJitRequest passes RPC response bytes sent as a plain array to the JiT code", async () => {
+    const { projectDir } = createProjectWithPrebuiltCore();
+    // Non-ASCII, so the encoded response has bytes above 127.
+    const rpcError = "zażółć gęślą jaźń";
+
+    const messages = await runJitRequestAnsweringRpcs(
+      {
+        request: dataform.JitCompilationRequest.create({
+          jitCode: `async (ctx) => {
+            const response = await ctx.adapter.execute({ statement: "SELECT 1" });
+            return "SELECT '" + response.errors[0] + "'";
+          }`,
+          target: { database: "db", schema: "schema", name: "test_action" },
+          compilationTargetType:
+            dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_OPERATION,
+        }),
+        projectDir,
+      },
+      // The parent process sends the encoded response as a plain array of numbers.
+      {
+        response: Array.from(dataform.ExecuteResponse.encode({ errors: [rpcError] }).finish()),
+      },
+    );
+
+    expect(messages.map((message) => message.type)).to.deep.equal(["rpc_request", "jit_response"]);
+    expect(messages[1].response.operation.queries).to.deep.equal([`SELECT '${rpcError}'`]);
+  });
+
   test("handleJitRequest gives concurrent RPCs distinct consecutive correlation ids", async () => {
     const { projectDir } = createProjectWithPrebuiltCore();
 

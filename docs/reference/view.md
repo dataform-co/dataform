@@ -28,7 +28,7 @@ SELECT column FROM someTable
 # definitions/actions.yaml
 actions:
 - view:
-  filename: name.sql
+    filename: name.sql
 ```
 
 ```sql
@@ -40,7 +40,7 @@ SELECT column FROM someTable
 
 ```js
 // definitions/file.js
-table("name", { type: "view" }).query("SELECT column FROM someTable")
+publish("name", { type: "view" }).query("SELECT column FROM someTable")
 ```
 
 Note: When using the Javascript API, methods in this class can be accessed by the returned value.

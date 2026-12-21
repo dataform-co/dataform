@@ -20,12 +20,12 @@ ts_library(
         "hook.ts",
         "index.ts",
         "runner.ts",
+        "streams.ts",
         "suite.ts",
         "test.ts",
     ],
     deps = [
         "//:node_modules/@types/fs-extra",
-        "//:node_modules/@types/js-yaml",
         "//:node_modules/@types/json-stable-stringify",
         "//:node_modules/@types/node",
         "//:node_modules/chalk",
@@ -57,6 +57,7 @@ ts_test_suite(
     name = "tests",
     srcs = [
         "credentials_test.ts",
+        "fixtures_test.ts",
         "index_test.ts",
     ],
     deps = [

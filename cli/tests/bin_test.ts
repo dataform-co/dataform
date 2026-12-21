@@ -36,18 +36,18 @@ suite("binary run", () => {
     expect(err).to.include("dataform [command]");
   });
 
-  ["20.18.3", "20.19.0", "22.11.9", undefined].forEach((unsupportedVersion) => {
-    test(`CLI fails cleanly below Node 22.12.0 (${unsupportedVersion ?? "missing"})`, async () => {
+  ["20.18.3", "22.12.0", "22.24.0", "24.14.1", undefined].forEach((unsupportedVersion) => {
+    test(`CLI fails cleanly below Node 24.15.0 (${unsupportedVersion ?? "missing"})`, async () => {
       const result = await runCliWithNodeVersion(unsupportedVersion);
       expect(result.exitCode).equals(1);
-      expect(result.stderr).to.include("22.12.0");
+      expect(result.stderr).to.include("24.15.0");
       expect(result.stderr).to.include(unsupportedVersion ? `v${unsupportedVersion}` : "unknown");
       expect(result.stderr).to.not.include("ERR_REQUIRE_ESM");
     });
   });
 
-  test("CLI runs cleanly at exact minimum Node 22.12.0", async () => {
-    const result = await runCliWithNodeVersion("22.12.0");
+  test("CLI runs cleanly at exact minimum Node 24.15.0", async () => {
+    const result = await runCliWithNodeVersion("24.15.0");
     expect(result.exitCode).equals(0);
     expect(result.stderr).to.include("dataform [command]");
   });

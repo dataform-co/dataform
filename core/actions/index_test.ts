@@ -526,16 +526,12 @@ publish("name", { type: "${tableType}" })
             schema: "customDataset",
             name: "name",
           },
-          disabled: false,
           fileName: "definitions/file.js",
           hermeticity: "NON_HERMETIC",
           query: "SELECT 1 AS id",
           ...(tableType === "incremental"
             ? {
                 incrementalQuery: "SELECT 1 AS id",
-                incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
-                onSchemaChange: "IGNORE",
-                protected: false,
               }
             : {}),
         },
@@ -639,9 +635,6 @@ publish("name", {
         tableType === "incremental"
           ? {
               incrementalQuery: "SELECT 1 AS id",
-              incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
-              onSchemaChange: "IGNORE",
-              protected: false,
             }
           : {};
       expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
@@ -659,7 +652,6 @@ publish("name", {
             schema: "customDataset",
             name: "name",
           },
-          disabled: false,
           fileName: "definitions/file.js",
           hermeticity: "NON_HERMETIC",
           query: "SELECT 1 AS id",
@@ -678,7 +670,6 @@ publish("name", {
             schema: "defaultDataset",
             name: "name",
           },
-          disabled: false,
           fileName: "definitions/file.js",
           hermeticity: "NON_HERMETIC",
           query: "SELECT 1 AS id",
@@ -840,16 +831,12 @@ publish("name", { type: "${tableType}" })
             schema: "customDataset",
             name: "name",
           },
-          disabled: false,
           fileName: "definitions/file.js",
           hermeticity: "NON_HERMETIC",
           query: "SELECT 1 AS id",
           ...(tableType === "incremental"
             ? {
                 incrementalQuery: "SELECT 1 AS id",
-                incrementalStrategy: "INCREMENTAL_STRATEGY_UNSPECIFIED",
-                onSchemaChange: "IGNORE",
-                protected: false,
               }
             : {}),
         },
@@ -1803,7 +1790,6 @@ publish("name", {
           canonicalTarget: baseTarget,
           type: "table",
           enumType: "TABLE",
-          disabled: false,
           fileName: "definitions/base.sqlx",
           hermeticity: "NON_HERMETIC",
           query: "\nSELECT 1 AS id",
@@ -1814,7 +1800,6 @@ publish("name", {
           dependencyTargets: [baseTarget],
           type: "view",
           enumType: "VIEW",
-          disabled: false,
           fileName: "definitions/view.sqlx",
           hermeticity: "NON_HERMETIC",
           query: "\nSELECT * FROM `google.com:my-project.ds.base`",
@@ -2400,6 +2385,53 @@ SELECT 1`,
     test("actions compile without errors when no dataset is set anywhere", () => {
       const graph = compileWith(noDatasetSettings, allActionTypes);
       expect(graph.graphErrors.compilationErrors).deep.equals([]);
+    });
+
+    [
+      {
+        label: "without builtinAssertionNamePrefix",
+        workflowSettings: noDatasetSettings,
+        expectedPrefix: "",
+      },
+      {
+        label: "with builtinAssertionNamePrefix",
+        workflowSettings: `${noDatasetSettings}builtinAssertionNamePrefix: builtin\n`,
+        expectedPrefix: "builtin_",
+      },
+    ].forEach(({ label, workflowSettings, expectedPrefix }) => {
+      test(`inline assertion names omit dataset prefix when no dataset is set (${label})`, () => {
+        const graph = compileWith(workflowSettings, {
+          "with_assertions.sqlx": `config { type: "table", assertions: { uniqueKey: ["id"], nonNull: ["id"] } }\nSELECT 1 AS id`,
+        });
+        expect(graph.graphErrors.compilationErrors).deep.equals([]);
+        expect(
+          graph.assertions.map((assertion) => ({
+            target: asPlainObject(assertion.target),
+            canonicalTarget: asPlainObject(assertion.canonicalTarget),
+          })),
+        ).deep.equals([
+          {
+            target: {
+              database: "my-project",
+              name: `${expectedPrefix}with_assertions_assertions_uniqueKey_0`,
+            },
+            canonicalTarget: {
+              database: "my-project",
+              name: `${expectedPrefix}with_assertions_assertions_uniqueKey_0`,
+            },
+          },
+          {
+            target: {
+              database: "my-project",
+              name: `${expectedPrefix}with_assertions_assertions_rowConditions`,
+            },
+            canonicalTarget: {
+              database: "my-project",
+              name: `${expectedPrefix}with_assertions_assertions_rowConditions`,
+            },
+          },
+        ]);
+      });
     });
 
     test("actions compile without errors when no project is set anywhere", () => {

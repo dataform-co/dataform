@@ -108,6 +108,7 @@ export abstract class ActionBuilder<T> {
       name: targetFromConfig.name,
       schema: targetFromConfig.schema || defaultSchema || undefined,
       database: targetFromConfig.database || projectConfig.defaultDatabase || undefined,
+      ...(targetFromConfig.targetType ? { targetType: targetFromConfig.targetType } : {}),
     });
     if (options?.validateTarget) {
       this.validateTarget(targetFromConfig, target, fileName, options.validateFields);
@@ -343,9 +344,10 @@ export abstract class ActionBuilder<T> {
     const assertionPrefix = !!this.session.projectConfig.builtinAssertionNamePrefix
       ? `${this.session.projectConfig.builtinAssertionNamePrefix}_`
       : "";
+    const targetSchemaPrefix = parentTarget.schema ? `${parentTarget.schema}_` : "";
     // The name embeds the dataset of the parent action, which can contain '.' when it comes from
     // `defaultDataset`. Action names cannot contain '.', so it is replaced with '_'.
-    return `${assertionPrefix}${parentTarget.schema}_${parentTarget.name}_${suffix}`.replace(
+    return `${assertionPrefix}${targetSchemaPrefix}${parentTarget.name}_${suffix}`.replace(
       /\./g,
       "_",
     );
