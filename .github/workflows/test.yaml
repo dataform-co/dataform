@@ -91,8 +91,8 @@ jobs:
         run: echo "period=$(date -u +%Y-%m)" >> "${GITHUB_OUTPUT}"
 
       # Disable Bazel 9's unpacked repo contents cache on CI runners (faster overall and half the
-      # size) without modifying repo .bazelrc. Only non-PR runs save cache so PRs read main's
-      # cache without filling the 10 GB quota or poisoning it.
+      # size) without modifying repo .bazelrc. Only `main` runs save cache so PRs and feature-branch
+      # dispatches read `main`'s cache without filling the 10 GB quota or poisoning it.
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
@@ -108,7 +108,7 @@ jobs:
             - pnpm-workspace.yaml
             - package.json
           bazelrc: common --repo_contents_cache=
-          cache-save: ${{ github.event_name != 'pull_request' }}
+          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
 
       # MODULE.bazel sets `use_home_npmrc = True`, so aspect_rules_js requires ~/.npmrc to exist.
       # An empty file keeps the default public npm registry (Cloud Build writes its own).
