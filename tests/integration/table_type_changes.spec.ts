@@ -30,6 +30,10 @@ integrationSuite(
     const uniqueSuffix = makeUniqueSuffix();
     const dataset = `${DATASET_PREFIX}_${uniqueSuffix}`;
     const sourceTableFqn = `\`${INTEGRATION_TEST_PROJECT}.${dataset}.source_table\``;
+    // Dedicated base table for the dry-run conflicting-types test so concurrent materialized-view
+    // deletions over `source_table` in sibling parallel tests cannot trigger BigQuery HTTP 404
+    // errors during dry-run planning of the aggregate validation SELECT.
+    const dryRunSourceTableFqn = `\`${INTEGRATION_TEST_PROJECT}.${dataset}.dryrun_source_table\``;
 
     const projectConfig: dataform.IProjectConfig = {
       warehouse: "bigquery",
@@ -65,13 +69,13 @@ integrationSuite(
       await executeSql(`CREATE TABLE ${fqnOf(name)} AS SELECT 1 AS id, 'a' AS val`);
     };
 
-    const createView = async (name: string) => {
-      await executeSql(`CREATE VIEW ${fqnOf(name)} AS SELECT id, val FROM ${sourceTableFqn}`);
+    const createView = async (name: string, baseTableFqn: string = sourceTableFqn) => {
+      await executeSql(`CREATE VIEW ${fqnOf(name)} AS SELECT id, val FROM ${baseTableFqn}`);
     };
 
-    const createMaterializedView = async (name: string) => {
+    const createMaterializedView = async (name: string, baseTableFqn: string = sourceTableFqn) => {
       await executeSql(
-        `CREATE MATERIALIZED VIEW ${fqnOf(name)} AS SELECT id, COUNT(*) AS cnt FROM ${sourceTableFqn} GROUP BY id`,
+        `CREATE MATERIALIZED VIEW ${fqnOf(name)} AS SELECT id, COUNT(*) AS cnt FROM ${baseTableFqn} GROUP BY id`,
       );
     };
 
@@ -168,9 +172,14 @@ integrationSuite(
       await executeSql(
         `CREATE SCHEMA IF NOT EXISTS \`${INTEGRATION_TEST_PROJECT}.${dataset}\` OPTIONS(location='${INTEGRATION_TEST_LOCATION}')`,
       );
-      await executeSql(
-        `CREATE TABLE ${sourceTableFqn} AS SELECT 1 AS id, 'a' AS val UNION ALL SELECT 2 AS id, 'b' AS val`,
-      );
+      await Promise.all([
+        executeSql(
+          `CREATE TABLE ${sourceTableFqn} AS SELECT 1 AS id, 'a' AS val UNION ALL SELECT 2 AS id, 'b' AS val`,
+        ),
+        executeSql(
+          `CREATE TABLE ${dryRunSourceTableFqn} AS SELECT 1 AS id, 'a' AS val UNION ALL SELECT 2 AS id, 'b' AS val`,
+        ),
+      ]);
     });
 
     after("drop test dataset", { timeout: TEST_TIMEOUT_MS }, async () => {
@@ -494,8 +503,8 @@ integrationSuite(
         const viewName = "dryrun_view_to_mv";
         const tblName = "dryrun_table_to_view";
         await Promise.all([
-          createMaterializedView(mvName),
-          createView(viewName),
+          createMaterializedView(mvName, dryRunSourceTableFqn),
+          createView(viewName, dryRunSourceTableFqn),
           createTable(tblName),
         ]);
 
@@ -506,20 +515,20 @@ integrationSuite(
               target: targetOf(mvName),
               type: "table",
               enumType: dataform.TableType.TABLE,
-              query: `SELECT id, val FROM ${sourceTableFqn}`,
+              query: `SELECT id, val FROM ${dryRunSourceTableFqn}`,
             },
             {
               target: targetOf(viewName),
               type: "view",
               enumType: dataform.TableType.VIEW,
               materialized: true,
-              query: `SELECT id, COUNT(*) AS cnt FROM ${sourceTableFqn} GROUP BY id`,
+              query: `SELECT id, COUNT(*) AS cnt FROM ${dryRunSourceTableFqn} GROUP BY id`,
             },
             {
               target: targetOf(tblName),
               type: "view",
               enumType: dataform.TableType.VIEW,
-              query: `SELECT id, val FROM ${sourceTableFqn}`,
+              query: `SELECT id, val FROM ${dryRunSourceTableFqn}`,
             },
           ],
         });
@@ -553,7 +562,7 @@ integrationSuite(
           target: targetOf(mvName),
           type: "table",
           enumType: dataform.TableType.TABLE,
-          query: `SELECT nonexistent_column FROM ${sourceTableFqn}`,
+          query: `SELECT nonexistent_column FROM ${dryRunSourceTableFqn}`,
         });
         const brokenRun = await buildAndRun(brokenGraph, {}, { dryRun: true });
         const brokenDebug = formatRunDebug(brokenRun);
