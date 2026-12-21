@@ -187,6 +187,10 @@ export class Operation extends ActionBuilder<dataform.Operation> {
     if (config.filename) {
       this.proto.fileName = config.filename;
     }
+    const alias = this.configureAlias(unverifiedConfig, this.proto.target, fileName);
+    if (alias) {
+      this.proto.alias = alias;
+    }
     if (config.reservation) {
       if (!this.proto.actionDescriptor) {
         this.proto.actionDescriptor = {};
