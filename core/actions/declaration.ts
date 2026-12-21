@@ -135,6 +135,10 @@ export class Declaration extends ActionBuilder<dataform.Declaration> {
     }
     this.proto.fileName = config.filename || filename;
     this.proto.tags = config.tags || [];
+    const alias = this.configureAlias(unverifiedConfig, this.proto.target, this.getErrorFileName());
+    if (alias) {
+      this.proto.alias = alias;
+    }
     return this;
   }
 

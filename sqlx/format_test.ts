@@ -7,6 +7,16 @@ import { suite, test } from "df/testing";
 
 suite("@dataform/sqlx", () => {
   suite("formatter", () => {
+    test("formats JavaScript consistently", () => {
+      const input = "function foo(){return 1;}";
+      const expected = "function foo() {\n  return 1;\n}\n";
+
+      const formatted = format(input, "js");
+
+      expect(formatted).equal(expected);
+      expect(format(formatted, "js")).equal(formatted);
+    });
+
     test("correctly formats a simple SQLX file", async () => {
       const filePath = path.join(process.env.TEST_TMPDIR, "simple.sqlx");
       const fileContents = `config { type: "view",

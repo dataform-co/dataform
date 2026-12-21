@@ -38,6 +38,22 @@ export const assertProjectDirExists = (argv: yargs.Arguments<IProjectDirArgs>) =
 export const splitCommas = (raw: string[] | null) =>
   raw ? raw.map((value) => value.split(",")).flat() : [];
 
+// Rejects a selector flag that is given but whose entries are all empty, e.g. `--actions`,
+// `--actions ""`, `--actions ,` or `--actions $UNSET`. With no entries, the flag would otherwise
+// act as if it were absent and select every action; with only empty entries, it would select
+// nothing, or for `--tags` only actions tagged "".
+// A list with at least one non-empty entry, such as `--tags a,`, is left as it is.
+export const nonEmptySelector =
+  (name: string, noun: string, everyAction = "select every action") =>
+  (argv: yargs.Arguments) => {
+    const value = argv[name];
+    if (Array.isArray(value) && value.every((entry) => entry === "")) {
+      throw new Error(
+        `--${name} needs at least one ${noun}. To ${everyAction}, leave out --${name}.`,
+      );
+    }
+  };
+
 export interface IActionsArgs {
   actions?: string[];
 }
@@ -46,12 +62,13 @@ export const actionsOption: INamedOption<yargs.Options, IActionsArgs> = {
   name: "actions",
   option: {
     describe:
-      "Actions to run (comma-separated or repeatable). Each entry is an action name or a " +
-      "fully-qualified database.schema.name (or 4-part database.catalog.namespace.name) target, " +
-      "and may include '*' wildcards.",
+      "Actions to run (comma-separated or repeatable). Each entry is an action name, an " +
+      "unqualified action alias, or a fully-qualified database.schema.name (or 4-part " +
+      "database.catalog.namespace.name) target, and may include '*' wildcards.",
     type: "array",
     coerce: splitCommas,
   },
+  check: nonEmptySelector("actions", "action"),
 };
 
 export interface ICredentialsArgs extends IProjectDirArgs {

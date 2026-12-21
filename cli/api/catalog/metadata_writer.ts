@@ -8,6 +8,7 @@ import {
   isSupportedCatalogLocation,
 } from "df/cli/api/catalog/request_builder";
 import type { IStderrLike } from "df/cli/api/lineage/emitter";
+import { DEFAULT_UNIVERSE_DOMAIN } from "df/cli/api/universe_domain";
 import { coerceAsError } from "df/common/errors/errors";
 import { sleep } from "df/common/promises";
 import { version } from "df/core/version";
@@ -134,6 +135,18 @@ export class KnowledgeCatalogMetadataWriter {
 
     const targetProject = target.database || this.credentials.projectId;
     const targetFqn = `${targetProject}.${target.schema}.${target.name}`;
+
+    // googleapis.com is the GDU default, including on service-account keys created today.
+    // Knowledge Catalog is not supported outside GDU, so skip writes for any other universe.
+    const universeDomain = this.credentials.universeDomain?.trim().toLowerCase();
+    if (universeDomain && universeDomain !== DEFAULT_UNIVERSE_DOMAIN) {
+      this.stderr.write(
+        `Warning: Skipping Knowledge Catalog metadata write for ${targetFqn}: ` +
+          `Knowledge Catalog is not supported when credentials.universeDomain targets a non-default universe.\n`,
+      );
+      return;
+    }
+
     const trimmedLocation = location?.trim() || "";
 
     if (!isSupportedCatalogLocation(trimmedLocation)) {
