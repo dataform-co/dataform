@@ -55,12 +55,15 @@ export const compileCommand: ICommand<ICompileArgs> = {
       // a clean graph; if compilation produced errors we print the full graph
       // plus the errors, keeping graph-level errors as-is.
       const hasSelector =
-        (argv.outputActions?.length ?? 0) > 0 || (argv.outputTags?.length ?? 0) > 0;
+        (argv.outputActions?.length ?? 0) > 0 ||
+        (argv.outputTags?.length ?? 0) > 0 ||
+        !!argv.outputFilter;
       const outputGraph =
         hasSelector && !compiledGraphHasErrors(compiledGraph)
           ? prune(compiledGraph, {
               actions: argv.outputActions,
               tags: argv.outputTags,
+              filter: argv.outputFilter,
               includeDependencies: argv.outputIncludeDeps,
               includeDependents: argv.outputIncludeDependents,
             })

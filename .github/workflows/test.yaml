@@ -74,6 +74,9 @@ jobs:
       - name: Run Dependabot PR note script tests
         run: ./scripts/dependabot_pr_note_test.py
 
+      - name: Run fork PR tests script tests
+        run: ./scripts/run_fork_pr_tests_test.py
+
   # Unit and integration tests run on Cloud Build (cloudbuild-test.yaml); this job only
   # builds the packages and the smoke test bundle that the Windows job needs.
   build-linux:
