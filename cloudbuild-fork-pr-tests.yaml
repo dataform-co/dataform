@@ -1,0 +1,37 @@
+# Runs the Cloud Build tests on fork PRs once a maintainer has reviewed them
+# (see scripts/run_fork_pr_tests): when a PR is approved at its head commit, or
+# when a maintainer comments `/test <sha>`. The push triggers in _TEST_TRIGGERS only
+# run on branches of this repo, so fork PRs get their checks this way.
+# Intended to run every few minutes from a scheduled Cloud Build trigger, with
+# a service account that may run the triggers and read the GitHub token secret.
+# Run the trigger with _DRY_RUN=true to only log what the job would do.
+substitutions:
+  _TEST_TRIGGERS: "test-push-trigger,canary-test-push-trigger"
+  _MIN_APPROVALS: "1"
+  _WINDOW_MINUTES: "30"
+  _DRY_RUN: "false"
+steps:
+  - name: "gcr.io/cloud-builders/gcloud"
+    env:
+      - "TEST_TRIGGERS=${_TEST_TRIGGERS}"
+      - "MIN_APPROVALS=${_MIN_APPROVALS}"
+      - "WINDOW_MINUTES=${_WINDOW_MINUTES}"
+      - "DRY_RUN=${_DRY_RUN}"
+      - "PROJECT_ID=${PROJECT_ID}"
+      - "REGION=${LOCATION}"
+    # The script reads GITHUB_TOKEN from the environment; the token is never
+    # written to disk.
+    secretEnv: ["GITHUB_TOKEN"]
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      # Secret Manager payloads may end with a newline, which would be sent as
+      # part of the Authorization header.
+      GITHUB_TOKEN="$(printf '%s' "${GITHUB_TOKEN}" | tr -d '\r\n')"
+      export GITHUB_TOKEN
+      ./scripts/run_fork_pr_tests
+availableSecrets:
+  secretManager:
+    - versionName: projects/$PROJECT_ID/secrets/github-token-access/versions/latest
+      env: "GITHUB_TOKEN"
+timeout: 300s

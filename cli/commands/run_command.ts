@@ -250,6 +250,7 @@ export const runCommand: ICommand<IRunArgs> = {
         includeDependents: argv.includeDependents,
         includeAssertions: argv.includeAssertions,
         tags: argv.tags,
+        filter: argv.filter,
         timeoutMillis: argv.executionTimeout || undefined,
         jitTimeoutMillis: argv.jitTimeout || undefined,
       },
