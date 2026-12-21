@@ -390,6 +390,12 @@ message ActionConfig {
     // Configuration options for a Lakehouse (4-part) table. Cannot be combined
     // with `dataset` or `iceberg`.
     LakehouseConfig lakehouse = 27;
+
+    // Optional. Globally unique, unqualified alias used to reference this table
+    // in `ref()`, `resolve()`, `dependencies`, and action selectors instead of
+    // its `name`. Cannot contain `.` or equal `name`, and must not collide with
+    // any other action's `name` or `alias`.
+    optional string alias = 28;
   }
 
   // Knowledge Catalog (Dataplex) metadata for a data object. During execution,
@@ -491,6 +497,12 @@ message ActionConfig {
     // doesn't also apply its `labels` to its jobs. See `defaultJobLabels` for
     // the allowed keys and values.
     map<string, string> job_labels = 22;
+
+    // Optional. Globally unique, unqualified alias used to reference this view
+    // in `ref()`, `resolve()`, `dependencies`, and action selectors instead of
+    // its `name`. Cannot contain `.` or equal `name`, and must not collide with
+    // any other action's `name` or `alias`.
+    optional string alias = 23;
   }
 
   enum OnSchemaChange {
@@ -651,6 +663,12 @@ message ActionConfig {
     // be combined with `dataset` or `iceberg`. Requires `defaultDataset` in
     // `workflow_settings.yaml`.
     LakehouseConfig lakehouse = 32;
+
+    // Optional. Globally unique, unqualified alias used to reference this
+    // incremental table in `ref()`, `resolve()`, `dependencies`, and action
+    // selectors instead of its `name`. Cannot contain `.` or equal `name`, and
+    // must not collide with any other action's `name` or `alias`.
+    optional string alias = 33;
   }
 
   message AssertionConfig {
@@ -704,6 +722,12 @@ message ActionConfig {
     // `defaultJobLabels` in `workflow_settings.yaml`. See `defaultJobLabels`
     // for the allowed keys and values.
     map<string, string> job_labels = 13;
+
+    // Optional. Globally unique, unqualified alias used to reference this
+    // assertion in `ref()`, `resolve()`, `dependencies`, and action selectors
+    // instead of its `name`. Cannot contain `.` or equal `name`, and must not
+    // collide with any other action's `name` or `alias`.
+    optional string alias = 14;
   }
 
   message OperationConfig {
@@ -766,6 +790,13 @@ message ActionConfig {
     // Configuration options for a Lakehouse (4-part) operation target. Requires
     // `hasOutput: true` and cannot be combined with `dataset`.
     LakehouseConfig lakehouse = 15;
+
+    // Optional. Globally unique, unqualified alias used to reference this
+    // operation in `dependencies`, action selectors, and (when `hasOutput` is
+    // true) `ref()` and `resolve()` instead of its `name`. Cannot contain `.`
+    // or equal `name`, and must not collide with any other action's `name` or
+    // `alias`.
+    optional string alias = 16;
   }
 
   message DeclarationConfig {
@@ -793,6 +824,12 @@ message ActionConfig {
     // Configuration options for a Lakehouse (4-part) declaration target. Cannot
     // be combined with `dataset`.
     LakehouseConfig lakehouse = 8;
+
+    // Optional. Globally unique, unqualified alias used to reference this
+    // declaration in `ref()`, `resolve()`, and `dependencies` instead of its
+    // `name`. Cannot contain `.` or equal `name`, and must not collide with any
+    // other action's `name` or `alias`.
+    optional string alias = 9;
   }
 
   message NotebookConfig {
@@ -825,6 +862,11 @@ message ActionConfig {
     // When set to true, assertions dependent upon any dependency will
     // be add as dedpendency to this action
     bool depend_on_dependency_assertions = 9;
+
+    // Optional. Globally unique, unqualified alias used to reference this
+    // notebook instead of its `name`. Cannot contain `.` or equal `name`, and
+    // must not collide with any other action's `name` or `alias`.
+    optional string alias = 10;
 
     // A notebook runtime field definition could be added here, to allow atomic
     // runtime settings of notebooks.
@@ -869,6 +911,11 @@ message ActionConfig {
     // `defaultJobLabels` in `workflow_settings.yaml`. See `defaultJobLabels`
     // for the allowed keys and values.
     map<string, string> job_labels = 15;
+
+    // Optional. Globally unique, unqualified alias used to reference this data
+    // preparation instead of its `name`. Cannot contain `.` or equal `name`,
+    // and must not collide with any other action's `name` or `alias`.
+    optional string alias = 16;
 
     message ErrorTableConfig {
       // The name of the error table.

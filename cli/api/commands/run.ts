@@ -216,6 +216,7 @@ export class Runner {
   }
 
   private readonly warehouseStateByTarget: Map<string, dataform.ITableMetadata>;
+  private readonly targetAliasByTarget: Map<string, dataform.ITargetAlias>;
   private readonly executionSql: ExecutionSql;
   private readonly executionOptions: IExecutionOptions;
 
@@ -261,6 +262,12 @@ export class Runner {
     graph.warehouseState.tables?.forEach((tableMetadata) =>
       this.warehouseStateByTarget.set(targetIdentityKey(tableMetadata.target), tableMetadata),
     );
+    this.targetAliasByTarget = new Map<string, dataform.ITargetAlias>();
+    graph.targetAliases?.forEach((entry) => {
+      if (entry?.target && entry.alias) {
+        this.targetAliasByTarget.set(targetIdentityKey(entry.target), entry);
+      }
+    });
     this.executedActionTargets = new Set(
       this.runResult.actions
         .filter((action) => action.status !== dataform.ActionResult.ExecutionStatus.RUNNING)
@@ -1071,12 +1078,25 @@ export class Runner {
         dataform.JitCompilationTargetType.JIT_COMPILATION_TARGET_TYPE_ASSERTION;
     }
 
+    const targetAliasesByKey = new Map<string, dataform.ITargetAlias>();
+    for (const target of [action.target, ...(action.dependencyTargets || [])]) {
+      if (!target) {
+        continue;
+      }
+      const key = targetIdentityKey(target);
+      const entry = this.targetAliasByTarget.get(key);
+      if (entry) {
+        targetAliasesByKey.set(key, entry);
+      }
+    }
+    const targetAliases = Array.from(targetAliasesByKey.values());
     const jitRequest = dataform.JitCompilationRequest.create({
       target: action.target,
       dependencies: action.dependencyTargets,
       jitCode: action.jitCode,
       compilationTargetType,
       jitData: this.graph.jitData,
+      ...(targetAliases.length > 0 ? { targetAliases } : {}),
     });
 
     let cancelHandler: ((...args: any[]) => void) | undefined;
