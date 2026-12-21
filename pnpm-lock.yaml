@@ -221,8 +221,8 @@ importers:
         specifier: ^11.4.1
         version: 11.4.1
       glob:
-        specifier: 14.0.6
-        version: 14.0.6
+        specifier: 14.0.7
+        version: 14.0.7
       google-auth-library:
         specifier: ^11.3.4
         version: 11.3.4(supports-color@8.1.1)
@@ -1461,8 +1461,8 @@ packages:
     resolution: {integrity: sha512-AOIgSQCepiJYwP3ARnGx+5VnTu2HBYdzbGP45eLw1vr3zB3vZLeyed1sC9hnbcOc9/SrMyM5RPQrkGz4aS9Zow==}
     engines: {node: '>= 6'}
 
-  glob@14.0.6:
-    resolution: {integrity: sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==}
+  glob@14.0.7:
+    resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
     engines: {node: 18 || 20 || >=22}
 
   google-auth-library@11.3.4:
@@ -3269,7 +3269,7 @@ snapshots:
     dependencies:
       is-glob: 4.0.3
 
-  glob@14.0.6:
+  glob@14.0.7:
     dependencies:
       minimatch: 11.0.10
       minipass: 7.1.3
@@ -3398,7 +3398,7 @@ snapshots:
     dependencies:
       config-chain: 1.1.13
       editorconfig: 3.0.2
-      glob: 14.0.6
+      glob: 14.0.7
       js-cookie: 3.0.8
       nopt: 10.0.1
 
@@ -3643,7 +3643,7 @@ snapshots:
       escodegen: 2.1.0
       espree: 9.6.1
       estraverse: 5.3.0
-      glob: 14.0.6
+      glob: 14.0.7
       jsdoc: 4.0.5
       minimist: 1.2.8
       protobufjs: 8.8.1
