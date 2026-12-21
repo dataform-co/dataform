@@ -156,6 +156,7 @@ function stripUnformattableText(
       switch (part.type) {
         case SyntaxTreeNodeType.SQL_LITERAL_STRING:
         case SyntaxTreeNodeType.SQL_LITERAL_MULTILINE_STRING:
+        case SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER:
         case SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER: {
           placeholders[placeholderId] = part;
           return placeholderId;
@@ -246,6 +247,7 @@ function formatSqlQueryPlaceholder(node: SyntaxTreeNode, jsIndent: string): stri
     case SyntaxTreeNodeType.JAVASCRIPT_TEMPLATE_STRING_PLACEHOLDER:
       return formatJavaScriptPlaceholder(node, jsIndent);
     case SyntaxTreeNodeType.SQL_LITERAL_STRING:
+    case SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER:
     case SyntaxTreeNodeType.SQL_COMMENT:
       return formatEveryLine(node.concatenate(), (line) => `${jsIndent}${line.trimStart()}`);
     case SyntaxTreeNodeType.SQL_LITERAL_MULTILINE_STRING:
