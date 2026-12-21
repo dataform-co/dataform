@@ -60,7 +60,8 @@ This is where `input` and `expect` come from.
 
 ▸ **dataset**(`ref`: `Resolvable`): `this`
 
-Sets the schema (BigQuery dataset) in which to create the output of this action.
+Sets the entity (table, view, or incremental table) that this unit test runs against.
+Accepts a target reference or an unqualified action alias.
 
 **Parameters:**
 
@@ -92,7 +93,8 @@ ___
 
 ▸ **input**(`refName`: `string | string[]`, `contextableQuery`: `Contextable<IActionContext, string>`): `this`
 
-Sets the input query to unit test against.
+Sets the input query to unit test against. Matches by exact target or, when uniquely resolved,
+the same underlying action (including unqualified aliases).
 
 **Parameters:**
 
