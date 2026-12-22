@@ -7,6 +7,16 @@ import { suite, test } from "df/testing";
 
 suite("@dataform/sqlx", () => {
   suite("formatter", () => {
+    test("formats JavaScript consistently", () => {
+      const input = "function foo(){return 1;}";
+      const expected = "function foo() {\n  return 1;\n}\n";
+
+      const formatted = format(input, "js");
+
+      expect(formatted).equal(expected);
+      expect(format(formatted, "js")).equal(formatted);
+    });
+
     test("correctly formats a simple SQLX file", async () => {
       const filePath = path.join(process.env.TEST_TMPDIR, "simple.sqlx");
       const fileContents = `config { type: "view",
@@ -286,6 +296,74 @@ post_operations {
     """1""" AS inner_sql
 }
 `);
+    });
+
+    test("preserves backtick-quoted identifiers containing comment syntax and escapes", async () => {
+      const filePath = path.join(process.env.TEST_TMPDIR, "backtick_identifiers.sqlx");
+      const fileContents = `config {
+  type: "table",
+}
+
+SELECT
+  source_data_json.timestamp,
+  source_data_json.\`TEMPERATURE--BODY\`,
+  source_data_json.\`ENERGY_ACTIVE_IMPORT_REGISTER--BODY\`,
+
+   FROM
+  \`XXX.YYY.ZZZ\`
+`;
+      const expected = `config {
+  type: "table",
+}
+
+SELECT
+  source_data_json.timestamp,
+  source_data_json.\`TEMPERATURE--BODY\`,
+  source_data_json.\`ENERGY_ACTIVE_IMPORT_REGISTER--BODY\`,
+FROM
+  \`XXX.YYY.ZZZ\`
+`;
+      fs.writeFileSync(filePath, fileContents);
+      expect(await formatFile(filePath)).equal(expected);
+
+      const edgeCases = `# stray \` in hash comment
+SELECT
+  \`a/*b*/c\`,
+  \`d#e\`,
+  \`f\\\`--g\`,
+  \`h'i"j\`,
+  \`select\`,
+  \`col_$&_$$\`,
+  \`col--\${suffix}\`
+FROM
+  \`my-project.\${dataset}.my_table\`
+
+pre_operations {
+  select \`k}--m\` from t
+}
+`;
+      const expectedEdgeCases = `# stray \` in hash comment
+SELECT
+  \`a/*b*/c\`,
+  \`d#e\`,
+  \`f\\\`--g\`,
+  \`h'i"j\`,
+  \`select\`,
+  \`col_$&_$$\`,
+  \`col--\${suffix}\`
+FROM
+  \`my-project.\${dataset}.my_table\`
+
+pre_operations {
+  SELECT
+    \`k}--m\`
+  FROM
+    t
+}
+`;
+      const formatted = format(edgeCases, "sqlx");
+      expect(formatted).equal(expectedEdgeCases);
+      expect(format(formatted, "sqlx")).equal(formatted);
     });
   });
 

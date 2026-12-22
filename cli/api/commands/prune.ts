@@ -1,3 +1,4 @@
+import { matchesFilter, parseFilter } from "df/cli/api/commands/filter";
 import { targetIdentityKey } from "df/cli/api/utils/targets";
 import { targetAsReadableString } from "df/core/targets";
 import * as utils from "df/core/utils";
@@ -71,9 +72,15 @@ function computeIncludedActionKeys(
 
   const hasActionSelector = runConfig.actions?.length > 0;
   const hasTagSelector = runConfig.tags?.length > 0;
+  // A filter is a selector even when it matches nothing: it must never fall back to "all actions".
+  const hasFilter = !!runConfig.filter;
+  if (hasFilter && (hasActionSelector || hasTagSelector)) {
+    // How a filter would combine with them (union or intersection) is left open for now.
+    throw new Error("A filter can't be combined with actions or tags.");
+  }
 
   // If no selectors, return all actions.
-  if (!hasActionSelector && !hasTagSelector) {
+  if (!hasActionSelector && !hasTagSelector && !hasFilter) {
     return { includedActionKeys: allActionKeys, keyByAction };
   }
 
@@ -81,18 +88,50 @@ function computeIncludedActionKeys(
 
   // Add all actions included by action filters.
   if (hasActionSelector) {
-    const candidates: utils.IMatchCandidate[] = keyedActions.map(({ action, key }) => {
+    const fullNames = new Set<string>();
+    const allAliases = new Set<string>();
+    const candidates: utils.IMatchCandidate[] = [];
+    keyedActions.forEach(({ action, key }) => {
       const fullName = targetAsReadableString(action.target);
-      return {
+      fullNames.add(fullName);
+      candidates.push({
         fullName,
         shortName: action.target.name,
         key,
         disambiguatedName: `${fullName} (${formatTargetParts(action.target)})`,
-      };
+      });
+      const alias = "alias" in action ? action.alias : undefined;
+      if (alias) {
+        allAliases.add(alias);
+        if (alias !== action.target.name) {
+          candidates.push({
+            shortName: alias,
+            key,
+            disambiguatedName: `${fullName} (alias: ${alias})`,
+          });
+        }
+      }
     });
-    utils
-      .matchCandidatePatterns(runConfig.actions, candidates)
-      .forEach((actionKey) => includedActionKeys.add(actionKey));
+    runConfig.actions.forEach((pattern) => {
+      if (pattern.includes(".") && !pattern.includes("*") && !fullNames.has(pattern)) {
+        const lastSegment = pattern.split(".").slice(-1)[0];
+        if (allAliases.has(lastSegment)) {
+          throw new Error(utils.qualifiedAliasErrorMsg(lastSegment));
+        }
+      }
+      utils
+        .matchCandidatePatterns([pattern], candidates)
+        .forEach((actionKey) => includedActionKeys.add(actionKey));
+    });
+  }
+
+  if (hasFilter) {
+    const filter = parseFilter(runConfig.filter);
+    keyedActions.forEach(({ action, key }) => {
+      if (matchesFilter(filter, action.tags || [])) {
+        includedActionKeys.add(key);
+      }
+    });
   }
 
   // Determine actions selected with --tag option and update applicable actions

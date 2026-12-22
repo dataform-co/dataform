@@ -7,11 +7,37 @@ import { targetStringifier } from "df/core/targets";
 import * as utils from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
+function collectTargetAliases(
+  compiledGraph: dataform.ICompiledGraph,
+): Map<string, dataform.ITargetAlias> {
+  const aliasesByTarget = new Map<string, dataform.ITargetAlias>();
+  const aliasedActions: Array<{ target?: dataform.ITarget | null; alias?: string | null }> = [
+    ...(compiledGraph.tables || []),
+    ...(compiledGraph.operations || []),
+    ...(compiledGraph.assertions || []),
+    ...(compiledGraph.declarations || []),
+    ...(compiledGraph.notebooks || []),
+    ...(compiledGraph.dataPreparations || []),
+  ];
+  for (const action of aliasedActions) {
+    if (action?.target && action.alias) {
+      aliasesByTarget.set(targetIdentityKey(action.target), {
+        target: action.target,
+        alias: action.alias,
+      });
+    }
+  }
+  return aliasesByTarget;
+}
+
 export async function build(
   compiledGraph: dataform.ICompiledGraph,
   runConfig: dataform.IRunConfig,
   dbadapter: dbadapters.IDbAdapter,
 ) {
+  // Collect aliases before pruning so JiT actions still see aliases for upstream dependencies
+  // omitted when running without --include-deps.
+  const aliasesByTarget = collectTargetAliases(compiledGraph);
   const prunedGraph = prune(compiledGraph, runConfig);
 
   const allInvolvedTargets = new Set<string>(
@@ -25,21 +51,25 @@ export async function build(
       dbadapter,
       Array.from(allInvolvedTargets).map((target) => targetStringifier.parse(target)),
     ),
+    aliasesByTarget,
   ).build();
 }
 
 export class Builder {
   private readonly executionSql: ExecutionSql;
+  private readonly aliasesByTarget: Map<string, dataform.ITargetAlias>;
 
   constructor(
     private readonly prunedGraph: dataform.ICompiledGraph,
     private readonly runConfig: dataform.IRunConfig,
     private readonly warehouseState: dataform.IWarehouseState,
+    aliasesByTarget?: Map<string, dataform.ITargetAlias>,
   ) {
     this.executionSql = new ExecutionSql(
       prunedGraph.projectConfig,
       prunedGraph.dataformCoreVersion || "1.0.0",
     );
+    this.aliasesByTarget = aliasesByTarget || collectTargetAliases(prunedGraph);
     prunedGraph.tables.forEach(utils.setOrValidateTableEnumType);
   }
 
@@ -62,6 +92,20 @@ export class Builder {
       this.prunedGraph.assertions.map((a) => this.buildAssertion(a)),
       this.prunedGraph.propertyGraphs.map((g) => this.buildPropertyGraph(g)),
     );
+    const targetAliasesByKey = new Map<string, dataform.ITargetAlias>();
+    for (const action of actions) {
+      for (const target of [action.target, ...(action.dependencyTargets || [])]) {
+        if (!target) {
+          continue;
+        }
+        const key = targetIdentityKey(target);
+        const entry = this.aliasesByTarget.get(key);
+        if (entry) {
+          targetAliasesByKey.set(key, entry);
+        }
+      }
+    }
+    const targetAliases = Array.from(targetAliasesByKey.values());
     return dataform.ExecutionGraph.create({
       projectConfig: this.prunedGraph.projectConfig,
       runConfig: this.runConfig,
@@ -69,6 +113,7 @@ export class Builder {
       declarationTargets: this.prunedGraph.declarations.map((declaration) => declaration.target),
       actions,
       jitData: this.prunedGraph.jitData,
+      ...(targetAliases.length > 0 ? { targetAliases } : {}),
     });
   }
 

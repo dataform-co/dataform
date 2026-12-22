@@ -172,7 +172,7 @@ For full protocol message tables, see [`property_graph_config.proto` in the Conf
 | `semantic_model` | Yes | List of semantic models (must contain 1 model). |
 | `disabled` | No | If `true`, skips executing the property graph action while keeping it referenceable via `ref()`. |
 | `depend_on_dependency_assertions` | No | If `true`, adds assertions attached to referenced dependencies as dependencies of this graph action. |
-| `tags` | No | User-defined action tags for selective execution (`dataform run --tags ...`). |
+| `tags` | No | User-defined action tags for selective execution (`dataform run --tags ...` or `--filter ...`). |
 | `job_labels` | No | Key-value pairs of BigQuery job labels applied to the graph creation job (merged with `defaultJobLabels` from `workflow_settings.yaml`, with keys defined here taking precedence). |
 
 Model-level `description` and `ai_context` (`instructions` and `examples`) on `semantic_model[0]` populate Dataform's action metadata (`PropertyGraph.description`) only and are not emitted in the BigQuery DDL because `CREATE PROPERTY GRAPH` does not support graph-level `OPTIONS`.
@@ -198,9 +198,12 @@ Each entry under `entities` (or its alias `datasets`) compiles to a `NODE TABLES
 | :--- | :--- | :--- |
 | Dataform `ref` shorthand | `source: { ref: "authors" }` | Yes |
 | Qualified Dataform `ref` | `source: { ref: { name: "authors", schema: "raw", database: "my-proj", include_dependent_assertions: true } }` | Yes |
-| `bigquery:` table shorthand | `source: "bigquery:my-proj.raw.authors"` | No (external table) |
-| Bare 3-part table identifier | `source: "my-proj.raw.authors"` | No (external table) |
-| GCP table resource URI (no leading `//`) | `source: "bigquery.googleapis.com/projects/my-proj/datasets/raw/tables/authors"` | No (external table) |
+| Lakehouse Dataform `ref` | `source: { ref: { name: "authors", catalog: "my_cat", namespace: "my_ns" } }` | Yes |
+| `bigquery:` table shorthand | `source: "bigquery:my-proj.raw.authors"` or `"bigquery:my-proj.my_cat.my_ns.authors"` | No (external table) |
+| Bare 3-part / 4-part table identifier | `source: "my-proj.raw.authors"` or `"my-proj.my_cat.my_ns.authors"` | No (external table) |
+| GCP table resource URI (no leading `//`) | `source: "bigquery.googleapis.com/projects/my-proj/datasets/raw/tables/authors"` or `"biglake.googleapis.com/projects/my-proj/catalogs/my_cat/namespaces/my_ns/tables/authors"` | No (external table) |
+
+- **Lakehouse backing tables:** On `source.ref`, pass `catalog` and `namespace` (or `lakehouse: { catalog, namespace }`, or `lakehouse: {}` to fall back to `defaultLakehouseConfig` in `workflow_settings.yaml`) instead of `schema`. External Lakehouse sources use a 4-part identifier or `biglake.googleapis.com/...` table URI. The graph's own `deployments[0].target` remains a 3-part BigQuery dataset target.
 
 #### Properties (`fields`)
 

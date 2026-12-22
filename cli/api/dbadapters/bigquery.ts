@@ -30,7 +30,7 @@ import { parseBigqueryEvalError } from "df/cli/api/utils/error_parsing";
 import { LimitedResultSet } from "df/cli/api/utils/results";
 import { isLakehouseTarget } from "df/cli/api/utils/targets";
 import { coerceAsError } from "df/common/errors/errors";
-import { retry } from "df/common/promises";
+import { retry, sleep } from "df/common/promises";
 import { quoteIdentifierPath } from "df/core/compilation_sql";
 import { dataform } from "df/protos/ts";
 
@@ -47,6 +47,12 @@ const BIGQUERY_DATE_RELATED_FIELDS = [
 ];
 
 const BIGQUERY_INTERNAL_ERROR_JOB_MAX_ATTEMPTS = 3;
+// BigQuery limits table metadata/write operations to 5 per 10 seconds per table. Retrying
+// idempotent Lakehouse DDL statements (ALTER TABLE metadata updates and DROP TABLE IF EXISTS)
+// with 2s, 4s, 8s exponential backoff (14s total) clears the 10-second sliding window even under
+// worst-case consecutive bursts.
+const LAKEHOUSE_DDL_RATE_LIMIT_MAX_ATTEMPTS = 4;
+const LAKEHOUSE_DDL_RATE_LIMIT_INITIAL_DELAY_MILLIS = 2000;
 
 export { IBigQueryExecutionOptions };
 
@@ -99,6 +105,7 @@ export function getBigQueryClientOptions(
     // Unset proto string fields read as "", which BigQuery rejects as a job location. Pass
     // undefined instead so that BigQuery auto-selects the location.
     location: credentials.location || undefined,
+    universeDomain: credentials.universeDomain || undefined,
     ...getGoogleAuthOptions(credentials, authClient),
   };
 }
@@ -127,6 +134,7 @@ export class BigQueryDbAdapter implements IDbAdapter {
   private bigQueryCredentials: dataform.IBigQuery;
   private clientProvider: BigQueryClientProvider;
   private knowledgeCatalogMetadataWriter: KnowledgeCatalogMetadataWriter;
+  private sleepFn: (millis: number) => Promise<void>;
 
   constructor(
     credentials: dataform.IBigQuery,
@@ -134,12 +142,14 @@ export class BigQueryDbAdapter implements IDbAdapter {
       concurrencyLimit?: number;
       clientProvider?: BigQueryClientProvider;
       knowledgeCatalogMetadataWriter?: KnowledgeCatalogMetadataWriter;
+      sleepFn?: (millis: number) => Promise<void>;
     },
   ) {
     this.bigQueryCredentials = credentials;
     this.clientProvider = options?.clientProvider || createBigQueryClientProvider(credentials);
     this.knowledgeCatalogMetadataWriter =
       options?.knowledgeCatalogMetadataWriter || new KnowledgeCatalogMetadataWriter(credentials);
+    this.sleepFn = options?.sleepFn || sleep;
 
     // Bigquery allows 50 concurrent queries, and a rate limit of 100/user/second by default.
     // These limits should be safely low enough for most projects.
@@ -389,9 +399,9 @@ export class BigQueryDbAdapter implements IDbAdapter {
           `Cannot delete Lakehouse table "${target.schema}.${target.name}" without a target database (project).`,
         );
       }
-      await this.execute(
+      await this.executeWithRateLimitRetry(
         `drop table if exists ${quoteIdentifierPath(`${target.database}.${target.schema}.${target.name}`)}`,
-        { bigquery: options?.bigquery },
+        options,
       );
       return;
     }
@@ -473,7 +483,9 @@ export class BigQueryDbAdapter implements IDbAdapter {
     }
     // BigQuery's tables.patch REST endpoint rejects 4-part Lakehouse Iceberg tables, so apply
     // table and top-level column descriptions via SQL DDL instead. BigQuery does not allow
-    // mixing table SET OPTIONS and ALTER COLUMN in a single ALTER TABLE statement.
+    // mixing table SET OPTIONS and ALTER COLUMN in a single ALTER TABLE statement, so execute
+    // each statement independently with rate-limit retry so an already completed table
+    // description update is never re-executed if the column update hits the 5/10s limit.
     const qualifiedTable = quoteIdentifierPath(
       `${target.database}.${target.schema}.${target.name}`,
     );
@@ -496,7 +508,29 @@ export class BigQueryDbAdapter implements IDbAdapter {
     if (alterColumns.length > 0) {
       statements.push(`ALTER TABLE ${qualifiedTable} ${alterColumns.join(", ")};`);
     }
-    await this.execute(statements.join("\n"), { bigquery: options?.bigquery });
+
+    for (const statement of statements) {
+      await this.executeWithRateLimitRetry(statement, options);
+    }
+  }
+
+  private async executeWithRateLimitRetry(
+    statement: string,
+    options?: { bigquery?: IBigQueryExecutionOptions },
+  ): Promise<void> {
+    let delayMillis = LAKEHOUSE_DDL_RATE_LIMIT_INITIAL_DELAY_MILLIS;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.execute(statement, { bigquery: options?.bigquery });
+        return;
+      } catch (e) {
+        if (attempt >= LAKEHOUSE_DDL_RATE_LIMIT_MAX_ATTEMPTS || !isBigQueryRateLimitError(e)) {
+          throw e;
+        }
+        await this.sleepFn(delayMillis);
+        delayMillis *= 2;
+      }
+    }
   }
 
   private async getMetadata(target: dataform.ITarget): Promise<TableMetadata> {
@@ -824,6 +858,9 @@ function addDescriptionToMetadata(
 
 function createBigQueryError(jobMetadata: any): IBigQueryError {
   const error: IBigQueryError = new Error(jobMetadata.status.errorResult.message);
+  if (jobMetadata.status.errorResult.reason) {
+    error.reason = jobMetadata.status.errorResult.reason;
+  }
   if (jobMetadata.jobReference && jobMetadata.jobReference.jobId) {
     error.metadata = {
       bigquery: {
@@ -832,6 +869,26 @@ function createBigQueryError(jobMetadata: any): IBigQueryError {
     };
   }
   return error;
+}
+
+function isBigQueryRateLimitError(err: unknown): boolean {
+  if (err && typeof err === "object") {
+    const bqErr = err as { reason?: unknown; errors?: unknown };
+    if (
+      bqErr.reason === "rateLimitExceeded" ||
+      (Array.isArray(bqErr.errors) &&
+        bqErr.errors.some(
+          (item) =>
+            item &&
+            typeof item === "object" &&
+            (item as { reason?: unknown }).reason === "rateLimitExceeded",
+        ))
+    ) {
+      return true;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return /Exceeded rate limits: too many table update operations for this table/i.test(message);
 }
 
 function escapeSqlStringLiteral(value: string): string {

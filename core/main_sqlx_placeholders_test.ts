@@ -39,6 +39,10 @@ SELECT '\${info.missing}' AS a`,
 config { type: "table" }
 js { const info = { column: "a" }; }
 SELECT '''\${info.missing}''' AS a`,
+      "quoted identifier": `
+config { type: "table" }
+js { const info = { column: "a" }; }
+SELECT \`col--\${info.missing}\` AS a`,
       pre_operations: `
 config { type: "table" }
 js { const info = { column: "a" }; }

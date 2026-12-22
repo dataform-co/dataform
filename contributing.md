@@ -88,6 +88,8 @@ Integration tests run against BigQuery using [Application Default Credentials (A
 
    _(Optional)_ If you still want to test with an explicit service account key inside the Dataform credentials file rather than ADC, you can include the `"credentials"` field containing the JSON key serialized as a string (`jq -Rsa < path/to/key.json`).
 
+   - `universeDomain` (optional): the universe domain to connect to (e.g. `s3nsapis.fr`). Leave unset to use the default Google Default Universe (GDU). Set this only when targeting a non-default universe such as a Trusted Partner Cloud (TPC).
+
 4. **Run the integration tests:**
 
    ```bash
@@ -243,6 +245,8 @@ Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 `pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.
 
 To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the checks have already finished when you approve, the workflow merges the PR right away, but only if no check failed: a `neutral` result passes (the `CodeQL` check is sometimes `neutral` with "configurations not found" on Dependabot PRs, which means the analyses didn't run on that commit, not that anything was found), while a failed check that isn't required leaves the PR unmerged with a warning in the workflow run. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
+
+To bring a Dependabot PR (`dependabot/*` branches) up to date with `main`, comment `@dependabot rebase` instead of clicking **Update branch**. "Update branch" adds a merge commit made by you, and Dependabot then treats the branch as edited by someone else: it stops rebasing the PR and moving it to newer versions. If that already happened, comment `@dependabot recreate` (it drops any commits that were added to the branch). Dependabot confirms a command with a thumbs-up reaction on the comment within a few seconds. Sometimes it doesn't pick a command up (there's no reaction): try again later, or wait for its nightly run, which also rebases its PRs. The Dependency PR auto-merge workflow keeps a note about this at the top of each Dependabot PR (`scripts/dependabot_pr_note`). The PRs from `deps/security-updates` and `deps/toolchain-updates` are opened by our own workflows, so "Update branch" is fine there.
 
 ### Automated Version Bumps
 

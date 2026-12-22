@@ -5,9 +5,11 @@ import {
   IProjectDirArgs,
   ITimeoutArgs,
   jsonOutputOption,
+  nonEmptySelector,
   requiresSelection,
   splitCommas,
   timeoutOption,
+  validFilter,
 } from "df/cli/common_options";
 import { IProjectConfigArgs, ProjectConfigOptions } from "df/cli/project_config_options";
 import { INamedOption } from "df/cli/yargswrapper";
@@ -20,6 +22,7 @@ export interface ICompileArgs
   quiet: boolean;
   outputActions?: string[];
   outputTags?: string[];
+  outputFilter?: string;
   outputIncludeDeps?: boolean;
   outputIncludeDependents?: boolean;
   verbose: boolean;
@@ -33,12 +36,13 @@ export const outputActionsOption: INamedOption<yargs.Options, ICompileArgs> = {
   option: {
     describe:
       "Filters the printed output to these actions (comma-separated or repeatable). Each entry " +
-      "is an action name or a fully-qualified database.schema.name (or 4-part " +
-      "database.catalog.namespace.name) target, and may include '*' wildcards. The whole project " +
-      "is still compiled.",
+      "is an action name, an unqualified action alias, or a fully-qualified " +
+      "database.schema.name (or 4-part database.catalog.namespace.name) target, and may include " +
+      "'*' wildcards. The whole project is still compiled.",
     type: "array",
     coerce: splitCommas,
   },
+  check: nonEmptySelector("output-actions", "action", "print every action"),
 };
 
 export const outputTagsOption: INamedOption<yargs.Options, ICompileArgs> = {
@@ -50,6 +54,19 @@ export const outputTagsOption: INamedOption<yargs.Options, ICompileArgs> = {
     type: "array",
     coerce: splitCommas,
   },
+  check: nonEmptySelector("output-tags", "tag", "print every action"),
+};
+
+export const outputFilterOption: INamedOption<yargs.Options, ICompileArgs> = {
+  name: "output-filter",
+  option: {
+    describe:
+      "Filters the printed output by tag with a subset of AIP-160 filtering, e.g. 'tags:a AND NOT tags:b'. OR binds " +
+      "tighter than AND, so use parentheses when mixing them. Cannot be combined with " +
+      "--output-actions or --output-tags.",
+    type: "string",
+  },
+  check: validFilter("output-filter", outputActionsOption, outputTagsOption),
 };
 
 export const outputIncludeDepsOption: INamedOption<yargs.Options, ICompileArgs> = {
@@ -57,10 +74,15 @@ export const outputIncludeDepsOption: INamedOption<yargs.Options, ICompileArgs> 
   option: {
     describe:
       "Also includes upstream dependencies of the selected actions in the output. Requires " +
-      "--output-actions or --output-tags.",
+      "--output-actions, --output-tags or --output-filter.",
     type: "boolean",
   },
-  check: requiresSelection("output-include-deps", outputActionsOption, outputTagsOption),
+  check: requiresSelection(
+    "output-include-deps",
+    outputActionsOption,
+    outputTagsOption,
+    outputFilterOption,
+  ),
 };
 
 export const outputIncludeDependentsOption: INamedOption<yargs.Options, ICompileArgs> = {
@@ -68,10 +90,15 @@ export const outputIncludeDependentsOption: INamedOption<yargs.Options, ICompile
   option: {
     describe:
       "Also includes downstream dependents of the selected actions in the output. Requires " +
-      "--output-actions or --output-tags.",
+      "--output-actions, --output-tags or --output-filter.",
     type: "boolean",
   },
-  check: requiresSelection("output-include-dependents", outputActionsOption, outputTagsOption),
+  check: requiresSelection(
+    "output-include-dependents",
+    outputActionsOption,
+    outputTagsOption,
+    outputFilterOption,
+  ),
 };
 
 export const dotOutputOption: INamedOption<yargs.Options, ICompileArgs> = {
@@ -148,6 +175,7 @@ export const compileOptions: Array<INamedOption<yargs.Options, ICompileArgs>> = 
   timeoutOption,
   outputActionsOption,
   outputTagsOption,
+  outputFilterOption,
   outputIncludeDepsOption,
   outputIncludeDependentsOption,
   ...ProjectConfigOptions.allYargsOptions,
