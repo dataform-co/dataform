@@ -7,18 +7,11 @@ import {
   validateMetricExpression,
 } from "df/core/actions/property_graph_validation";
 import { quoteIdentifierPath } from "df/core/compilation_sql";
-import { hasInvalidProjectColonUsage, stripProjectDomainPrefix } from "df/core/targets";
 import { snakeToCamelKeys } from "df/core/utils";
 import { dataform } from "df/protos/ts";
 
-export const CATALOG_NOT_SUPPORTED_MESSAGE =
-  "Catalog-based data sources (BigLake/Iceberg/external catalogs) are not yet supported.";
-
 const DEPLOYMENT_TARGET_URI_REGEX =
   /^bigquery\.googleapis\.com\/projects\/([^/]+)\/datasets\/([^/]+)\/propertyGraphs\/([^/]+)$/;
-
-const TABLE_SOURCE_URI_REGEX =
-  /^bigquery\.googleapis\.com\/projects\/([^/]+)\/datasets\/([^/]+)\/tables\/([^/]+)$/;
 
 // GoogleSQL reserved keywords that must be backtick-quoted when used as bare
 // identifiers (entity/relationship aliases, label names, key columns, or
@@ -320,64 +313,6 @@ export function resolveDeploymentTarget(
     );
   }
   return { projectId, datasetId };
-}
-
-export function parseSourceTableString(rawSource: string, where: string): dataform.Target {
-  const trimmed = rawSource.trim();
-  if (trimmed.startsWith("//bigquery.googleapis.com/")) {
-    throw new Error(
-      `${where}: 'source' URI must not start with '//'; remove the leading '//' and use ` +
-        `'bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/<table>' ` +
-        `(got '${rawSource}').`,
-    );
-  }
-  if (trimmed.startsWith("bigquery.googleapis.com/")) {
-    const match = trimmed.match(TABLE_SOURCE_URI_REGEX);
-    if (
-      !match ||
-      hasInvalidProjectColonUsage(match[1]) ||
-      stripProjectDomainPrefix(match[1]).includes(".") ||
-      match[2].includes(".") ||
-      match[3].includes(".")
-    ) {
-      throw new Error(
-        `${where}: 'source' URI must match ` +
-          `'bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/<table>' ` +
-          `(got '${rawSource}').`,
-      );
-    }
-    return dataform.Target.create({
-      database: match[1],
-      schema: match[2],
-      name: match[3],
-    });
-  }
-
-  const withoutPrefix = trimmed.startsWith("bigquery:")
-    ? trimmed.slice("bigquery:".length)
-    : trimmed;
-  if (!hasInvalidProjectColonUsage(withoutPrefix)) {
-    const colonIndex = withoutPrefix.indexOf(":");
-    const domainPrefix = colonIndex > 0 ? withoutPrefix.slice(0, colonIndex + 1) : "";
-    const afterDomain = stripProjectDomainPrefix(withoutPrefix);
-    const parts = afterDomain.split(".");
-    if (parts.length === 4 && parts.every((p) => p.length > 0)) {
-      throw new Error(`${where}: ${CATALOG_NOT_SUPPORTED_MESSAGE}`);
-    }
-    if (parts.length === 3 && parts.every((p) => p.length > 0)) {
-      return dataform.Target.create({
-        database: `${domainPrefix}${parts[0]}`,
-        schema: parts[1],
-        name: parts[2],
-      });
-    }
-  }
-  throw new Error(
-    `${where}: 'source' must be a '{ ref: ... }' object, 'bigquery:project.dataset.table', ` +
-      `'project.dataset.table', or ` +
-      `'bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/<table>' ` +
-      `(got '${rawSource}').`,
-  );
 }
 
 export function unquoteIdentifier(name: string): string {
