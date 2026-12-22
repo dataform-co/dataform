@@ -98,16 +98,21 @@ message GraphEntityConfig {
   // Required. Unique entity name within the semantic model (must be a valid
   // identifier).
   string name = 1;
-  // Backing BigQuery table source (Dataform `ref`, `bigquery:p.d.t`, or GCP URI).
+  // Backing BigQuery or BigLake table source (Dataform `ref`, `bigquery:p.d.t`,
+  // `p.c.n.t`, or GCP URI).
   oneof source {
     // Backing table reference when `source` in `graph.yaml` is a string
     // (`bigquery:<project>.<dataset>.<table>`, `<project>.<dataset>.<table>`,
-    // or `bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/<table>`;
+    // `<project>.<catalog>.<namespace>.<table>`,
+    // `bigquery:<project>.<catalog>.<namespace>.<table>`,
+    // `bigquery.googleapis.com/projects/<project>/datasets/<dataset>/tables/<table>`,
+    // or
+    // `biglake.googleapis.com/projects/<project>/catalogs/<catalog>/namespaces/<namespace>/tables/<table>`;
     // leading `//` is rejected). Mutually exclusive with `sourceRef`.
     string source_string = 2;
     // Backing Dataform action reference when `source` in `graph.yaml` is
     // `{ ref: "<name>" }` or
-    // `{ ref: { name, schema, database, include_dependent_assertions } }`.
+    // `{ ref: { name, schema, database, catalog, namespace, lakehouse, include_dependent_assertions } }`.
     // Mutually exclusive with `sourceString`.
     DataSourceRef source_ref = 3;
   }
@@ -304,6 +309,17 @@ message GraphCustomExtensionConfig {
   string data = 2;
 }
 
+// Lakehouse catalog and namespace block for `source: { ref: ... }` in
+// `graph.yaml` (`DataSourceRef.lakehouse`).
+message GraphLakehouseRefConfig {
+  // Optional. Lakehouse catalog name (cannot contain `.`). Overrides
+  // `defaultLakehouseConfig.catalog`.
+  string catalog = 1;
+  // Optional. Lakehouse namespace name (cannot contain `.`). Overrides
+  // `defaultLakehouseConfig.namespace`.
+  string namespace = 2;
+}
+
 // Reference to another Dataform action as a backing table source
 // (`source: { ref: ... }`). In `graph.yaml`, a string shorthand
 // `source: { ref: "<action_name>" }` is also accepted and normalized to
@@ -311,11 +327,21 @@ message GraphCustomExtensionConfig {
 message DataSourceRef {
   // Required. Target Dataform action name.
   string name = 1;
-  // Optional. Target dataset (schema) name.
+  // Optional. Target dataset (schema) name. Cannot be combined with
+  // `catalog`, `namespace`, or `lakehouse`.
   string schema = 2;
   // Optional. Target Google Cloud project (database) ID.
   string database = 3;
   // Optional (`include_dependent_assertions` in YAML). If true, depends on
   // assertions of the target action.
   optional bool include_dependent_assertions = 4;
+  // Optional. Target Lakehouse catalog name (cannot contain `.`). Cannot be
+  // combined with `schema` or `lakehouse`.
+  string catalog = 5;
+  // Optional. Target Lakehouse namespace name (cannot contain `.`). Cannot be
+  // combined with `schema` or `lakehouse`.
+  string namespace = 6;
+  // Optional. Lakehouse catalog and namespace block. Cannot be combined with
+  // `schema`, `catalog`, or `namespace`.
+  GraphLakehouseRefConfig lakehouse = 7;
 }
