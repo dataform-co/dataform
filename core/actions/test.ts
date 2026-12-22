@@ -1,5 +1,5 @@
 import { verifyObjectMatchesProto, VerifyProtoErrorBehaviour } from "df/common/protos";
-import { ActionBuilder, INamedConfig, TableType } from "df/core/actions";
+import { Action, ActionBuilder, INamedConfig, TableType } from "df/core/actions";
 import { IncrementalTable } from "df/core/actions/incremental_table";
 import { Table } from "df/core/actions/table";
 import { View } from "df/core/actions/view";
@@ -9,6 +9,7 @@ import { targetAsReadableString, targetStringifier } from "df/core/targets";
 import {
   ambiguousActionNameMsg,
   checkExcessProperties,
+  qualifiedAliasErrorMsg,
   resolvableAsTarget,
   setActionJobLabels,
   strictKeysOf,
@@ -43,6 +44,16 @@ export interface ITestConfig extends INamedConfig {
    * default value.
    */
   jobLabels?: { [key: string]: string };
+
+  /**
+   * If true, rows are compared regardless of their order. Use this when the tested query has no
+   * `ORDER BY`, so the order of its rows isn't defined.
+   *
+   * Rows are matched as a multiset: each distinct row must appear the same number of times in both
+   * results. Values are compared the same way as when order matters, and column names are still
+   * matched regardless of case. Elements of an `ARRAY` column are still compared in order.
+   */
+  ignoreRowOrder?: boolean;
 }
 
 /** @hidden */
@@ -53,6 +64,7 @@ const ITestConfigProperties = strictKeysOf<ITestConfig>()([
   "filename",
   "tags",
   "jobLabels",
+  "ignoreRowOrder",
 ]);
 
 /**
@@ -106,7 +118,9 @@ export class Test extends ActionBuilder<dataform.Test> {
   /** @hidden We delay contextification until the final compile step, so hold these here for now. */
   public contextableInputs = new Map<string, Contextable<IActionContext, string>>();
   private contextableQuery: Contextable<IActionContext, string>;
+  private rawTestTarget: dataform.Target;
   private testTarget: dataform.ITarget;
+  private aliasTargetResolved = false;
 
   /**
    * @hidden Stores the generated proto for the compiled graph.
@@ -138,15 +152,13 @@ export class Test extends ActionBuilder<dataform.Test> {
       this.proto.name = config.name;
     }
     if (config.dataset) {
+      this.rawTestTarget = resolvableAsTarget(
+        toResolvable(config.dataset),
+        this.session.projectConfig?.defaultLakehouseConfig,
+      );
       // Determine target from the parent dataset name
       this.testTarget = dataform.Target.create(
-        this.applySessionToTarget(
-          resolvableAsTarget(
-            toResolvable(config.dataset),
-            this.session.projectConfig?.defaultLakehouseConfig,
-          ),
-          this.session.projectConfig,
-        ),
+        this.applySessionToTarget(this.rawTestTarget, this.session.projectConfig),
       );
       const canonicalTestTarget = dataform.Target.create(
         this.applySessionToTarget(
@@ -171,11 +183,22 @@ export class Test extends ActionBuilder<dataform.Test> {
     if (config.hasOwnProperty("jobLabels")) {
       setActionJobLabels(this.proto, config.jobLabels, this.session);
     }
+    if (config.ignoreRowOrder !== undefined) {
+      if (typeof config.ignoreRowOrder !== "boolean") {
+        this.session.compileError(
+          new Error("ignoreRowOrder must be true or false."),
+          this.proto.fileName,
+        );
+      } else {
+        this.proto.ignoreRowOrder = config.ignoreRowOrder;
+      }
+    }
     return this;
   }
 
   /**
-   * Sets the schema (BigQuery dataset) in which to create the output of this action.
+   * Sets the entity (table, view, or incremental table) that this unit test runs against.
+   * Accepts a target reference or an unqualified action alias.
    */
   public dataset(ref: Resolvable): this {
     this.config({ dataset: ref });
@@ -191,7 +214,19 @@ export class Test extends ActionBuilder<dataform.Test> {
   }
 
   /**
-   * Sets the input query to unit test against.
+   * Compares rows regardless of their order, for a tested query without `ORDER BY`. Each distinct
+   * row must still appear the same number of times in both results.
+   *
+   * In a SQLX file, set `ignoreRowOrder: true` in the config block.
+   */
+  public ignoreRowOrder(ignoreRowOrder = true): this {
+    this.config({ ignoreRowOrder });
+    return this;
+  }
+
+  /**
+   * Sets the input query to unit test against. Matches by exact target or, when uniquely resolved,
+   * the same underlying action (including unqualified aliases).
    */
   public input(
     refName: string | string[],
@@ -235,6 +270,39 @@ export class Test extends ActionBuilder<dataform.Test> {
     this.proto.fileName = filename;
   }
 
+  /**
+   * @hidden Resolves an unqualified alias in `dataset` before the test itself is inserted into
+   * `session.indexedActions`, so the test inherits the aliased action's project and dataset.
+   */
+  public prepareAliasTarget() {
+    if (!this.rawTestTarget || this.rawTestTarget.database || this.rawTestTarget.schema) {
+      return;
+    }
+    if (this.session.getActionsByAlias(this.rawTestTarget.name).length === 0) {
+      return;
+    }
+    const { actions } = this.session.findActionsByTarget(this.rawTestTarget);
+    if (actions.length !== 1) {
+      return;
+    }
+    const dataset = actions[0];
+    if (!(
+      dataset instanceof Table ||
+      dataset instanceof View ||
+      dataset instanceof IncrementalTable
+    )) {
+      return;
+    }
+    const datasetTarget = dataset.getTarget();
+    this.testTarget = datasetTarget;
+    this.proto.target = overrideTargetWithNewName(datasetTarget, this.proto.name);
+    this.proto.canonicalTarget = overrideTargetWithNewName(
+      dataset.getCanonicalTarget(),
+      this.proto.name,
+    );
+    this.aliasTargetResolved = true;
+  }
+
   /** @hidden */
   public compile() {
     const testContext = new TestContext(this);
@@ -245,10 +313,37 @@ export class Test extends ActionBuilder<dataform.Test> {
       );
       return this.proto;
     } else {
-      const allResolved = this.session.indexedActions.find(this.testTarget);
+      const isRawQualified = Boolean(this.rawTestTarget?.database || this.rawTestTarget?.schema);
+      const aliasMatches =
+        !this.aliasTargetResolved && !isRawQualified
+          ? this.session.getActionsByAlias(this.rawTestTarget?.name)
+          : [];
+      let allResolved: Action[];
+      let resolvedViaAlias = this.aliasTargetResolved;
+      if (this.aliasTargetResolved) {
+        allResolved = this.session.indexedActions.find(this.testTarget);
+      } else if (aliasMatches.length > 0) {
+        allResolved = this.session.findActionsByTarget(this.rawTestTarget).actions;
+        resolvedViaAlias = true;
+      } else {
+        const lookup = this.session.findActionsByTarget(this.testTarget);
+        if (isRawQualified && lookup.qualifiedAlias) {
+          this.session.compileError(
+            new Error(qualifiedAliasErrorMsg(lookup.qualifiedAlias)),
+            this.proto.fileName,
+          );
+          return this.proto;
+        }
+        allResolved = lookup.actions;
+      }
       if (allResolved.length > 1) {
         this.session.compileError(
-          new Error(ambiguousActionNameMsg(this.testTarget, allResolved)),
+          new Error(
+            ambiguousActionNameMsg(
+              resolvedViaAlias ? this.rawTestTarget : this.testTarget,
+              allResolved,
+            ),
+          ),
           this.proto.fileName,
         );
         return this.proto;
@@ -263,6 +358,15 @@ export class Test extends ActionBuilder<dataform.Test> {
           this.proto.fileName,
         );
         return this.proto;
+      }
+      if (resolvedViaAlias) {
+        const datasetTarget = dataset.getTarget();
+        this.testTarget = datasetTarget;
+        this.proto.target = overrideTargetWithNewName(datasetTarget, this.proto.name);
+        this.proto.canonicalTarget = overrideTargetWithNewName(
+          dataset.getCanonicalTarget(),
+          this.proto.name,
+        );
       }
       this.isLakehouseTarget = dataset.isLakehouse();
       const resolvedTargetType = dataset.getTarget().targetType;
@@ -286,9 +390,35 @@ export class Test extends ActionBuilder<dataform.Test> {
         );
         return this.proto;
       } else {
+        const inputByAction = new Map<Action, Contextable<IActionContext, string>>();
+        for (const [key, contextableQuery] of this.contextableInputs.entries()) {
+          const inputTarget = targetStringifier.parse(key);
+          const { actions, qualifiedAlias } = this.session.findActionsByTarget(inputTarget);
+          if (qualifiedAlias) {
+            this.session.compileError(
+              new Error(qualifiedAliasErrorMsg(qualifiedAlias)),
+              this.proto.fileName,
+            );
+            continue;
+          }
+          if (actions.length === 1) {
+            const resolvedAction = actions[0];
+            if (inputByAction.has(resolvedAction)) {
+              this.session.compileError(
+                new Error(
+                  `Duplicate test input for dataset "${targetAsReadableString(resolvedAction.getTarget())}". ` +
+                    `Provide only one input per dataset (by name or alias).`,
+                ),
+                this.proto.fileName,
+              );
+              continue;
+            }
+            inputByAction.set(resolvedAction, contextableQuery);
+          }
+        }
         // RefReplacingContext.incremental() is false, so incremental datasets are tested with their
         // full-refresh query.
-        const refReplacingContext = new RefReplacingContext(testContext);
+        const refReplacingContext = new RefReplacingContext(testContext, inputByAction);
         this.proto.testQuery = refReplacingContext.apply(dataset.contextableQuery);
       }
     }
@@ -329,9 +459,14 @@ export class TestContext {
 /** @hidden */
 class RefReplacingContext implements ITableContext {
   private readonly testContext: TestContext;
+  private readonly inputByAction: Map<Action, Contextable<IActionContext, string>>;
 
-  constructor(testContext: TestContext) {
+  constructor(
+    testContext: TestContext,
+    inputByAction: Map<Action, Contextable<IActionContext, string>>,
+  ) {
     this.testContext = testContext;
+    this.inputByAction = inputByAction;
   }
 
   public ref(ref: Resolvable | string[], ...rest: string[]) {
@@ -343,21 +478,28 @@ class RefReplacingContext implements ITableContext {
       toResolvable(ref, rest),
       this.testContext.test.session.projectConfig?.defaultLakehouseConfig,
     );
-    if (!this.testContext.test.contextableInputs.has(targetStringifier.stringify(target))) {
-      this.testContext.test.session.compileError(
-        new Error(
-          `Input for dataset "${JSON.stringify(
-            target,
-          )}" has not been provided. Provided inputs: ${Array.from(
-            this.testContext.test.contextableInputs.keys(),
-          ).map((providedTarget) => JSON.stringify(providedTarget))}`,
-        ),
-      );
+    const key = targetStringifier.stringify(target);
+    if (this.testContext.test.contextableInputs.has(key)) {
+      return `(${this.testContext.apply(this.testContext.test.contextableInputs.get(key))})`;
+    }
+    const { actions, qualifiedAlias } = this.testContext.test.session.findActionsByTarget(target);
+    if (qualifiedAlias) {
+      this.testContext.test.session.compileError(new Error(qualifiedAliasErrorMsg(qualifiedAlias)));
       return "";
     }
-    return `(${this.testContext.apply(
-      this.testContext.test.contextableInputs.get(targetStringifier.stringify(target)),
-    )})`;
+    if (actions.length === 1 && this.inputByAction.has(actions[0])) {
+      return `(${this.testContext.apply(this.inputByAction.get(actions[0]))})`;
+    }
+    this.testContext.test.session.compileError(
+      new Error(
+        `Input for dataset "${JSON.stringify(
+          target,
+        )}" has not been provided. Provided inputs: ${Array.from(
+          this.testContext.test.contextableInputs.keys(),
+        ).map((providedTarget) => JSON.stringify(providedTarget))}`,
+      ),
+    );
+    return "";
   }
 
   public apply<T>(value: Contextable<ITableContext, T>): T {

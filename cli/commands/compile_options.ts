@@ -5,6 +5,7 @@ import {
   IProjectDirArgs,
   ITimeoutArgs,
   jsonOutputOption,
+  nonEmptySelector,
   requiresSelection,
   splitCommas,
   timeoutOption,
@@ -36,12 +37,13 @@ export const outputActionsOption: INamedOption<yargs.Options, ICompileArgs> = {
   option: {
     describe:
       "Filters the printed output to these actions (comma-separated or repeatable). Each entry " +
-      "is an action name or a fully-qualified database.schema.name (or 4-part " +
-      "database.catalog.namespace.name) target, and may include '*' wildcards. The whole project " +
-      "is still compiled.",
+      "is an action name, an unqualified action alias, or a fully-qualified " +
+      "database.schema.name (or 4-part database.catalog.namespace.name) target, and may include " +
+      "'*' wildcards. The whole project is still compiled.",
     type: "array",
     coerce: splitCommas,
   },
+  check: nonEmptySelector("output-actions", "action", "print every action"),
 };
 
 export const outputTagsOption: INamedOption<yargs.Options, ICompileArgs> = {
@@ -53,6 +55,7 @@ export const outputTagsOption: INamedOption<yargs.Options, ICompileArgs> = {
     type: "array",
     coerce: splitCommas,
   },
+  check: nonEmptySelector("output-tags", "tag", "print every action"),
 };
 
 export const outputFilterOption: INamedOption<yargs.Options, ICompileArgs> = {

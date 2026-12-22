@@ -679,6 +679,65 @@ SELECT 1 as id
       expect(tableNames(result.stdout)).deep.equals(["downstream", "midstream", "upstream"]);
     });
 
+    test("an --output-actions or --output-tags with no entries is rejected", async () => {
+      const cases: Array<[string[], string]> = [
+        [["--output-actions"], "--output-actions needs at least one action."],
+        [["--output-actions", ""], "--output-actions needs at least one action."],
+        [
+          ["--output-actions", "", "--output-actions", ""],
+          "--output-actions needs at least one action.",
+        ],
+        [["--output-actions="], "--output-actions needs at least one action."],
+        [["--output-actions", ","], "--output-actions needs at least one action."],
+        [["--output-tags"], "--output-tags needs at least one tag."],
+        [["--output-tags", ""], "--output-tags needs at least one tag."],
+        [["--output-tags="], "--output-tags needs at least one tag."],
+        // An empty selector no longer falls back to every action when deps are included.
+        [
+          ["--output-actions", "--output-include-deps"],
+          "--output-actions needs at least one action.",
+        ],
+        [["--output-tags", "--output-include-dependents"], "--output-tags needs at least one tag."],
+        // The other selector being non-empty doesn't make an empty one valid.
+        [
+          ["--output-actions", "midstream", "--output-tags", ""],
+          "--output-tags needs at least one tag.",
+        ],
+      ];
+      for (const [args, message] of cases) {
+        const result = await runCli("compile", [projectDir, ...args, "--json"]);
+        expect(result.exitCode, `${args.join(" ")}: ${result.stdout}`).equals(1);
+        expect(result.stderr, args.join(" ")).contains(message);
+        expect(result.stderr, args.join(" ")).contains(
+          "To print every action, leave out --output-",
+        );
+        expect(result.stdout, args.join(" ")).equals("");
+      }
+    });
+
+    test("empty entries next to a non-empty entry are kept", async () => {
+      // Core accepts an empty tag. As before this change, `--output-tags daily,` also selects it.
+      writeDefinitionFile(
+        projectDir,
+        "blank_tag.sqlx",
+        `config { type: "table", tags: [""] }\nSELECT 1 AS id`,
+      );
+      for (const args of [
+        ["--output-tags", "daily,"],
+        ["--output-tags", "daily", ""],
+      ]) {
+        const result = await runCli("compile", [projectDir, ...args, "--json"]);
+        expect(result.exitCode, result.stderr).equals(0);
+        expect(tableNames(result.stdout), args.join(" ")).deep.equals(["blank_tag", "upstream"]);
+      }
+    });
+
+    test("a whitespace-only entry is not treated as empty", async () => {
+      const result = await runCli("compile", [projectDir, "--output-actions", " ", "--json"]);
+      expect(result.exitCode, result.stderr).equals(0);
+      expect(tableNames(result.stdout)).deep.equals([]);
+    });
+
     test("--output-actions filters output to the selected action", async () => {
       const result = await runCli("compile", [
         projectDir,
@@ -1045,11 +1104,34 @@ SELECT 1 as id
       expect(result.stderr).contains("--output-include-deps");
     });
 
+<<<<<<< HEAD
     test("--output-include-assertions without a selector is rejected", async () => {
       const result = await runCli("compile", [projectDir, "--output-include-assertions", "--json"]);
 
       expect(result.exitCode).not.equals(0);
       expect(result.stderr).contains("--output-include-assertions");
+=======
+    test("--output-actions selects by unqualified alias and rejects qualified aliases", async () => {
+      writeDefinitionFile(
+        projectDir,
+        "midstream.sqlx",
+        `config { type: "table", alias: "mid" }\nSELECT * FROM \${ref("upstream")}`,
+      );
+
+      const ok = await runCli("compile", [
+        projectDir,
+        "--output-actions",
+        "mid",
+        "--output-include-deps",
+        "--json",
+      ]);
+      expect(ok.exitCode, ok.stderr).equals(0);
+      expect(tableNames(ok.stdout)).deep.equals(["midstream", "upstream"]);
+
+      const bad = await runCli("compile", [projectDir, "--output-actions", "dataform.mid"]);
+      expect(bad.exitCode).not.equals(0);
+      expect(`${bad.stdout}\n${bad.stderr}`).contains('Action alias "mid" cannot be qualified');
+>>>>>>> main
     });
   });
 

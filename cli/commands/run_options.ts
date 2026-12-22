@@ -10,6 +10,7 @@ import {
   IProjectDirArgs,
   ITimeoutArgs,
   jsonOutputOption,
+  nonEmptySelector,
   requiresSelection,
   splitCommas,
   timeoutOption,
@@ -107,6 +108,7 @@ export const tagsOption: INamedOption<yargs.Options, IRunArgs> = {
     type: "array",
     coerce: splitCommas,
   },
+  check: nonEmptySelector("tags", "tag"),
 };
 
 export const filterOption: INamedOption<yargs.Options, IRunArgs> = {

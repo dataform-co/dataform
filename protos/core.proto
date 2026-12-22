@@ -113,6 +113,12 @@ enum TargetType {
   TARGET_TYPE_LAKEHOUSE = 1;
 }
 
+// Associates a compiled action target with its globally unique alias.
+message TargetAlias {
+  Target target = 1;
+  string alias = 2;
+}
+
 enum FileFormat {
   FILE_FORMAT_UNSPECIFIED = 0;
   PARQUET = 1;
@@ -288,6 +294,9 @@ message Table {
   // Generated.
   string file_name = 18;
 
+  // Optional globally unique alias for referencing this action.
+  string alias = 40;
+
   reserved 1, 2, 7, 12, 16;
 }
 
@@ -309,6 +318,9 @@ message Operation {
 
   // Generated.
   string file_name = 7;
+
+  // Optional globally unique alias for referencing this action.
+  string alias = 16;
 
   reserved 1, 2, 4, 5;
 }
@@ -336,6 +348,9 @@ message Assertion {
   // Generated.
   string file_name = 7;
 
+  // Optional globally unique alias for referencing this action.
+  string alias = 17;
+
   reserved 1, 2, 4, 5, 6;
 }
 
@@ -355,6 +370,9 @@ message Declaration {
   string file_name = 4;
 
   repeated string tags = 6;
+
+  // Optional globally unique alias for referencing this action.
+  string alias = 7;
 }
 
 message Test {
@@ -378,6 +396,10 @@ message Test {
   repeated Target dependency_targets = 9;
 
   ActionDescriptor action_descriptor = 11;
+
+  // If true, the test runner compares the rows of the test query and the expected output query as
+  // a multiset: row order is ignored, but each distinct row must appear the same number of times.
+  bool ignore_row_order = 12;
 }
 
 message Notebook {
@@ -394,6 +416,9 @@ message Notebook {
   bool disabled = 6;
 
   string notebook_contents = 7;
+
+  // Optional globally unique alias for referencing this action.
+  string alias = 8;
 }
 
 message RepositorySnapshotDestination {
@@ -448,6 +473,9 @@ message DataPreparation {
   LoadConfiguration load = 16;
 
   ActionDescriptor action_descriptor = 17;
+
+  // Optional globally unique alias for referencing this action.
+  string alias = 18;
 
   reserved 7, 10;
 }

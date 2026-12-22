@@ -90,6 +90,10 @@ export class Notebook extends ActionBuilder<dataform.Notebook> {
       );
     }
     this.proto.fileName = config.filename;
+    const alias = this.configureAlias(unverifiedConfig, this.proto.target, config.filename);
+    if (alias) {
+      this.proto.alias = alias;
+    }
     if (config.disabled) {
       this.proto.disabled = config.disabled;
     }
