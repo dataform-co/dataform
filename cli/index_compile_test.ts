@@ -1104,13 +1104,13 @@ SELECT 1 as id
       expect(result.stderr).contains("--output-include-deps");
     });
 
-<<<<<<< HEAD
     test("--output-include-assertions without a selector is rejected", async () => {
       const result = await runCli("compile", [projectDir, "--output-include-assertions", "--json"]);
 
       expect(result.exitCode).not.equals(0);
       expect(result.stderr).contains("--output-include-assertions");
-=======
+    });
+
     test("--output-actions selects by unqualified alias and rejects qualified aliases", async () => {
       writeDefinitionFile(
         projectDir,
@@ -1131,7 +1131,6 @@ SELECT 1 as id
       const bad = await runCli("compile", [projectDir, "--output-actions", "dataform.mid"]);
       expect(bad.exitCode).not.equals(0);
       expect(`${bad.stdout}\n${bad.stderr}`).contains('Action alias "mid" cannot be qualified');
->>>>>>> main
     });
   });
 
