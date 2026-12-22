@@ -199,6 +199,7 @@ export function workflowSettingsAsProjectConfig(
         workflowSettings.defaultLakehouseConfig.namespace;
     }
   }
+  projectConfig.strictConfigValidation = workflowSettings.strictConfigValidation;
   projectConfig.warehouse = "bigquery";
   return projectConfig;
 }

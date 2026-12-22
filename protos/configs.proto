@@ -112,6 +112,10 @@ message WorkflowSettings {
   //
   // See [BigQuery Lakehouse guide](https://github.com/dataform-co/dataform/blob/main/docs/lakehouse.md).
   DefaultLakehouseConfig default_lakehouse_config = 21;
+  // Optional. Reports compilation errors for explicitly defined top-level SQLX
+  // config fields whose values evaluate to undefined.
+  // Disabled by default. Supported by Dataform OSS only.
+  bool strict_config_validation = 22;
 
   // Project-level defaults for BigQuery Apache Iceberg tables.
   message DefaultIcebergConfig {

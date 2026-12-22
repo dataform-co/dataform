@@ -21,6 +21,19 @@ import {
 
 suite("workflow settings", ({ afterEach }) => {
   const tmpDirFixture = new TmpDirFixture(afterEach);
+  test("strict config validation is enabled from workflow settings", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      VALID_WORKFLOW_SETTINGS_YAML + "\nstrictConfigValidation: true\n",
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+    expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(result.compile.compiledGraph.projectConfig.strictConfigValidation).to.equal(true);
+  });
+
   test(`valid workflow_settings.yaml is present`, () => {
     const projectDir = tmpDirFixture.createNewTmpDir();
     writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
