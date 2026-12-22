@@ -55,6 +55,7 @@ ts_test_suite(
         "commands/run_test.ts",
         "commands/state_test.ts",
         "commands/target_type_test.ts",
+        "commands/test_test.ts",
         "dbadapters/bigquery_test.ts",
         "execution_sql_test.ts",
         "testing/fake_source_client.ts",
