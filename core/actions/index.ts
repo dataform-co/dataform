@@ -68,6 +68,7 @@ export abstract class ActionBuilder<T> {
   public session: Session;
   public includeAssertionsForDependency: Map<string, boolean> = new Map();
   protected isLakehouseTarget = false;
+  protected terminalAction = false;
   private actionAlias?: string;
   private hasConfiguredInlineAssertions = false;
   private uniqueKeyAssertions: Assertion[] = [];
@@ -129,6 +130,11 @@ export abstract class ActionBuilder<T> {
   /** @hidden */
   public isLakehouse(): boolean {
     return this.isLakehouseTarget;
+  }
+
+  /** @hidden */
+  public isTerminal(): boolean {
+    return this.terminalAction;
   }
 
   /** @hidden */
@@ -746,6 +752,7 @@ export interface ILegacyTableConfig
   materialized?: boolean;
   lakehouse?: dataform.ActionConfig.ILakehouseConfig;
   alias?: string;
+  terminal?: boolean;
 }
 
 /**
