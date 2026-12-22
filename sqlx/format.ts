@@ -73,11 +73,11 @@ function formatSqlx(node: SyntaxTreeNode, indent = "") {
       [placeholderId: string]: SyntaxTreeNode;
     } = {};
     const unformattedPlaceholderSql = stripUnformattableText(sqlxStatement, placeholders).join("");
-    const formattedPlaceholderSql = queryFormatter.formatQuery(unformattedPlaceholderSql);
-    return formatEveryLine(
-      replacePlaceholders(formattedPlaceholderSql, placeholders),
+    const formattedPlaceholderSql = formatEveryLine(
+      queryFormatter.formatQuery(unformattedPlaceholderSql),
       (line) => `${indent}${line}`,
     );
+    return replacePlaceholders(formattedPlaceholderSql, placeholders);
   });
 
   // Third, format all "inner" SQL blocks, e.g. "pre_operations { ... }".
@@ -258,16 +258,15 @@ function formatSqlQueryPlaceholder(node: SyntaxTreeNode, jsIndent: string): stri
 }
 
 function formatJavaScriptPlaceholder(node: SyntaxTreeNode, jsIndent: string) {
-  const formattedJs = formatJavaScript(node.concatenate());
+  const formattedJs = formatJavaScript(`${jsIndent}${node.concatenate()}`);
   const textInsideBraces = formattedJs.slice(
     formattedJs.indexOf("{") + 1,
     formattedJs.lastIndexOf("}"),
   );
   // If the formatted JS is only a single line, trim all whitespace so that it stays a single line.
-  const finalJs = textInsideBraces.trim().includes("\n")
-    ? `\${${textInsideBraces}}`
-    : `\${${textInsideBraces.trim()}}`;
-  return formatEveryLine(finalJs, (line) => `${jsIndent}${line}`);
+  return textInsideBraces.trim().includes("\n")
+    ? `${jsIndent}\${${textInsideBraces}}`
+    : `${jsIndent}\${${textInsideBraces.trim()}}`;
 }
 
 function formatEveryLine(text: string, mapFn: (line: string) => string) {
