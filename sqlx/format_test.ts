@@ -365,6 +365,76 @@ pre_operations {
       expect(formatted).equal(expectedEdgeCases);
       expect(format(formatted, "sqlx")).equal(formatted);
     });
+
+    test("preserves multiline JS and SQL strings inside queries and inner SQL blocks", async () => {
+      const filePath = path.join(process.env.TEST_TMPDIR, "multiline_strings_blocks.sqlx");
+      const fileContents = `SELECT
+  \${when(incremental(),
+    \`SELECT * FROM
+\${ref("a")}
+WHERE x = 1\`,
+    "hello \\
+world"
+  )},
+  \${
+    /* unaligned
+block comment */
+    1
+  }
+
+pre_operations {
+  SELECT
+    \${when(incremental(),
+      \`1\`,
+      \`2
++ 3\`
+    )}
+}
+
+post_operations {
+  SELECT """multi
+line
+string""" AS s
+}`;
+      const expected = `SELECT
+  \${
+    when(incremental(),
+      \`SELECT * FROM
+\${ref("a")}
+WHERE x = 1\`,
+      "hello \\
+world"
+    )
+  }
+  ,
+  \${
+    /* unaligned
+block comment */
+    1
+  }
+
+pre_operations {
+  SELECT
+    \${
+      when(incremental(),
+        \`1\`,
+        \`2
++ 3\`
+      )
+    }
+}
+
+post_operations {
+  SELECT
+    """multi
+line
+string""" AS s
+}
+`;
+      fs.writeFileSync(filePath, fileContents);
+      expect(await formatFile(filePath)).equal(expected);
+      expect(format(expected, "sqlx")).equal(expected);
+    });
   });
 
   suite("formatter with dollar signs", () => {
