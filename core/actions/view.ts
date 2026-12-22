@@ -174,6 +174,10 @@ export class View extends ActionBuilder<dataform.Table> {
     if (config.disabled) {
       this.disabled();
     }
+    if (config.terminal) {
+      this.terminalAction = true;
+      this.proto.terminal = true;
+    }
     if (config.tags) {
       this.tags(config.tags);
     }
