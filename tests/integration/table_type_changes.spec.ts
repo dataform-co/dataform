@@ -3,12 +3,16 @@ import { expect } from "chai";
 import * as dfapi from "df/cli/api";
 import { DELETE_TABLE_TASK_TYPE } from "df/cli/api/commands/target_type";
 import { BigQueryDbAdapter } from "df/cli/api/dbadapters/bigquery";
-import { buildDryRunValidationQueries } from "df/cli/api/utils/dry_run_validation";
+import {
+  buildDryRunValidationQueries,
+  dryRunValidationQueryKey,
+} from "df/cli/api/utils/dry_run_validation";
 import {
   CREDENTIALS_PATH,
   INTEGRATION_TEST_LOCATION,
   INTEGRATION_TEST_PROJECT,
 } from "df/cli/index_test_base";
+import { targetAsReadableString } from "df/core/targets";
 import { dataform } from "df/protos/ts";
 import { test } from "df/testing";
 import { dropDatasets, dropStaleDatasets, makeUniqueSuffix } from "df/testing/bigquery";
@@ -26,6 +30,10 @@ integrationSuite(
     const uniqueSuffix = makeUniqueSuffix();
     const dataset = `${DATASET_PREFIX}_${uniqueSuffix}`;
     const sourceTableFqn = `\`${INTEGRATION_TEST_PROJECT}.${dataset}.source_table\``;
+    // Dedicated base table for the dry-run conflicting-types test so concurrent materialized-view
+    // deletions over `source_table` in sibling parallel tests cannot trigger BigQuery HTTP 404
+    // errors during dry-run planning of the aggregate validation SELECT.
+    const dryRunSourceTableFqn = `\`${INTEGRATION_TEST_PROJECT}.${dataset}.dryrun_source_table\``;
 
     const projectConfig: dataform.IProjectConfig = {
       warehouse: "bigquery",
@@ -61,13 +69,13 @@ integrationSuite(
       await executeSql(`CREATE TABLE ${fqnOf(name)} AS SELECT 1 AS id, 'a' AS val`);
     };
 
-    const createView = async (name: string) => {
-      await executeSql(`CREATE VIEW ${fqnOf(name)} AS SELECT id, val FROM ${sourceTableFqn}`);
+    const createView = async (name: string, baseTableFqn: string = sourceTableFqn) => {
+      await executeSql(`CREATE VIEW ${fqnOf(name)} AS SELECT id, val FROM ${baseTableFqn}`);
     };
 
-    const createMaterializedView = async (name: string) => {
+    const createMaterializedView = async (name: string, baseTableFqn: string = sourceTableFqn) => {
       await executeSql(
-        `CREATE MATERIALIZED VIEW ${fqnOf(name)} AS SELECT id, COUNT(*) AS cnt FROM ${sourceTableFqn} GROUP BY id`,
+        `CREATE MATERIALIZED VIEW ${fqnOf(name)} AS SELECT id, COUNT(*) AS cnt FROM ${baseTableFqn} GROUP BY id`,
       );
     };
 
@@ -97,15 +105,57 @@ integrationSuite(
       options?: { dryRun?: boolean },
     ) => {
       const executionGraph = await dfapi.build(compiledGraph, runConfig, dbadapter);
-      const runOptions = options?.dryRun
+      const dryRunValidationQueries = options?.dryRun
+        ? buildDryRunValidationQueries(compiledGraph)
+        : undefined;
+      const runOptions = dryRunValidationQueries
         ? {
             bigquery: { dryRun: true },
-            dryRunValidationQueries: buildDryRunValidationQueries(compiledGraph),
+            dryRunValidationQueries,
           }
         : undefined;
       const runResult = await dfapi.run(dbadapter, executionGraph, runOptions).result();
-      return { executionGraph, runResult };
+      return { executionGraph, runResult, dryRunValidationQueries };
     };
+
+    const formatRunDebug = ({
+      executionGraph,
+      runResult,
+      dryRunValidationQueries,
+    }: {
+      executionGraph: dataform.IExecutionGraph;
+      runResult: dataform.IRunResult;
+      dryRunValidationQueries?: Map<string, string>;
+    }): string =>
+      JSON.stringify(
+        {
+          status: dataform.RunResult.ExecutionStatus[runResult.status] ?? String(runResult.status),
+          warehouseState: executionGraph.warehouseState
+            ? (executionGraph.warehouseState.tables || []).map((table) => ({
+                target: table.target ? targetAsReadableString(table.target) : undefined,
+                type: dataform.TableMetadata.Type[table.type] ?? String(table.type),
+                rawType: table.bigquery?.rawType,
+              }))
+            : undefined,
+          actions: (runResult.actions || []).map((action) => ({
+            target: action.target ? targetAsReadableString(action.target) : undefined,
+            status: dataform.ActionResult.ExecutionStatus[action.status] ?? String(action.status),
+            validationQuery: action.target
+              ? dryRunValidationQueries?.get(dryRunValidationQueryKey(action.target))
+              : undefined,
+            tasks: (action.tasks || []).map((task) => ({
+              type: task.type,
+              status: dataform.TaskResult.ExecutionStatus[task.status] ?? String(task.status),
+              message: task.message,
+              errorMessage: task.errorMessage,
+              compiledSql: task.compiledSql,
+              jobId: task.metadata?.bigquery?.jobId,
+            })),
+          })),
+        },
+        null,
+        2,
+      );
 
     const singleTableGraph = (table: dataform.ITable): dataform.ICompiledGraph =>
       dataform.CompiledGraph.create({
@@ -122,9 +172,14 @@ integrationSuite(
       await executeSql(
         `CREATE SCHEMA IF NOT EXISTS \`${INTEGRATION_TEST_PROJECT}.${dataset}\` OPTIONS(location='${INTEGRATION_TEST_LOCATION}')`,
       );
-      await executeSql(
-        `CREATE TABLE ${sourceTableFqn} AS SELECT 1 AS id, 'a' AS val UNION ALL SELECT 2 AS id, 'b' AS val`,
-      );
+      await Promise.all([
+        executeSql(
+          `CREATE TABLE ${sourceTableFqn} AS SELECT 1 AS id, 'a' AS val UNION ALL SELECT 2 AS id, 'b' AS val`,
+        ),
+        executeSql(
+          `CREATE TABLE ${dryRunSourceTableFqn} AS SELECT 1 AS id, 'a' AS val UNION ALL SELECT 2 AS id, 'b' AS val`,
+        ),
+      ]);
     });
 
     after("drop test dataset", { timeout: TEST_TIMEOUT_MS }, async () => {
@@ -145,9 +200,12 @@ integrationSuite(
           query: `SELECT id, COUNT(*) AS cnt FROM ${sourceTableFqn} GROUP BY id`,
         });
 
-        const { executionGraph, runResult } = await buildAndRun(graph);
+        const run = await buildAndRun(graph);
+        const { executionGraph, runResult } = run;
 
-        expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(runResult.status, formatRunDebug(run)).equals(
+          dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+        );
         assertCleanSql(executionGraph.actions[0].tasks[0].statement);
         expect(runResult.actions[0].tasks.length).equals(1);
         expect(runResult.actions[0].tasks[0].type).to.not.equal(DELETE_TABLE_TASK_TYPE);
@@ -173,9 +231,11 @@ integrationSuite(
           },
         });
 
-        const { runResult } = await buildAndRun(graph);
+        const run = await buildAndRun(graph);
 
-        expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(run.runResult.status, formatRunDebug(run)).equals(
+          dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+        );
         expect(await getInformationSchemaType(name)).equals("MATERIALIZED VIEW");
       },
     );
@@ -190,9 +250,12 @@ integrationSuite(
         query: `SELECT id, val FROM ${sourceTableFqn}`,
       });
 
-      const { executionGraph, runResult } = await buildAndRun(graph);
+      const run = await buildAndRun(graph);
+      const { executionGraph, runResult } = run;
 
-      expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(runResult.status, formatRunDebug(run)).equals(
+        dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+      );
       assertCleanSql(executionGraph.actions[0].tasks[0].statement);
       expect(runResult.actions[0].tasks.length).equals(2);
       expect(runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -215,7 +278,9 @@ integrationSuite(
         });
 
         const firstRun = await buildAndRun(graph);
-        expect(firstRun.runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(firstRun.runResult.status, formatRunDebug(firstRun)).equals(
+          dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+        );
         assertCleanSql(firstRun.executionGraph.actions[0].tasks[0].statement);
         expect(firstRun.runResult.actions[0].tasks.length).equals(2);
         expect(firstRun.runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -223,7 +288,9 @@ integrationSuite(
         expect(await getRowCount(name)).equals(2);
 
         const secondRun = await buildAndRun(graph);
-        expect(secondRun.runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(secondRun.runResult.status, formatRunDebug(secondRun)).equals(
+          dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+        );
         expect(secondRun.runResult.actions[0].tasks.length).equals(1);
         expect(await getRowCount(name)).equals(3);
       },
@@ -244,9 +311,12 @@ integrationSuite(
           incrementalQuery: `SELECT 3 AS id, 'c' AS val`,
         });
 
-        const { executionGraph, runResult } = await buildAndRun(graph, { fullRefresh: true });
+        const run = await buildAndRun(graph, { fullRefresh: true });
+        const { executionGraph, runResult } = run;
 
-        expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(runResult.status, formatRunDebug(run)).equals(
+          dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+        );
         assertCleanSql(executionGraph.actions[0].tasks[0].statement);
         expect(runResult.actions[0].tasks.length).equals(2);
         expect(runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -264,9 +334,12 @@ integrationSuite(
         query: `SELECT id, val FROM ${sourceTableFqn}`,
       });
 
-      const { executionGraph, runResult } = await buildAndRun(graph);
+      const run = await buildAndRun(graph);
+      const { executionGraph, runResult } = run;
 
-      expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(runResult.status, formatRunDebug(run)).equals(
+        dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+      );
       assertCleanSql(executionGraph.actions[0].tasks[0].statement);
       expect(runResult.actions[0].tasks.length).equals(2);
       expect(runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -284,9 +357,12 @@ integrationSuite(
         query: `SELECT id, COUNT(*) AS cnt FROM ${sourceTableFqn} GROUP BY id`,
       });
 
-      const { executionGraph, runResult } = await buildAndRun(graph);
+      const run = await buildAndRun(graph);
+      const { executionGraph, runResult } = run;
 
-      expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(runResult.status, formatRunDebug(run)).equals(
+        dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+      );
       assertCleanSql(executionGraph.actions[0].tasks[0].statement);
       expect(runResult.actions[0].tasks.length).equals(2);
       expect(runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -305,9 +381,12 @@ integrationSuite(
         query: `SELECT id, COUNT(*) AS cnt FROM ${sourceTableFqn} GROUP BY id`,
       });
 
-      const { executionGraph, runResult } = await buildAndRun(graph);
+      const run = await buildAndRun(graph);
+      const { executionGraph, runResult } = run;
 
-      expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(runResult.status, formatRunDebug(run)).equals(
+        dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+      );
       assertCleanSql(executionGraph.actions[0].tasks[0].statement);
       expect(runResult.actions[0].tasks.length).equals(2);
       expect(runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -328,7 +407,9 @@ integrationSuite(
           query: `SELECT id, val FROM ${sourceTableFqn}`,
         });
         const toView = await buildAndRun(viewGraph);
-        expect(toView.runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(toView.runResult.status, formatRunDebug(toView)).equals(
+          dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+        );
         assertCleanSql(toView.executionGraph.actions[0].tasks[0].statement);
         expect(toView.runResult.actions[0].tasks.length).equals(2);
         expect(toView.runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -341,7 +422,9 @@ integrationSuite(
           query: `SELECT id, val FROM ${sourceTableFqn}`,
         });
         const toTable = await buildAndRun(tableGraph);
-        expect(toTable.runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(toTable.runResult.status, formatRunDebug(toTable)).equals(
+          dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+        );
         assertCleanSql(toTable.executionGraph.actions[0].tasks[0].statement);
         expect(toTable.runResult.actions[0].tasks.length).equals(2);
         expect(toTable.runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -363,8 +446,11 @@ integrationSuite(
         });
 
         for (const dryRun of [false, true]) {
-          const { runResult } = await buildAndRun(graph, {}, { dryRun });
-          expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+          const run = await buildAndRun(graph, {}, { dryRun });
+          const { runResult } = run;
+          expect(runResult.status, formatRunDebug(run)).equals(
+            dataform.RunResult.ExecutionStatus.FAILED,
+          );
           expect(runResult.actions[0].tasks.length).equals(1);
           expect(runResult.actions[0].tasks[0].type).to.not.equal(DELETE_TABLE_TASK_TYPE);
           expect(runResult.actions[0].tasks[0].compiledSql).to.equal(undefined);
@@ -391,9 +477,12 @@ integrationSuite(
           query: `SELECT id, val FROM ${sourceTableFqn}`,
         });
 
-        const { runResult } = await buildAndRun(graph);
+        const run = await buildAndRun(graph);
+        const { runResult } = run;
 
-        expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+        expect(runResult.status, formatRunDebug(run)).equals(
+          dataform.RunResult.ExecutionStatus.FAILED,
+        );
         expect(runResult.actions[0].tasks.length).equals(1);
         expect(runResult.actions[0].tasks[0].type).to.not.equal(DELETE_TABLE_TASK_TYPE);
         expect(runResult.actions[0].tasks[0].compiledSql).to.equal(undefined);
@@ -414,8 +503,8 @@ integrationSuite(
         const viewName = "dryrun_view_to_mv";
         const tblName = "dryrun_table_to_view";
         await Promise.all([
-          createMaterializedView(mvName),
-          createView(viewName),
+          createMaterializedView(mvName, dryRunSourceTableFqn),
+          createView(viewName, dryRunSourceTableFqn),
           createTable(tblName),
         ]);
 
@@ -426,61 +515,70 @@ integrationSuite(
               target: targetOf(mvName),
               type: "table",
               enumType: dataform.TableType.TABLE,
-              query: `SELECT id, val FROM ${sourceTableFqn}`,
+              query: `SELECT id, val FROM ${dryRunSourceTableFqn}`,
             },
             {
               target: targetOf(viewName),
               type: "view",
               enumType: dataform.TableType.VIEW,
               materialized: true,
-              query: `SELECT id, COUNT(*) AS cnt FROM ${sourceTableFqn} GROUP BY id`,
+              query: `SELECT id, COUNT(*) AS cnt FROM ${dryRunSourceTableFqn} GROUP BY id`,
             },
             {
               target: targetOf(tblName),
               type: "view",
               enumType: dataform.TableType.VIEW,
-              query: `SELECT id, val FROM ${sourceTableFqn}`,
+              query: `SELECT id, val FROM ${dryRunSourceTableFqn}`,
             },
           ],
         });
 
-        const { executionGraph, runResult } = await buildAndRun(graph, {}, { dryRun: true });
+        const dryRun = await buildAndRun(graph, {}, { dryRun: true });
+        const { executionGraph, runResult } = dryRun;
+        const debug = formatRunDebug(dryRun);
 
-        expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(runResult.status, debug).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
         for (const actionResult of runResult.actions) {
-          expect(actionResult.tasks.length).equals(2);
-          expect(actionResult.tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
-          expect(actionResult.tasks[0].message).include("Would delete existing");
-          expect(actionResult.tasks[0].message).include("dry run: nothing was deleted");
+          expect(actionResult.tasks.length, debug).equals(2);
+          expect(actionResult.tasks[0].type, debug).equals(DELETE_TABLE_TASK_TYPE);
+          expect(actionResult.tasks[0].message, debug).include("Would delete existing");
+          expect(actionResult.tasks[0].message, debug).include("dry run: nothing was deleted");
           const matchingAction = executionGraph.actions.find(
             (a) => a.target.name === actionResult.target.name,
           );
-          expect(actionResult.tasks[1].status).equals(
+          expect(actionResult.tasks[1].status, debug).equals(
             dataform.TaskResult.ExecutionStatus.SUCCESSFUL,
           );
-          expect(actionResult.tasks[1].compiledSql).equals(matchingAction.tasks[0].statement);
+          expect(actionResult.tasks[1].compiledSql, debug).equals(
+            matchingAction.tasks[0].statement,
+          );
         }
-        expect(await getInformationSchemaType(mvName)).equals("MATERIALIZED VIEW");
-        expect(await getInformationSchemaType(viewName)).equals("VIEW");
-        expect(await getInformationSchemaType(tblName)).equals("BASE TABLE");
+        expect(await getInformationSchemaType(mvName), debug).equals("MATERIALIZED VIEW");
+        expect(await getInformationSchemaType(viewName), debug).equals("VIEW");
+        expect(await getInformationSchemaType(tblName), debug).equals("BASE TABLE");
 
         // Also verify dry-run still catches invalid SQL when a conflicting object exists.
         const brokenGraph = singleTableGraph({
           target: targetOf(mvName),
           type: "table",
           enumType: dataform.TableType.TABLE,
-          query: `SELECT nonexistent_column FROM ${sourceTableFqn}`,
+          query: `SELECT nonexistent_column FROM ${dryRunSourceTableFqn}`,
         });
         const brokenRun = await buildAndRun(brokenGraph, {}, { dryRun: true });
-        expect(brokenRun.runResult.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
-        expect(brokenRun.runResult.actions[0].tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
-        expect(brokenRun.runResult.actions[0].tasks[1].status).equals(
+        const brokenDebug = formatRunDebug(brokenRun);
+        expect(brokenRun.runResult.status, brokenDebug).equals(
+          dataform.RunResult.ExecutionStatus.FAILED,
+        );
+        expect(brokenRun.runResult.actions[0].tasks[0].type, brokenDebug).equals(
+          DELETE_TABLE_TASK_TYPE,
+        );
+        expect(brokenRun.runResult.actions[0].tasks[1].status, brokenDebug).equals(
           dataform.TaskResult.ExecutionStatus.FAILED,
         );
-        expect(brokenRun.runResult.actions[0].tasks[1].errorMessage).to.include(
+        expect(brokenRun.runResult.actions[0].tasks[1].errorMessage, brokenDebug).to.include(
           "nonexistent_column",
         );
-        expect(await getInformationSchemaType(mvName)).equals("MATERIALIZED VIEW");
+        expect(await getInformationSchemaType(mvName), brokenDebug).equals("MATERIALIZED VIEW");
       },
     );
 
@@ -511,9 +609,12 @@ integrationSuite(
           ],
         });
 
-        const { runResult } = await buildAndRun(graph);
+        const run = await buildAndRun(graph);
+        const { runResult } = run;
 
-        expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+        expect(runResult.status, formatRunDebug(run)).equals(
+          dataform.RunResult.ExecutionStatus.SUCCESSFUL,
+        );
         const mvResult = runResult.actions.find((a) => a.target.name === name);
         expect(mvResult.tasks.length).equals(2);
         expect(mvResult.tasks[0].type).equals(DELETE_TABLE_TASK_TYPE);
@@ -553,9 +654,12 @@ integrationSuite(
           ],
         });
 
-        const { runResult } = await buildAndRun(graph);
+        const run = await buildAndRun(graph);
+        const { runResult } = run;
 
-        expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+        expect(runResult.status, formatRunDebug(run)).equals(
+          dataform.RunResult.ExecutionStatus.FAILED,
+        );
         const incResult = runResult.actions.find((a) => a.target.name === name);
         expect(incResult.status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
         expect(incResult.tasks.length).equals(1);
