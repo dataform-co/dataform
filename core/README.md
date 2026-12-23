@@ -319,6 +319,8 @@ config {
 }
 ```
 
+For patterns such as checking several `rowConditions` in one scan, see [Assertion recipes](https://github.com/dataform-co/dataform/blob/main/docs/assertion-recipes.md).
+
 ---
 
 ### `declaration`
