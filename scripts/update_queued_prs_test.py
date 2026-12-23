@@ -229,7 +229,7 @@ class QueueAdvancementTest(unittest.TestCase):
     def test_waits_when_front_pr_is_up_to_date_and_in_flight(self):
         prs = [
             make_pr(10, auto_merge_at="2026-12-02T10:01:00Z", merge_state="BLOCKED", checks=[
-                make_check("test-pull-request-trigger", status="IN_PROGRESS", conclusion=None),
+                make_check("test-push-trigger", status="IN_PROGRESS", conclusion=None),
             ]),
             make_pr(20, auto_merge_at="2026-12-02T10:05:00Z", merge_state="BEHIND"),
         ]
