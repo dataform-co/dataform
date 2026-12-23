@@ -74,6 +74,25 @@ export function runMainInVm(
   // Copy over the build Dataform Core that is set up as a node_modules directory.
   fs.copySync(`${process.cwd()}/core/node_modules`, `${projectDir}/node_modules`);
 
+  // Under `bazel coverage`, swap `@dataform/core/bundle.js` (minified webpack bundle with no
+  // source maps) for a shim that loads the compiled unbundled `df/core` files inside the VM so
+  // V8 collects per-file TypeScript coverage for `core/`.
+  let allowedExternalPaths: string[] | undefined;
+  const runfilesRoot = process.env.COVERAGE_DIR ? path.resolve(process.cwd()) : undefined;
+  if (runfilesRoot) {
+    const coreBundlePath = path.join(projectDir, "node_modules", "@dataform", "core", "bundle.js");
+    // Bazel runfiles are copied read-only (0444); unlink before replacing.
+    fs.removeSync(coreBundlePath);
+    fs.writeFileSync(coreBundlePath, 'module.exports = require("df/core");\n', "utf8");
+    const candidates = [runfilesRoot];
+    if (process.env.JS_BINARY__EXECROOT) {
+      const execroot = path.resolve(process.env.JS_BINARY__EXECROOT);
+      candidates.push(execroot, path.resolve(execroot, "..", "..", "external"));
+    }
+    allowedExternalPaths = candidates.filter((p) => fs.existsSync(p));
+  }
+
+  const resolvedProjectDir = fs.realpathSync(path.resolve(projectDir));
   const compiler = compile;
   // See cli/vm/compile.ts for why we use a host-side stack + enter/exit helpers
   // instead of writing to `global.__dataform_current_file` inside every module.
@@ -95,7 +114,21 @@ export function runMainInVm(
     },
     builtinModules: ["path"],
     sourceExtensions: SOURCE_EXTENSIONS,
+    allowedExternalPaths,
     compiler: (code, filePath) => {
+      // Under coverage, unbundled `df/core` and `node_modules` files load from outside
+      // `projectDir`. Leaving them unwrapped keeps V8 byte offsets aligned with `.js.map`
+      // files and avoids pushing internal library paths onto `fileStack`.
+      if (runfilesRoot) {
+        const relToProject = path.relative(resolvedProjectDir, filePath);
+        if (
+          relToProject === ".." ||
+          relToProject.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(relToProject)
+        ) {
+          return code;
+        }
+      }
       const compiledCode = compiler(code, filePath);
       return `
         __df_enter(${JSON.stringify(filePath)});
@@ -107,6 +140,17 @@ export function runMainInVm(
       `;
     },
   });
+
+  if (runfilesRoot) {
+    const originalResolve = vmRunner.resolve.bind(vmRunner);
+    vmRunner.resolve = (moduleName: string, fromPath: string): string => {
+      if (moduleName === "df" || moduleName.startsWith("df/")) {
+        const rel = moduleName === "df" ? "" : moduleName.slice("df/".length);
+        return originalResolve(path.join(runfilesRoot, rel), fromPath);
+      }
+      return originalResolve(moduleName, fromPath);
+    };
+  }
 
   const hasWorkflowSettingsYaml = fs.existsSync(path.join(projectDir, "workflow_settings.yaml"));
   const hasDataformJson = fs.existsSync(path.join(projectDir, "dataform.json"));

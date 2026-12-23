@@ -56,6 +56,7 @@ export const INTEGRATION_TEST_LAKEHOUSE_LOCATION =
   process.env.INTEGRATION_TEST_LAKEHOUSE_LOCATION || INTEGRATION_TEST_LOCATION;
 
 export const cliEntryPointPath = path.resolve("packages/@dataform/cli/bundle.js");
+const cliCoverageEntryPointPath = path.resolve("packages/@dataform/cli/bin_loader.js");
 
 // Cached per-process template project initialized once with `dataform init` + `npm install`
 // so tests don't repeat cold npm installations in every test case.
@@ -155,7 +156,10 @@ export async function runCli(
   stdout: string;
   stderr: string;
 }> {
-  const args = [cliEntryPointPath, cmd, ...options];
+  // Under `bazel coverage`, run the unbundled CLI entry point so V8 collects per-file
+  // TypeScript coverage via `.js.map` source maps instead of the minified Rollup bundle.
+  const entryPoint = process.env.COVERAGE_DIR ? cliCoverageEntryPointPath : cliEntryPointPath;
+  const args = [entryPoint, cmd, ...options];
   return getProcessResult(execFile(nodePath, args, execOptions));
 }
 

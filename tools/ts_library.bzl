@@ -11,23 +11,39 @@ def _ts_library_forwarder_impl(ctx):
         [d[DefaultInfo].default_runfiles for d in ctx.attr.data],
     )
 
+    if ctx.attr.exclude_from_coverage:
+        # Propagate instrumented files from dependencies (production libraries under test)
+        # while omitting this target's own sources (e.g. *_test.ts files in ts_test_suite).
+        instrumented_files = coverage_common.instrumented_files_info(
+            ctx,
+            dependency_attributes = ["deps", "data"],
+        )
+    else:
+        instrumented_files = coverage_common.instrumented_files_info(
+            ctx,
+            dependency_attributes = ["ts_project", "data"],
+        )
+
     return [
         DefaultInfo(
             files = ts_js_info.types,
             runfiles = runfiles,
         ),
         ts_js_info,
+        instrumented_files,
     ]
 
 _ts_library_forwarder = rule(
     implementation = _ts_library_forwarder_impl,
     attrs = {
         "ts_project": attr.label(mandatory = True, providers = [JsInfo]),
+        "deps": attr.label_list(),
         "data": attr.label_list(allow_files = True),
+        "exclude_from_coverage": attr.bool(default = False),
     },
 )
 
-def ts_library(name, srcs = [], data = [], **kwargs):
+def ts_library(name, srcs = [], data = [], exclude_from_coverage = False, **kwargs):
     ts_target_name = name + "_ts_project"
 
     ts_project(
@@ -43,7 +59,9 @@ def ts_library(name, srcs = [], data = [], **kwargs):
     _ts_library_forwarder(
         name = name,
         ts_project = ":" + ts_target_name,
+        deps = kwargs.get("deps", []),
         data = data,
+        exclude_from_coverage = exclude_from_coverage,
         testonly = kwargs.get("testonly"),
         # None falls back to the package's default_visibility.
         visibility = kwargs.get("visibility"),

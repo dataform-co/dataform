@@ -12,6 +12,7 @@
     "removeComments": true,
     "target": "es2017",
     "sourceMap": true,
+    "inlineSources": true,
     "skipLibCheck": true,
     "experimentalDecorators": true,
     "lib": ["es2019", "dom"],

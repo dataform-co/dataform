@@ -48,6 +48,16 @@ You can run all unit tests across the project by running this script:
 ./scripts/run_tests
 ```
 
+### Test Coverage
+
+You can run all unit tests with code coverage and generate a combined LCOV report across the TypeScript libraries by running:
+
+```bash
+./scripts/run_coverage
+```
+
+This writes the merged LCOV report to `bazel-out/_coverage/_coverage_report.dat`. To collect coverage for a subset of targets directly, run `bazel coverage //core/...` (or any target pattern).
+
 ### Integration Test
 
 Integration tests run against BigQuery using [Application Default Credentials (ADC)](https://cloud.google.com/docs/authentication/application-default-credentials). No service account keys are stored in the repository.

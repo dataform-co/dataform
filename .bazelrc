@@ -3,6 +3,12 @@ common --repo_env=ASPECT_TOOLS_TELEMETRY=-all
 
 build --test_output=errors --action_env="GTEST_COLOR=1"
 
+# TypeScript code coverage defaults (`bazel coverage` / `./scripts/run_coverage`).
+# Scope instrumentation to production TypeScript libraries, excluding test helpers,
+# doc updater entrypoints, and benchmarks.
+coverage --combined_report=lcov
+coverage --instrumentation_filter="^//(cli|common|core|sqlx)[/:],-/testing[/:],-/tests[/:],-:index_test_base,-:update_readme_bin,-:benchmark_lib,-:worker_loader"
+
 # Integration tests authenticate with Application Default Credentials (ADC), so they need the user's
 # gcloud configuration. Scoped to --config=integration (used by scripts/run_integration_tests) so
 # that unit tests stay hermetic and cacheable.
