@@ -2,6 +2,7 @@ import yargs from "yargs";
 
 import { build, credentials, run, test } from "df/cli/api";
 import { compileForRun } from "df/cli/api/commands/compile";
+import { findUnmatchedSelectors } from "df/cli/api/commands/prune";
 import { checkJobLabelLimit } from "df/cli/api/commands/run";
 import { BigQueryDbAdapter } from "df/cli/api/dbadapters/bigquery";
 import { LineageEmitter } from "df/cli/api/lineage/emitter";
@@ -18,8 +19,9 @@ import {
   overrideProtectedOption,
   runOptions,
   runTestsOption,
+  tagsOption,
 } from "df/cli/commands/run_options";
-import { assertProjectDirExists, projectDirOption } from "df/cli/common_options";
+import { actionsOption, assertProjectDirExists, projectDirOption } from "df/cli/common_options";
 import {
   Logger,
   print,
@@ -28,6 +30,7 @@ import {
   printExecutedAction,
   printExecutionGraph,
   printTestResult,
+  printUnmatchedSelectorWarnings,
   printWarning,
 } from "df/cli/console";
 import { ProjectConfigOptions } from "df/cli/project_config_options";
@@ -224,6 +227,16 @@ export const runCommand: ICommand<IRunArgs> = {
       return 1;
     }
     logger.success("Compiled successfully.\n");
+    const hasSelector =
+      (argv.actions?.length ?? 0) > 0 || (argv.tags?.length ?? 0) > 0 || !!argv.filter;
+    if (hasSelector) {
+      // Selector entries that matched nothing are reported on stderr, keeping --json valid. This
+      // runs before credentials are read or BigQuery is contacted, so a failure there can't hide it.
+      printUnmatchedSelectorWarnings(
+        findUnmatchedSelectors(compiledGraph, { actions: argv.actions, tags: argv.tags }),
+        { actions: actionsOption.name, tags: tagsOption.name },
+      );
+    }
     const readCredentials = credentials.read(actuallyResolve(argv.projectDir, argv.credentials));
     const defaultLocation = compiledGraph.projectConfig?.defaultLocation ?? undefined;
     if (

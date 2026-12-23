@@ -112,6 +112,13 @@ select 1 as \${dataform.projectConfig.vars.testVar2}
       console.error("GOLDEN PATH FAILED. STDERR:", runResult.stderr);
     }
     expect(runResult.exitCode).equals(0);
+    // Only the entries that match no action are reported, on stderr.
+    expect(runResult.stderr).contains('Warning: --tags entry "someOtherTag" matched no actions.');
+    expect(runResult.stderr).contains(
+      'Warning: --actions entry "someOtherAction" matched no actions.',
+    );
+    expect(runResult.stderr).not.contains('entry "someTag"');
+    expect(runResult.stderr).not.contains('entry "example"');
 
     expect(JSON.parse(runResult.stdout)).deep.equals({
       actions: [
@@ -836,6 +843,28 @@ SELECT 1 AS id
       const parsed = JSON.parse(result.stdout);
       expect(parsed.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
       expect(parsed.actions).deep.equals([]);
+      // The unmatched entry is reported on stderr, leaving stdout as valid JSON.
+      expect(result.stderr).contains(
+        'Warning: --actions entry "nonexistent_action" matched no actions.',
+      );
+    });
+
+    test("run warns about an unmatched entry before reading credentials", async () => {
+      const result = await runCli("run", [
+        projectDir,
+        "--credentials",
+        path.join(projectDir, "missing-credentials.json"),
+        "--json",
+        "--actions=nonexistent_action",
+      ]);
+
+      expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(1);
+      const warningIndex = result.stderr.indexOf(
+        'Warning: --actions entry "nonexistent_action" matched no actions.',
+      );
+      const credentialsErrorIndex = result.stderr.indexOf("Missing credentials JSON file");
+      expect(warningIndex, result.stderr).to.be.at.least(0);
+      expect(credentialsErrorIndex, result.stderr).to.be.greaterThan(warningIndex);
     });
 
     test(

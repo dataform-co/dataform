@@ -20,6 +20,73 @@ function formatTargetParts(target: dataform.ITarget): string {
   return `{ ${parts.join(", ")} }`;
 }
 
+// The actions that selectors can select: all tables, operations, assertions and property graphs
+// that have a target, each with its target key.
+function keySelectableActions(
+  compiledGraph: dataform.ICompiledGraph,
+): Array<{ action: CompileAction; key: string }> {
+  const allActions: CompileAction[] = [].concat(
+    compiledGraph.tables || [],
+    compiledGraph.operations || [],
+    compiledGraph.assertions || [],
+    compiledGraph.propertyGraphs || [],
+  );
+  const keyedActions: Array<{ action: CompileAction; key: string }> = [];
+  allActions.forEach((action) => {
+    const key = targetKey(action?.target);
+    if (key !== undefined) {
+      keyedActions.push({ action, key });
+    }
+  });
+  return keyedActions;
+}
+
+function toMatchCandidate(action: CompileAction, key: string): utils.IMatchCandidate {
+  const fullName = targetAsReadableString(action.target);
+  return {
+    fullName,
+    shortName: action.target.name,
+    key,
+    disambiguatedName: `${fullName} (${formatTargetParts(action.target)})`,
+  };
+}
+
+// Matches each --actions entry against every selectable action's target and alias. Returns the
+// matched action keys for each entry, in order. Throws if an entry qualifies an alias.
+function matchActionSelectors(
+  keyedActions: Array<{ action: CompileAction; key: string }>,
+  patterns: string[],
+): string[][] {
+  const fullNames = new Set<string>();
+  const allAliases = new Set<string>();
+  const candidates: utils.IMatchCandidate[] = [];
+  keyedActions.forEach(({ action, key }) => {
+    const candidate = toMatchCandidate(action, key);
+    fullNames.add(candidate.fullName);
+    candidates.push(candidate);
+    const alias = "alias" in action ? action.alias : undefined;
+    if (alias) {
+      allAliases.add(alias);
+      if (alias !== action.target.name) {
+        candidates.push({
+          shortName: alias,
+          key,
+          disambiguatedName: `${candidate.fullName} (alias: ${alias})`,
+        });
+      }
+    }
+  });
+  return patterns.map((pattern) => {
+    if (pattern.includes(".") && !pattern.includes("*") && !fullNames.has(pattern)) {
+      const lastSegment = pattern.split(".").slice(-1)[0];
+      if (allAliases.has(lastSegment)) {
+        throw new Error(utils.qualifiedAliasErrorMsg(lastSegment));
+      }
+    }
+    return utils.matchCandidatePatterns([pattern], candidates);
+  });
+}
+
 export function prune(
   compiledGraph: dataform.ICompiledGraph,
   runConfig: dataform.IRunConfig,
@@ -50,25 +117,11 @@ function computeIncludedActionKeys(
   compiledGraph: dataform.ICompiledGraph,
   runConfig: dataform.IRunConfig,
 ): { includedActionKeys: Set<string>; keyByAction: Map<CompileAction, string> } {
-  // Union all tables, operations, assertions, property graphs.
-  const allActions: CompileAction[] = [].concat(
-    compiledGraph.tables || [],
-    compiledGraph.operations || [],
-    compiledGraph.assertions || [],
-    compiledGraph.propertyGraphs || [],
+  const keyedActions = keySelectableActions(compiledGraph);
+  const allActionKeys = new Set<string>(keyedActions.map(({ key }) => key));
+  const keyByAction = new Map<CompileAction, string>(
+    keyedActions.map(({ action, key }) => [action, key]),
   );
-
-  const allActionKeys = new Set<string>();
-  const keyByAction = new Map<CompileAction, string>();
-  const keyedActions: Array<{ action: CompileAction; key: string }> = [];
-  allActions.forEach((action) => {
-    const key = targetKey(action?.target);
-    if (key !== undefined) {
-      allActionKeys.add(key);
-      keyByAction.set(action, key);
-      keyedActions.push({ action, key });
-    }
-  });
 
   const hasActionSelector = runConfig.actions?.length > 0;
   const hasTagSelector = runConfig.tags?.length > 0;
@@ -88,41 +141,9 @@ function computeIncludedActionKeys(
 
   // Add all actions included by action filters.
   if (hasActionSelector) {
-    const fullNames = new Set<string>();
-    const allAliases = new Set<string>();
-    const candidates: utils.IMatchCandidate[] = [];
-    keyedActions.forEach(({ action, key }) => {
-      const fullName = targetAsReadableString(action.target);
-      fullNames.add(fullName);
-      candidates.push({
-        fullName,
-        shortName: action.target.name,
-        key,
-        disambiguatedName: `${fullName} (${formatTargetParts(action.target)})`,
-      });
-      const alias = "alias" in action ? action.alias : undefined;
-      if (alias) {
-        allAliases.add(alias);
-        if (alias !== action.target.name) {
-          candidates.push({
-            shortName: alias,
-            key,
-            disambiguatedName: `${fullName} (alias: ${alias})`,
-          });
-        }
-      }
-    });
-    runConfig.actions.forEach((pattern) => {
-      if (pattern.includes(".") && !pattern.includes("*") && !fullNames.has(pattern)) {
-        const lastSegment = pattern.split(".").slice(-1)[0];
-        if (allAliases.has(lastSegment)) {
-          throw new Error(utils.qualifiedAliasErrorMsg(lastSegment));
-        }
-      }
-      utils
-        .matchCandidatePatterns([pattern], candidates)
-        .forEach((actionKey) => includedActionKeys.add(actionKey));
-    });
+    matchActionSelectors(keyedActions, runConfig.actions).forEach((matchedKeys) =>
+      matchedKeys.forEach((actionKey) => includedActionKeys.add(actionKey)),
+    );
   }
 
   if (hasFilter) {
@@ -193,4 +214,32 @@ function computeIncludedActionKeys(
   }
 
   return { includedActionKeys, keyByAction };
+}
+
+/**
+ * Returns the `actions` and `tags` entries of `runConfig` that select no action themselves, with
+ * duplicates removed. `includeDependencies` and `includeDependents` are ignored: they only add
+ * actions reached from entries that did match, so they can't change which entries matched none.
+ */
+export function findUnmatchedSelectors(
+  compiledGraph: dataform.ICompiledGraph,
+  runConfig: dataform.IRunConfig,
+): { actions: string[]; tags: string[] } {
+  const uniqueActions = [...new Set(runConfig.actions || [])];
+  const uniqueTags = [...new Set(runConfig.tags || [])];
+  if (uniqueActions.length === 0 && uniqueTags.length === 0) {
+    return { actions: [], tags: [] };
+  }
+  const keyedActions = keySelectableActions(compiledGraph);
+  let actions: string[] = [];
+  if (uniqueActions.length > 0) {
+    const matchedKeysByEntry = matchActionSelectors(keyedActions, uniqueActions);
+    actions = uniqueActions.filter((_, i) => matchedKeysByEntry[i].length === 0);
+  }
+  let tags: string[] = [];
+  if (uniqueTags.length > 0) {
+    const allTags = new Set(keyedActions.flatMap(({ action }) => action.tags || []));
+    tags = uniqueTags.filter((entry) => !allTags.has(entry));
+  }
+  return { actions, tags };
 }

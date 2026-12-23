@@ -1,6 +1,6 @@
 import { expect } from "chai";
 
-import { prune } from "df/cli/api/commands/prune";
+import { findUnmatchedSelectors, prune } from "df/cli/api/commands/prune";
 import { dataform } from "df/protos/ts";
 import { asPlainObject, suite, test } from "df/testing";
 
@@ -59,6 +59,74 @@ function makeCompiledGraph(): dataform.ICompiledGraph {
     targets: [TABLE_TARGET, GRAPH_TARGET],
   };
 }
+
+suite("findUnmatchedSelectors", () => {
+  test("reports nothing when there are no selectors", () => {
+    expect(findUnmatchedSelectors(makeCompiledGraph(), {})).deep.equals({ actions: [], tags: [] });
+  });
+
+  test("reports nothing when every entry matches an action", () => {
+    expect(
+      findUnmatchedSelectors(makeCompiledGraph(), {
+        actions: ["books", "p.d.LibraryGraph", "Library*"],
+        tags: ["daily"],
+      }),
+    ).deep.equals({ actions: [], tags: [] });
+  });
+
+  test("reports each --actions and --tags entry that matches no action, once", () => {
+    expect(
+      findUnmatchedSelectors(makeCompiledGraph(), {
+        actions: ["books", "nope", "p.d.nope", "nope", ""],
+        tags: ["daily", "nope", "nope"],
+      }),
+    ).deep.equals({ actions: ["nope", "p.d.nope", ""], tags: ["nope"] });
+  });
+
+  test("reports a wildcard that matches no action", () => {
+    expect(
+      findUnmatchedSelectors(makeCompiledGraph(), { actions: ["nope*", "*.nope.*", "book*"] }),
+    ).deep.equals({ actions: ["nope*", "*.nope.*"], tags: [] });
+  });
+
+  test("reports an unmatched --tags entry when no --actions are given", () => {
+    expect(findUnmatchedSelectors(makeCompiledGraph(), { tags: ["daily", "nope"] })).deep.equals({
+      actions: [],
+      tags: ["nope"],
+    });
+  });
+
+  test("a tag carried only by a property graph counts as matched", () => {
+    const graph = { ...makeCompiledGraph(), propertyGraphs: [TAGGED_GRAPH_ACTION] };
+    expect(findUnmatchedSelectors(graph, { tags: ["nightly"] })).deep.equals({
+      actions: [],
+      tags: [],
+    });
+  });
+
+  test("a tag carried only by an operation or an assertion counts as matched", () => {
+    const opTarget: dataform.ITarget = { database: "p", schema: "d", name: "op" };
+    const assertionTarget: dataform.ITarget = { database: "p", schema: "d", name: "check" };
+    const graph = {
+      ...makeCompiledGraph(),
+      operations: [
+        { target: opTarget, canonicalTarget: opTarget, queries: ["select 1"], tags: ["ops"] },
+      ],
+      assertions: [
+        {
+          target: assertionTarget,
+          canonicalTarget: assertionTarget,
+          query: "select 1",
+          tags: ["checks"],
+        },
+      ],
+    };
+    expect(findUnmatchedSelectors(graph, { tags: ["ops", "checks", "nope"] })).deep.equals({
+      actions: [],
+      tags: ["nope"],
+    });
+  });
+});
 
 suite("prune", () => {
   test("no selectors returns all actions including property graphs", () => {
@@ -860,6 +928,17 @@ suite("prune", () => {
         expect(declSelected.operations).deep.equals([]);
         expect(declSelected.assertions).deep.equals([]);
       }
+    });
+
+    test("findUnmatchedSelectors counts an alias as a match and rejects a qualified alias", () => {
+      expect(
+        findUnmatchedSelectors(makeAliasGraph(), {
+          actions: ["ord", "load", "ord_check", "ev*", "raw", "nope"],
+        }),
+      ).deep.equals({ actions: ["raw", "nope"], tags: [] });
+      expect(() => findUnmatchedSelectors(makeAliasGraph(), { actions: ["d_sfx.ord"] })).to.throw(
+        'Action alias "ord" cannot be qualified with a project, dataset, or catalog/namespace. Reference it using "ord" directly.',
+      );
     });
 
     test("reports ambiguity when an alias matches another action's finalized name", () => {
