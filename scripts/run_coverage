@@ -1,0 +1,9 @@
+#!/bin/bash
+set -e
+
+# Run unit tests with code coverage and generate a combined LCOV report at
+# bazel-out/_coverage/_coverage_report.dat.
+bazel coverage //... \
+  --test_tag_filters=-integration \
+  --build_tests_only \
+  "$@"

@@ -53,7 +53,9 @@ ts_library(
 
 ts_library(
     name = "index_test_base",
+    testonly = True,
     srcs = ["index_test_base.ts"],
+    data = ["//packages/@dataform/cli:bin_loader"],
     deps = [
         "//:node_modules/@types/fs-extra",
         "//:node_modules/@types/node",

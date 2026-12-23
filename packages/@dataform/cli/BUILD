@@ -1,4 +1,4 @@
-load("@aspect_rules_js//js:defs.bzl", "js_binary")
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library")
 load("//:version.bzl", "DF_VERSION")
 load("//packages:index.bzl", "add_license_header_to_file", "pkg_bundle", "pkg_json", "pkg_npm_tar")
 load("//tools:ts_library.bzl", "ts_library")
@@ -11,6 +11,17 @@ ts_library(
     srcs = glob(["*.ts"]),
     deps = [
         "//cli",
+    ],
+)
+
+js_library(
+    name = "bin_loader",
+    testonly = True,
+    srcs = ["bin_loader.js"],
+    data = [":json"],
+    deps = [
+        ":cli",
+        "//testing:resolver-patch",
     ],
 )
 

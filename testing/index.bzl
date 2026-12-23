@@ -7,6 +7,7 @@ def ts_test_suite(name, srcs, args = [], data = [], tags = [], include_npm = Fal
         data = data,
         srcs = srcs,
         testonly = 1,
+        exclude_from_coverage = True,
         **kwargs
     )
 
@@ -17,6 +18,7 @@ def ts_test_suite(name, srcs, args = [], data = [], tags = [], include_npm = Fal
                 name = basename,
                 data = [
                     ":" + name,
+                    "//testing:coverage-collector",
                     "//testing:resolver-patch",
                     "//:node_modules/source-map-support",
                 ],
@@ -25,6 +27,7 @@ def ts_test_suite(name, srcs, args = [], data = [], tags = [], include_npm = Fal
                 node_options = [
                     "--async-stack-traces",
                     "--require=./testing/resolver-patch.js",
+                    "--require=./testing/coverage-collector.js",
                     "--require=source-map-support/register",
                 ],
                 tags = tags,
