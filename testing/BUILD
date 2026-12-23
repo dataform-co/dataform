@@ -59,6 +59,7 @@ ts_test_suite(
         "credentials_test.ts",
         "fixtures_test.ts",
         "index_test.ts",
+        "runner_observability_test.ts",
     ],
     deps = [
         ":testing",

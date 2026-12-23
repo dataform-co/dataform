@@ -1,3 +1,5 @@
+import { performance } from "perf_hooks";
+
 import { IRunContext, IRunResult } from "df/testing";
 
 export type IHookFunction = () => any;
@@ -45,10 +47,14 @@ export class Hook {
   public async run(ctx: IRunContext) {
     let timer: NodeJS.Timeout;
     const timeout = this.options.timeout || Hook.DEFAULT_TIMEOUT_MILLIS;
+    const startTimeMs = performance.now();
+    const hookPath = [...ctx.path, `${this.options.name} (hook)`];
+    const hookToken = Symbol(hookPath.join(" > "));
     const result: IRunResult = {
-      path: [...ctx.path, `${this.options.name} (hook)`],
+      path: hookPath,
       outcome: "failed",
     };
+    ctx.onHookStart?.(hookToken, hookPath, startTimeMs);
     try {
       await Promise.race([
         this.fn(),
@@ -61,11 +67,18 @@ export class Hook {
       ]);
       result.outcome = "passed";
     } catch (err) {
-      ctx.results.push({ ...result, err });
+      const failedResult: IRunResult = {
+        ...result,
+        durationMs: Math.round(performance.now() - startTimeMs),
+        err,
+      };
+      ctx.results.push(failedResult);
+      ctx.onResult?.(failedResult);
       // If hooks fail, we throw anyway.
       throw err;
     } finally {
       clearTimeout(timer);
+      ctx.onHookEnd?.(hookToken);
     }
   }
 }

@@ -109,9 +109,11 @@ const _ = (async () => {
     // Override the test exit code behaviour.
     process.exitCode = 0;
 
-    // Clean up the rest results.
+    // Clean up the test results after asserting each records a non-negative duration.
     const resultsClean = results.map((result) => {
-      const newResult = { ...result };
+      expect(result.durationMs).to.be.a("number").and.at.least(0);
+      const { durationMs: _durationMs, ...rest } = result;
+      const newResult = { ...rest };
       if (result.err) {
         newResult.err = result.err.message;
       }
