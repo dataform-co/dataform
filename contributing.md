@@ -58,6 +58,12 @@ You can run all unit tests with code coverage and generate a combined LCOV repor
 
 This writes the merged LCOV report to `bazel-out/_coverage/_coverage_report.dat`. To collect coverage for a subset of targets directly, run `bazel coverage //core/...` (or any target pattern).
 
+To print a per-package coverage summary and verify the CI minimum line coverage threshold (80%):
+
+```bash
+./scripts/check_coverage
+```
+
 ### Integration Test
 
 Integration tests run against BigQuery using [Application Default Credentials (ADC)](https://cloud.google.com/docs/authentication/application-default-credentials). No service account keys are stored in the repository.
