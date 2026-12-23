@@ -187,6 +187,7 @@ Compiles the project and prints a summary (or JSON / Graphviz DOT / Mermaid repr
 | `--output-filter` | string | — | Filters the printed output by tag with a subset of AIP-160 filtering, e.g. 'tags:a AND NOT tags:b'. OR binds tighter than AND, so use parentheses when mixing them. Cannot be combined with --output-actions or --output-tags. |
 | `--output-include-deps` | boolean | — | Also includes upstream dependencies of the selected actions in the output. Requires --output-actions, --output-tags or --output-filter. |
 | `--output-include-dependents` | boolean | — | Also includes downstream dependents of the selected actions in the output. Requires --output-actions, --output-tags or --output-filter. |
+| `--output-include-assertions` | boolean | — | Also includes built-in assertions associated with included actions in the output. Requires --output-actions, --output-tags or --output-filter. |
 | Project-config overrides | — | — | See [Shared project-config flags](#shared-project-config-flags). |
 <!-- END GENERATED: options compile -->
 
@@ -265,6 +266,7 @@ Compiles and executes the project against BigQuery (or validates it with `--dry-
 | `--filter` | string | — | Selects actions by tag with a subset of AIP-160 filtering, e.g. 'tags:a AND NOT tags:b'. OR binds tighter than AND, so use parentheses when mixing them. Cannot be combined with --actions or --tags. |
 | `--include-deps` | boolean | — | Also runs upstream dependencies of the selected actions. Requires --actions, --tags or --filter. |
 | `--include-dependents` | boolean | — | Also runs downstream dependents of the selected actions. Requires --actions, --tags or --filter. |
+| `--include-assertions` | boolean | — | Also runs built-in assertions associated with included actions. Requires --actions, --tags or --filter. |
 | `--full-refresh` | boolean | `false` | Forces incremental tables (unless marked protected; see --override-protected) to be rebuilt from scratch. |
 | `--override-protected` | boolean | `false` | Also rebuilds incremental tables marked protected from scratch. This will purge data from all protected incremental tables (unless excluded by a --actions/--tags/--filter selector), potentially leading to permanent data loss. Requires --full-refresh. |
 | `--credentials` | string | `.df-credentials.json` | Path to the credentials JSON file to use. |
@@ -399,6 +401,8 @@ dataform compile --mermaid --output-actions=my_table --output-include-deps
 # Only show a subset of the graph (by unambiguous action name or full database.schema.name target)
 dataform compile --output-actions=my_table --output-include-deps
 dataform compile --output-actions=my-gcp-project-id.my_schema.my_table --output-include-deps
+# Also include built-in assertions for selected actions and upstream dependencies
+dataform compile --output-actions=my_table --output-include-deps --output-include-assertions
 ```
 
 ### Running unit tests before deploying changes
@@ -418,6 +422,9 @@ dataform run --actions=my-gcp-project-id.my_schema.my_table --include-dependents
 
 # Run everything tagged "daily", including their dependencies
 dataform run --tags=daily --include-deps
+
+# Also run built-in assertions for the included actions and their dependencies
+dataform run --tags=daily --include-deps --include-assertions
 
 # Run actions tagged both "daily" and "finance", except those tagged "slow"
 dataform run --filter 'tags:daily AND tags:finance AND NOT tags:slow'

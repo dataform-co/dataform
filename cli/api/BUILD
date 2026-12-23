@@ -52,6 +52,7 @@ ts_test_suite(
         "commands/jit/rpc_test.ts",
         "commands/filter_test.ts",
         "commands/prune_test.ts",
+        "commands/run_assertions_test.ts",
         "commands/run_test.ts",
         "commands/state_test.ts",
         "commands/target_type_test.ts",
