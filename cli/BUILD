@@ -53,6 +53,7 @@ ts_library(
 
 ts_library(
     name = "index_test_base",
+    testonly = True,
     srcs = ["index_test_base.ts"],
     data = ["//packages/@dataform/cli:bin_loader"],
     deps = [

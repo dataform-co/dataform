@@ -16,6 +16,7 @@ ts_library(
 
 js_library(
     name = "bin_loader",
+    testonly = True,
     srcs = ["bin_loader.js"],
     data = [":json"],
     deps = [

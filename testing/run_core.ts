@@ -2,6 +2,7 @@ import * as fs from "fs-extra";
 import * as path from "path";
 
 import { decode64, encode64 } from "df/common/protos";
+import { getRealPath, isRealPathContained } from "df/common/vm/path_utils";
 import { VmRunner } from "df/common/vm/vm_runner";
 import { compile } from "df/core/compilers";
 import { dataform } from "df/protos/ts";
@@ -119,15 +120,8 @@ export function runMainInVm(
       // Under coverage, unbundled `df/core` and `node_modules` files load from outside
       // `projectDir`. Leaving them unwrapped keeps V8 byte offsets aligned with `.js.map`
       // files and avoids pushing internal library paths onto `fileStack`.
-      if (runfilesRoot) {
-        const relToProject = path.relative(resolvedProjectDir, filePath);
-        if (
-          relToProject === ".." ||
-          relToProject.startsWith(`..${path.sep}`) ||
-          path.isAbsolute(relToProject)
-        ) {
-          return code;
-        }
+      if (runfilesRoot && !isRealPathContained(getRealPath(filePath), resolvedProjectDir)) {
+        return code;
       }
       const compiledCode = compiler(code, filePath);
       return `
