@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import {
+  configTargetToCompiledGraphTarget,
   getCallerFile,
   getConnectionForIcebergTable,
   getEffectiveBucketName,
@@ -756,6 +757,292 @@ suite("Dataform Utility Validations", () => {
       );
       expect(() => resolvableAsTarget({ namespace: "n", name: "t" })).to.throw(
         "Lakehouse target reference must specify both 'catalog' and 'namespace' (or set defaultLakehouseConfig in workflow_settings.yaml).",
+      );
+    });
+  });
+
+  suite("resolvableAsTarget", () => {
+    test("supports modern, legacy, and mixed project/database and dataset/schema keys", () => {
+      const expected = dataform.Target.create({
+        database: "p",
+        schema: "d",
+        name: "t",
+      });
+      expect(resolvableAsTarget({ project: "p", dataset: "d", name: "t" })).to.deep.equal(expected);
+      expect(resolvableAsTarget({ database: "p", schema: "d", name: "t" })).to.deep.equal(expected);
+      expect(resolvableAsTarget({ project: "p", schema: "d", name: "t" })).to.deep.equal(expected);
+      expect(resolvableAsTarget({ database: "p", dataset: "d", name: "t" })).to.deep.equal(
+        expected,
+      );
+      expect(
+        resolvableAsTarget({
+          project: "p",
+          schema: "d",
+          name: "t",
+          includeDependentAssertions: true,
+        }),
+      ).to.deep.equal(
+        dataform.Target.create({
+          database: "p",
+          schema: "d",
+          name: "t",
+          includeDependentAssertions: true,
+        }),
+      );
+    });
+
+    test("ignores undefined alias properties", () => {
+      expect(
+        resolvableAsTarget({
+          project: "p",
+          database: undefined,
+          dataset: "d",
+          schema: undefined,
+          catalog: undefined,
+          namespace: undefined,
+          lakehouse: null,
+          name: "t",
+        }),
+      ).to.deep.equal(dataform.Target.create({ database: "p", schema: "d", name: "t" }));
+    });
+
+    test("does not copy unset prototype defaults from proto target instances", () => {
+      const fromActionConfig = resolvableAsTarget(
+        dataform.ActionConfig.Target.create({ project: "p", name: "t" }),
+      );
+      expect(fromActionConfig).to.deep.equal(dataform.Target.create({ database: "p", name: "t" }));
+      expect(Object.prototype.hasOwnProperty.call(fromActionConfig, "schema")).to.equal(false);
+      expect(
+        Object.prototype.hasOwnProperty.call(fromActionConfig, "includeDependentAssertions"),
+      ).to.equal(false);
+
+      const fromLakehouseActionConfig = resolvableAsTarget(
+        dataform.ActionConfig.Target.create({
+          project: "p",
+          lakehouse: { catalog: "c", namespace: "n" },
+          name: "t",
+        }),
+      );
+      expect(fromLakehouseActionConfig).to.deep.equal(
+        dataform.Target.create({ database: "p", schema: "c.n", name: "t" }),
+      );
+
+      const fromTarget = resolvableAsTarget(
+        dataform.Target.create({
+          database: "p",
+          schema: "c.n",
+          name: "t",
+          targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+        }),
+      );
+      expect(fromTarget).to.deep.equal(
+        dataform.Target.create({ database: "p", schema: "c.n", name: "t" }),
+      );
+      expect(Object.prototype.hasOwnProperty.call(fromTarget, "targetType")).to.equal(false);
+      expect(
+        Object.prototype.hasOwnProperty.call(fromTarget, "includeDependentAssertions"),
+      ).to.equal(false);
+    });
+
+    test("throws when both database and project are specified", () => {
+      const expectedMessage =
+        "'database' is a legacy alias for 'project'; cannot specify both at the same time. " +
+        "It's recommended to use 'project'.";
+      assertThrowsWithMessage(
+        () => resolvableAsTarget({ project: "p1", database: "p2", name: "t" }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () => resolvableAsTarget({ project: "p1", database: "", name: "t" }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            project: "p1",
+            database: "p2",
+            catalog: "c",
+            namespace: "n",
+            name: "t",
+          }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            project: "p1",
+            database: "p2",
+            lakehouse: { catalog: "c", namespace: "n" },
+            name: "t",
+          }),
+        expectedMessage,
+      );
+    });
+
+    test("throws when both schema and dataset are specified", () => {
+      const expectedMessage =
+        "'schema' is a legacy alias for 'dataset'; cannot specify both at the same time. " +
+        "It's recommended to use 'dataset'.";
+      assertThrowsWithMessage(
+        () => resolvableAsTarget({ dataset: "d1", schema: "d2", name: "t" }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () => resolvableAsTarget({ dataset: "d1", schema: "", name: "t" }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            dataset: "d1",
+            schema: "d2",
+            lakehouse: { catalog: "c", namespace: "n" },
+            name: "t",
+          }),
+        expectedMessage,
+      );
+    });
+
+    test("throws when Lakehouse fields are combined with dataset or schema", () => {
+      const expectedMessage =
+        "Cannot specify both 'lakehouse'/'catalog'/'namespace' and 'dataset'/'schema' on the same target reference.";
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            dataset: "d",
+            lakehouse: { catalog: "c", namespace: "n" },
+            name: "t",
+          }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            schema: "s",
+            lakehouse: { catalog: "c", namespace: "n" },
+            name: "t",
+          }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            dataset: "d",
+            catalog: "c",
+            namespace: "n",
+            name: "t",
+          }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            schema: "s",
+            catalog: "c",
+            namespace: "n",
+            name: "t",
+          }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            dataset: "",
+            lakehouse: {},
+            name: "t",
+          }),
+        expectedMessage,
+      );
+    });
+
+    test("throws when lakehouse is combined with top-level catalog or namespace", () => {
+      const expectedMessage =
+        "Cannot specify both 'lakehouse' and 'catalog'/'namespace' on the same target reference.";
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            catalog: "c1",
+            lakehouse: { catalog: "c2", namespace: "n" },
+            name: "t",
+          }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            namespace: "n1",
+            lakehouse: { catalog: "c", namespace: "n2" },
+            name: "t",
+          }),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          resolvableAsTarget({
+            catalog: "c",
+            lakehouse: {},
+            name: "t",
+          }),
+        expectedMessage,
+      );
+    });
+  });
+
+  suite("configTargetToCompiledGraphTarget", () => {
+    test("converts dataset and Lakehouse ActionConfig.Target instances", () => {
+      expect(
+        configTargetToCompiledGraphTarget(
+          dataform.ActionConfig.Target.create({ project: "p", dataset: "d", name: "t" }),
+        ),
+      ).to.deep.equal(dataform.Target.create({ database: "p", schema: "d", name: "t" }));
+
+      expect(
+        configTargetToCompiledGraphTarget(
+          dataform.ActionConfig.Target.create({
+            project: "p",
+            lakehouse: { catalog: "c", namespace: "n" },
+            name: "t",
+          }),
+        ),
+      ).to.deep.equal(dataform.Target.create({ database: "p", schema: "c.n", name: "t" }));
+
+      expect(
+        configTargetToCompiledGraphTarget(
+          dataform.ActionConfig.Target.fromObject({
+            project: "p",
+            lakehouse: { catalog: "c", namespace: "n" },
+            name: "t",
+          }),
+        ),
+      ).to.deep.equal(dataform.Target.create({ database: "p", schema: "c.n", name: "t" }));
+    });
+
+    test("throws when both dataset and lakehouse are set", () => {
+      const expectedMessage =
+        "Cannot specify both 'lakehouse'/'catalog'/'namespace' and 'dataset'/'schema' on the same target reference.";
+      assertThrowsWithMessage(
+        () =>
+          configTargetToCompiledGraphTarget(
+            dataform.ActionConfig.Target.create({
+              project: "p",
+              dataset: "d",
+              lakehouse: { catalog: "c", namespace: "n" },
+              name: "t",
+            }),
+          ),
+        expectedMessage,
+      );
+      assertThrowsWithMessage(
+        () =>
+          configTargetToCompiledGraphTarget(
+            dataform.ActionConfig.Target.create({
+              dataset: "",
+              lakehouse: {},
+              name: "t",
+            }),
+            { catalog: "c", namespace: "n" },
+          ),
+        expectedMessage,
       );
     });
   });

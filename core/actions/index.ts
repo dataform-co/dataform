@@ -13,6 +13,7 @@ import { Resolvable } from "df/core/contextables";
 import { Session } from "df/core/session";
 import {
   hasInvalidProjectColonUsage,
+  legacyAliasConflictMessage,
   resolvableAsActionConfigTarget,
   stripProjectDomainPrefix,
 } from "df/core/targets";
@@ -48,13 +49,6 @@ interface ITargetedActionProto {
   target?: dataform.ITarget | null;
   canonicalTarget?: dataform.ITarget | null;
   fileName?: string | null;
-}
-
-function legacyAliasConflictMessage(legacyKey: string, modernKey: string) {
-  return (
-    `'${legacyKey}' is a legacy alias for '${modernKey}'; cannot specify both at the same time. ` +
-    `It's recommended to use '${modernKey}'.`
-  );
 }
 
 /** The file to attribute legacy config errors to, before or after `fileName` is normalized. */
