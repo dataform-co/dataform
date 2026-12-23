@@ -72,6 +72,10 @@ message ExecutionAction {
   // Whether a `table_type == "view"` action creates a materialized view.
   bool materialized = 15;
 
+  // Other actions in the run that this action depends on only through actions that are not in the
+  // run. They must finish first, but are not dependencies that this action can reference.
+  repeated Target indirect_dependency_targets = 16;
+
   reserved 1, 3, 7;
 }
 
