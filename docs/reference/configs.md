@@ -496,13 +496,13 @@ Combinations of column(s), each of which should constitute a unique key index fo
 
 Target represents a unique action identifier.
 
-| Field                      | Type                                                                   | Label    | Description                                                                                                                                                               |
-| -------------------------- | ---------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| project                    | [string](#string)                                                      |          | The Google Cloud project (database) of the action.                                                                                                                        |
-| dataset                    | [string](#string)                                                      |          | The dataset (schema) of the action. For notebooks, this is the location.                                                                                                  |
-| name                       | [string](#string)                                                      |          | The name of the action.                                                                                                                                                   |
-| includeDependentAssertions | [bool](#bool)                                                          | optional | flag for when we want to add assertions of this dependency in dependency_targets as well.                                                                                 |
-| lakehouse                  | [ActionConfig.LakehouseConfig](#dataform-ActionConfig-LakehouseConfig) |          | Configuration options for a Lakehouse (4-part) target. Use instead of `dataset` (takes precedence if both are set). Missing fields fall back to `defaultLakehouseConfig`. |
+| Field                      | Type                                                                   | Label    | Description                                                                                                                                     |
+| -------------------------- | ---------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| project                    | [string](#string)                                                      |          | The Google Cloud project (database) of the action.                                                                                              |
+| dataset                    | [string](#string)                                                      |          | The dataset (schema) of the action. For notebooks, this is the location.                                                                        |
+| name                       | [string](#string)                                                      |          | The name of the action.                                                                                                                         |
+| includeDependentAssertions | [bool](#bool)                                                          | optional | flag for when we want to add assertions of this dependency in dependency_targets as well.                                                       |
+| lakehouse                  | [ActionConfig.LakehouseConfig](#dataform-ActionConfig-LakehouseConfig) |          | Configuration options for a Lakehouse (4-part) target. Cannot be combined with `dataset`. Missing fields fall back to `defaultLakehouseConfig`. |
 
 <a name="dataform-ActionConfig-ViewConfig"></a>
 

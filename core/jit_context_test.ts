@@ -264,6 +264,35 @@ suite("jit_context", () => {
       expect(lakehouseContext.self()).to.equal("`db.cat.ns.tbl`");
     });
 
+    test("ref and resolve support mixed project/schema and database/dataset keys and reject conflicts", () => {
+      const context = new SqlActionJitContext(
+        adapter,
+        dataform.JitCompilationRequest.create({
+          target: { database: "db", schema: "schema", name: "self_tbl" },
+          dependencies: [
+            { database: "proj_a", schema: "ds_1", name: "shared" },
+            { database: "proj_a", schema: "ds_2", name: "shared" },
+            { database: "proj_b", schema: "ds_1", name: "shared" },
+          ],
+          filePaths: [],
+        }),
+      );
+      expect(context.ref({ project: "proj_a", schema: "ds_1", name: "shared" })).to.equal(
+        "`proj_a.ds_1.shared`",
+      );
+      expect(context.resolve({ database: "proj_b", dataset: "ds_1", name: "shared" })).to.equal(
+        "`proj_b.ds_1.shared`",
+      );
+      expect(() => context.ref({ project: "proj_a", database: "proj_b", name: "shared" })).to.throw(
+        "'database' is a legacy alias for 'project'; cannot specify both at the same time. " +
+          "It's recommended to use 'project'.",
+      );
+      expect(() => context.resolve({ dataset: "ds_1", schema: "ds_2", name: "shared" })).to.throw(
+        "'schema' is a legacy alias for 'dataset'; cannot specify both at the same time. " +
+          "It's recommended to use 'dataset'.",
+      );
+    });
+
     test("data", () => {
       const context = new SqlActionJitContext(adapter, request);
       expect(context.data).to.deep.equal({

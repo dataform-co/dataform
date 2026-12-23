@@ -11,7 +11,13 @@ import { View } from "df/core/actions/view";
 import { Contextable, Resolvable } from "df/core/contextables";
 import * as Path from "df/core/path";
 import { Session } from "df/core/session";
-import { isResolvableArray, targetAsReadableString } from "df/core/targets";
+import {
+  conflictingLakehouseAndDatasetMessage,
+  isResolvableArray,
+  ownDefinedProperty,
+  parseTargetObjectFields,
+  targetAsReadableString,
+} from "df/core/targets";
 import { dataform } from "df/protos/ts";
 
 type actionsWithDependencies =
@@ -204,44 +210,24 @@ export function resolvableAsTarget(
       name: resolvable,
     });
   }
-  const obj = resolvable as any;
-  const catalog = obj.catalog ?? obj.lakehouse?.catalog;
-  const namespace = obj.namespace ?? obj.lakehouse?.namespace;
-  if (catalog != null || namespace != null || obj.lakehouse != null) {
-    return dataform.Target.create({
-      name: obj.name,
-      schema: resolveLakehouseSchema({ catalog, namespace }, defaultLakehouseConfig, true),
-      database: obj.database ?? obj.project,
-      includeDependentAssertions: obj.includeDependentAssertions,
-    });
-  }
-  const actionConfigTarget = resolvable as dataform.ActionConfig.ITarget;
-  if (
-    actionConfigTarget instanceof dataform.ActionConfig.Target ||
-    actionConfigTarget.dataset !== undefined ||
-    actionConfigTarget.project !== undefined
-  ) {
-    return dataform.Target.create({
-      name: actionConfigTarget.name,
-      schema: actionConfigTarget.dataset,
-      database: actionConfigTarget.project,
-      includeDependentAssertions: actionConfigTarget.includeDependentAssertions,
-    });
-  }
+  const {
+    name,
+    project: resolvedDatabase,
+    dataset,
+    includeDependentAssertions,
+    isLakehouse,
+    catalog,
+    namespace,
+  } = parseTargetObjectFields(resolvable as Record<string, any>);
+  const resolvedSchema = isLakehouse
+    ? resolveLakehouseSchema({ catalog, namespace }, defaultLakehouseConfig, true)
+    : dataset;
+
   return dataform.Target.create({
-    ...(Object.prototype.hasOwnProperty.call(obj, "name") && obj.name !== undefined
-      ? { name: obj.name }
-      : {}),
-    ...(Object.prototype.hasOwnProperty.call(obj, "schema") && obj.schema !== undefined
-      ? { schema: obj.schema }
-      : {}),
-    ...(Object.prototype.hasOwnProperty.call(obj, "database") && obj.database !== undefined
-      ? { database: obj.database }
-      : {}),
-    ...(Object.prototype.hasOwnProperty.call(obj, "includeDependentAssertions") &&
-    obj.includeDependentAssertions !== undefined
-      ? { includeDependentAssertions: obj.includeDependentAssertions }
-      : {}),
+    ...(name !== undefined ? { name } : {}),
+    ...(resolvedSchema !== undefined ? { schema: resolvedSchema } : {}),
+    ...(resolvedDatabase !== undefined ? { database: resolvedDatabase } : {}),
+    ...(includeDependentAssertions !== undefined ? { includeDependentAssertions } : {}),
   });
 }
 
@@ -601,6 +587,12 @@ export function configTargetToCompiledGraphTarget(
   configTarget: dataform.ActionConfig.Target,
   defaultLakehouseConfig?: dataform.IDefaultLakehouseConfig,
 ) {
+  if (
+    configTarget.lakehouse != null &&
+    ownDefinedProperty<string>(configTarget, "dataset") !== undefined
+  ) {
+    throw new Error(conflictingLakehouseAndDatasetMessage);
+  }
   const compiledGraphTarget: dataform.ITarget = { name: configTarget.name };
   if (configTarget.project) {
     compiledGraphTarget.database = configTarget.project;

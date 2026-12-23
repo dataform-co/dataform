@@ -717,4 +717,230 @@ publish("shared", { type: "table" }).query("SELECT 1");
       ]);
     });
   });
+
+  suite("ref() and resolve() target alias handling", () => {
+    test("resolves targets when mixing project/schema and database/dataset keys", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "sources.js",
+        `
+declare({ project: "proj_a", dataset: "ds_1", name: "shared" });
+declare({ project: "proj_a", dataset: "ds_2", name: "shared" });
+declare({ project: "proj_b", dataset: "ds_1", name: "shared" });
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "sqlx_consumer.sqlx",
+        `
+config { type: "table" }
+SELECT * FROM \${ref({ project: "proj_a", schema: "ds_1", name: "shared" })}
+UNION ALL
+SELECT * FROM \${ref({ database: "proj_b", dataset: "ds_1", name: "shared" })}
+UNION ALL
+SELECT * FROM \${resolve({ project: "proj_a", schema: "ds_2", name: "shared" })}
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "js_consumer.js",
+        `
+publish("js_consumer", { type: "view" }).query(
+  (ctx) =>
+    \`SELECT * FROM \${ctx.ref({ project: "proj_a", schema: "ds_2", name: "shared" })} \` +
+    \`UNION ALL SELECT * FROM \${ctx.resolve({ database: "proj_b", dataset: "ds_1", name: "shared" })}\`,
+);
+`,
+      );
+
+      const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+      expect(graph.graphErrors.compilationErrors).deep.equals([]);
+
+      const sqlxConsumer = graph.tables.find((t) => t.target.name === "sqlx_consumer");
+      expect(sqlxConsumer.query.trim()).equals(
+        "SELECT * FROM `proj_a.ds_1.shared`\n" +
+          "UNION ALL\n" +
+          "SELECT * FROM `proj_b.ds_1.shared`\n" +
+          "UNION ALL\n" +
+          "SELECT * FROM `proj_a.ds_2.shared`",
+      );
+      expect(asPlainObject(sqlxConsumer.dependencyTargets)).deep.equals([
+        { database: "proj_a", schema: "ds_1", name: "shared" },
+        { database: "proj_b", schema: "ds_1", name: "shared" },
+      ]);
+
+      const jsConsumer = graph.tables.find((t) => t.target.name === "js_consumer");
+      expect(jsConsumer.query).equals(
+        "SELECT * FROM `proj_a.ds_2.shared` UNION ALL SELECT * FROM `proj_b.ds_1.shared`",
+      );
+      expect(asPlainObject(jsConsumer.dependencyTargets)).deep.equals([
+        { database: "proj_a", schema: "ds_2", name: "shared" },
+      ]);
+    });
+
+    test("reports compile errors when ref() or resolve() specifies conflicting legacy and modern aliases", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "src.sqlx",
+        `config { type: "declaration", project: "proj_a", dataset: "ds_1", name: "src" }`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "bad_dataset_resolve.sqlx",
+        `
+config { type: "view" }
+SELECT * FROM \${resolve({ dataset: "ds_1", schema: "ds_2", name: "src" })}
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "bad_lakehouse_dataset_ref.sqlx",
+        `
+config { type: "table" }
+SELECT * FROM \${ref({ dataset: "ds_1", catalog: "c", namespace: "n", name: "src" })}
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "bad_lakehouse_nested_resolve.sqlx",
+        `
+config { type: "view" }
+SELECT * FROM \${resolve({ catalog: "c", lakehouse: { namespace: "n" }, name: "src" })}
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "bad_project_ref.sqlx",
+        `
+config { type: "table" }
+SELECT * FROM \${ref({ project: "proj_a", database: "proj_b", name: "src" })}
+`,
+      );
+
+      const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+      expect(
+        graph.graphErrors.compilationErrors.map((e) => ({
+          fileName: e.fileName,
+          message: e.message,
+        })),
+      ).deep.equals([
+        {
+          fileName: "definitions/bad_dataset_resolve.sqlx",
+          message:
+            "'schema' is a legacy alias for 'dataset'; cannot specify both at the same time. " +
+            "It's recommended to use 'dataset'.",
+        },
+        {
+          fileName: "definitions/bad_lakehouse_dataset_ref.sqlx",
+          message:
+            "Cannot specify both 'lakehouse'/'catalog'/'namespace' and 'dataset'/'schema' on the same target reference.",
+        },
+        {
+          fileName: "definitions/bad_lakehouse_nested_resolve.sqlx",
+          message:
+            "Cannot specify both 'lakehouse' and 'catalog'/'namespace' on the same target reference.",
+        },
+        {
+          fileName: "definitions/bad_project_ref.sqlx",
+          message:
+            "'database' is a legacy alias for 'project'; cannot specify both at the same time. " +
+            "It's recommended to use 'project'.",
+        },
+      ]);
+    });
+
+    test("supports mixed aliases and reports conflicts in config dependencies and dependencyTargets", () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        "sources.js",
+        `
+declare({ project: "proj_a", dataset: "ds_1", name: "shared" });
+declare({ project: "proj_b", dataset: "ds_1", name: "shared" });
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "valid_mixed_deps.sqlx",
+        `
+config {
+  type: "table",
+  dependencies: [
+    { project: "proj_a", schema: "ds_1", name: "shared" },
+    { database: "proj_b", dataset: "ds_1", name: "shared" },
+  ]
+}
+SELECT 1
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "bad_dep_aliases.sqlx",
+        `
+config {
+  type: "table",
+  dependencies: [{ project: "proj_a", database: "proj_b", name: "shared" }]
+}
+SELECT 1
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "bad_dep_lakehouse_dataset.sqlx",
+        `
+config {
+  type: "table",
+  dependencies: [{ dataset: "ds_1", catalog: "c", namespace: "n", name: "shared" }]
+}
+SELECT 1
+`,
+      );
+      writeDefinitionFile(
+        projectDir,
+        "bad_dep_target_lakehouse_dataset.sqlx",
+        `
+config {
+  type: "table",
+  dependencyTargets: [{ dataset: "ds_1", lakehouse: { catalog: "c", namespace: "n" }, name: "shared" }]
+}
+SELECT 1
+`,
+      );
+
+      const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+      const validTable = graph.tables.find((t) => t.target.name === "valid_mixed_deps");
+      expect(asPlainObject(validTable.dependencyTargets)).deep.equals([
+        { database: "proj_a", schema: "ds_1", name: "shared" },
+        { database: "proj_b", schema: "ds_1", name: "shared" },
+      ]);
+      expect(
+        graph.graphErrors.compilationErrors.map((e) => ({
+          fileName: e.fileName,
+          message: e.message,
+        })),
+      ).deep.equals([
+        {
+          fileName: "definitions/bad_dep_aliases.sqlx",
+          message:
+            "'database' is a legacy alias for 'project'; cannot specify both at the same time. " +
+            "It's recommended to use 'project'.",
+        },
+        {
+          fileName: "definitions/bad_dep_lakehouse_dataset.sqlx",
+          message:
+            "Cannot specify both 'lakehouse'/'catalog'/'namespace' and 'dataset'/'schema' on the same target reference.",
+        },
+        {
+          fileName: "definitions/bad_dep_target_lakehouse_dataset.sqlx",
+          message:
+            "Cannot specify both 'lakehouse'/'catalog'/'namespace' and 'dataset'/'schema' on the same target reference.",
+        },
+      ]);
+    });
+  });
 });
