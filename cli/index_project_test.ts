@@ -449,7 +449,7 @@ SELECT  1  as   test
 
       expect(result.exitCode).equals(1);
       expect(result.stderr).to.include("credentials");
-      expect(result.stderr).not.to.include("include-assertions flag can only",);
+      expect(result.stderr).not.to.include("include-assertions flag can only");
     });
 
     test("--include-deps without a selection names --filter", async () => {
