@@ -1,12 +1,15 @@
 // Converts V8 precise coverage profiles written under `bazel coverage` into
 // TypeScript-mapped LCOV written to COVERAGE_OUTPUT_FILE.
 //
-// aspect_rules_js collects V8 coverage profiles into COVERAGE_DIR for the root test
-// process and its children, then runs its bundled c8 report generator. Because that
-// c8 setup filters against COVERAGE_MANIFEST (which lists .ts sources from ts_project)
-// before source-map remapping, compiled .js files are dropped and coverage.dat is empty.
-// Writing the remapped LCOV directly to COVERAGE_OUTPUT_FILE hooks into aspect_rules_js's
-// supported test-owned coverage path while letting Bazel merge all per-test reports.
+// aspect_rules_js's bootstrap (`coverage.cjs`) collects V8 coverage profiles into
+// COVERAGE_DIR for the root test process and its children, then runs its bundled c8
+// report generator on process exit. Because that c8 setup filters against
+// COVERAGE_MANIFEST (which lists .ts sources from ts_project) before source-map
+// remapping, compiled .js files are dropped and its generated report is empty.
+// Registering our exit listener via `process.on("exit", ...)` runs after `coverage.cjs`
+// has flushed the root process's V8 profile to COVERAGE_DIR and populates
+// COVERAGE_OUTPUT_FILE (and `_rules_js_report.lcov` under split post-processing)
+// before Bazel's `_lcov_merger` combines all per-test reports.
 
 "use strict";
 
@@ -14,11 +17,12 @@ const fs = require("fs");
 const Module = require("module");
 const path = require("path");
 const { fileURLToPath } = require("url");
+const { isMainThread } = require("worker_threads");
 
 const BAZEL_OUT_BIN_RE = /^bazel-out\/[^/]+\/bin\/(.+)$/;
 const BAZEL_OUT_BIN_ABS_RE = /\/bazel-out\/[^/]+\/bin\/(.+)$/;
 const PURE_PUNCTUATION_RE = /^[\s{};,)\]]+$/;
-const SOURCE_MAP_URL_RE = /\/\/[#@]\s*sourceMappingURL=([^\s'"]+)\s*$/m;
+const SOURCE_MAP_URL_RE = /\/\/[#@]\s*sourceMappingURL=([^\s'"]+)\s*$/gm;
 
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64_LOOKUP = new Int8Array(128).fill(-1);
@@ -90,6 +94,9 @@ function decodeVlqMappings(mappings) {
         decodeVlq();
       }
       line.push({ genCol, sourceIdx, origLine, origCol });
+    } else {
+      // 1-field unmapped segment terminates the preceding mapped span.
+      line.push({ genCol, sourceIdx: -1, origLine: -1, origCol: -1 });
     }
   }
   lines.push(line);
@@ -292,7 +299,7 @@ function mapScriptCoverage(relJsPath, jsSource, sourceMap, functions, allowedLog
 
     for (let i = 0; i < row.length; i++) {
       const seg = row[i];
-      const logicalPath = matchingSourceIndices.get(seg.sourceIdx);
+      const logicalPath = seg.sourceIdx >= 0 ? matchingSourceIndices.get(seg.sourceIdx) : undefined;
       if (!logicalPath) {
         continue;
       }
@@ -339,27 +346,36 @@ function mapScriptCoverage(relJsPath, jsSource, sourceMap, functions, allowedLog
       if (!row || row.length === 0) {
         continue;
       }
-      // Pick the first mapping at or after genCol on this line, or fall back to the last one before it.
-      let mapped = row[0];
+      // Pick the first mapped segment at or after genCol on this line, or fall back to
+      // the last mapped segment before it (skipping 1-field unmapped sentinels).
+      let mapped = null;
       for (let i = 0; i < row.length; i++) {
+        if (row[i].sourceIdx < 0) {
+          continue;
+        }
         mapped = row[i];
         if (row[i].genCol >= genCol) {
           break;
         }
+      }
+      if (!mapped) {
+        continue;
       }
       const logicalPath = matchingSourceIndices.get(mapped.sourceIdx);
       if (!logicalPath) {
         continue;
       }
       const origLine1 = mapped.origLine + 1;
-      const name = fn.functionName || `(anonymous_${origLine1}_${mapped.origCol})`;
-      const key = `${origLine1}:${name}`;
+      const baseName = (fn.functionName || "(anonymous)").replace(/[\r\n]+/g, " ");
+      // Always qualify with line:col so function names stay identical across tests even
+      // when V8 lazy-parses different subsets of nested functions per test target.
+      const name = `${baseName}@L${origLine1}:${mapped.origCol}`;
       const rec = getRecord(logicalPath);
-      const existing = rec.functions.get(key);
+      const existing = rec.functions.get(name);
       if (existing) {
         existing.hits += r.count;
       } else {
-        rec.functions.set(key, { line: origLine1, name, hits: r.count });
+        rec.functions.set(name, { line: origLine1, name, hits: r.count });
       }
     }
   }
@@ -400,27 +416,17 @@ function formatLcov(recordsBySf) {
     const fns = Array.from(rec.functions.values()).sort(
       (a, b) => a.line - b.line || a.name.localeCompare(b.name),
     );
-    const nameCounts = new Map();
-    for (const fn of fns) {
-      nameCounts.set(fn.name, (nameCounts.get(fn.name) || 0) + 1);
-    }
-
     let fnHit = 0;
-    const emittedFns = fns.map((fn) => {
-      const uniqueName = nameCounts.get(fn.name) > 1 ? `${fn.name}@L${fn.line}` : fn.name;
+    for (const fn of fns) {
       if (fn.hits > 0) {
         fnHit++;
       }
-      return { line: fn.line, name: uniqueName, hits: fn.hits };
-    });
-
-    for (const fn of emittedFns) {
       out.push(`FN:${fn.line},${fn.name}`);
     }
-    for (const fn of emittedFns) {
+    for (const fn of fns) {
       out.push(`FNDA:${fn.hits},${fn.name}`);
     }
-    out.push(`FNF:${emittedFns.length}`);
+    out.push(`FNF:${fns.length}`);
     out.push(`FNH:${fnHit}`);
 
     const sortedLines = Array.from(rec.lines.keys()).sort((a, b) => a - b);
@@ -467,7 +473,7 @@ function parseManifest(manifestText) {
  * `vm.compileFunction`) into `{ absPath, relJsPath }` if it points to a compiled JS file
  * in the workspace runfiles or execroot bin tree; returns `null` otherwise.
  */
-function resolveScriptPath(scriptUrl, runfilesRootPosix, execrootPosix) {
+function resolveScriptPath(scriptUrl, runfilesRootPosix) {
   if (!scriptUrl) {
     return null;
   }
@@ -492,13 +498,8 @@ function resolveScriptPath(scriptUrl, runfilesRootPosix, execrootPosix) {
   let relJsPath = null;
   if (posixAbs.startsWith(runfilesPrefix)) {
     relJsPath = posixAbs.slice(runfilesPrefix.length);
-  } else if (execrootPosix && posixAbs.startsWith(execrootPosix)) {
-    const match = BAZEL_OUT_BIN_ABS_RE.exec(posixAbs);
-    if (match) {
-      relJsPath = match[1];
-    }
   } else {
-    // Fallback for realpath-resolved symlinks pointing into bazel-out/<cfg>/bin.
+    // Fallback for realpath-resolved symlinks or VM files pointing into bazel-out/<cfg>/bin.
     const match = BAZEL_OUT_BIN_ABS_RE.exec(posixAbs);
     if (match) {
       relJsPath = match[1];
@@ -512,29 +513,38 @@ function resolveScriptPath(scriptUrl, runfilesRootPosix, execrootPosix) {
 }
 
 /**
- * Loads the source map for `jsAbsPath` from its trailing `//# sourceMappingURL=...`
- * comment or sibling `.map` file. Returns `null` if unavailable.
+ * Loads the source map for `jsAbsPath` from its last `//# sourceMappingURL=...`
+ * comment (per the Source Map v3 spec) or sibling `.map` file. Returns `null` if
+ * unavailable or malformed.
  */
 function loadSourceMap(jsAbsPath, jsSource) {
-  const match = SOURCE_MAP_URL_RE.exec(jsSource);
-  let mapPath;
-  if (match) {
-    const url = match[1];
-    if (url.startsWith("data:")) {
-      const base64Idx = url.indexOf("base64,");
-      if (base64Idx < 0) {
-        return null;
-      }
-      return JSON.parse(Buffer.from(url.slice(base64Idx + 7), "base64").toString("utf8"));
-    }
-    mapPath = path.resolve(path.dirname(jsAbsPath), url);
-  } else {
-    mapPath = `${jsAbsPath}.map`;
+  let lastUrl = null;
+  SOURCE_MAP_URL_RE.lastIndex = 0;
+  let match;
+  while ((match = SOURCE_MAP_URL_RE.exec(jsSource)) !== null) {
+    lastUrl = match[1];
   }
+  if (lastUrl !== null && lastUrl.startsWith("data:")) {
+    const base64Idx = lastUrl.indexOf("base64,");
+    if (base64Idx < 0) {
+      return null;
+    }
+    try {
+      return JSON.parse(Buffer.from(lastUrl.slice(base64Idx + 7), "base64").toString("utf8"));
+    } catch {
+      return null;
+    }
+  }
+  const mapPath =
+    lastUrl !== null ? path.resolve(path.dirname(jsAbsPath), lastUrl) : `${jsAbsPath}.map`;
   if (!fs.existsSync(mapPath)) {
     return null;
   }
-  return JSON.parse(fs.readFileSync(mapPath, "utf8"));
+  try {
+    return JSON.parse(fs.readFileSync(mapPath, "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -542,7 +552,7 @@ function loadSourceMap(jsAbsPath, jsSource) {
  * using `.js.map` source maps, includes 0-hit records for unexecuted manifest files whose
  * compiled `.js` + `.js.map` exist in `runfilesRoot`, and writes LCOV to `outputFile`.
  */
-function collectCoverage({ coverageDir, manifestPath, outputFile, runfilesRoot, execroot }) {
+function collectCoverage({ coverageDir, manifestPath, outputFile, runfilesRoot }) {
   const manifestText = fs.readFileSync(manifestPath, "utf8");
   const logicalToManifest = parseManifest(manifestText);
   if (logicalToManifest.size === 0) {
@@ -551,7 +561,6 @@ function collectCoverage({ coverageDir, manifestPath, outputFile, runfilesRoot, 
 
   const allowedLogicalPaths = new Set(logicalToManifest.keys());
   const runfilesRootPosix = toPosix(path.resolve(runfilesRoot));
-  const execrootPosix = execroot ? toPosix(path.resolve(execroot)) : "";
 
   // Map logical .js path -> logical .ts/.tsx path for fast pre-filtering of V8 scripts.
   const candidateJsPaths = new Set();
@@ -598,7 +607,7 @@ function collectCoverage({ coverageDir, manifestPath, outputFile, runfilesRoot, 
       }
 
       for (const script of profile.result) {
-        const resolved = resolveScriptPath(script.url, runfilesRootPosix, execrootPosix);
+        const resolved = resolveScriptPath(script.url, runfilesRootPosix);
         if (!resolved || !candidateJsPaths.has(resolved.relJsPath)) {
           continue;
         }
@@ -669,7 +678,7 @@ function collectCoverage({ coverageDir, manifestPath, outputFile, runfilesRoot, 
 }
 
 function registerExitHook() {
-  if (global.__DF_COVERAGE_COLLECTOR_REGISTERED) {
+  if (!isMainThread || global.__DF_COVERAGE_COLLECTOR_REGISTERED) {
     return;
   }
   const coverageDir = process.env.COVERAGE_DIR;
@@ -690,14 +699,16 @@ function registerExitHook() {
   const resolvedCoverageDir = path.resolve(coverageDir);
   const resolvedManifestPath = path.resolve(manifestPath);
   const resolvedOutputFile = path.resolve(outputFile);
-  const runfilesBase = process.env.JS_BINARY__RUNFILES || process.env.RUNFILES_DIR || process.cwd();
+  const runfilesBase = process.env.JS_BINARY__RUNFILES || process.env.RUNFILES_DIR;
   const workspaceName = process.env.TEST_WORKSPACE || process.env.JS_BINARY__WORKSPACE || "_main";
-  const resolvedRunfilesRoot = path.resolve(runfilesBase, workspaceName);
-  const resolvedExecroot = process.env.JS_BINARY__EXECROOT
-    ? path.resolve(process.env.JS_BINARY__EXECROOT)
-    : "";
+  const resolvedRunfilesRoot = runfilesBase
+    ? path.resolve(runfilesBase, workspaceName)
+    : path.resolve(process.cwd());
   const splitPostProcessing = process.env.SPLIT_COVERAGE_POST_PROCESSING === "1";
 
+  // Run after aspect_rules_js's coverage.cjs exit listeners so the root process's V8
+  // profile has been flushed to COVERAGE_DIR, then write the TypeScript-mapped LCOV for
+  // Bazel's _lcov_merger to combine across test targets.
   process.on("exit", function onExitTypeScriptCoverage() {
     try {
       const lcov = collectCoverage({
@@ -705,9 +716,9 @@ function registerExitHook() {
         manifestPath: resolvedManifestPath,
         outputFile: resolvedOutputFile,
         runfilesRoot: resolvedRunfilesRoot,
-        execroot: resolvedExecroot,
       });
       if (splitPostProcessing && lcov) {
+        fs.mkdirSync(resolvedCoverageDir, { recursive: true });
         fs.writeFileSync(path.join(resolvedCoverageDir, "_rules_js_report.lcov"), lcov, "utf8");
       }
     } catch (err) {

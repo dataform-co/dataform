@@ -59,7 +59,7 @@ def ts_library(name, srcs = [], data = [], exclude_from_coverage = False, **kwar
     _ts_library_forwarder(
         name = name,
         ts_project = ":" + ts_target_name,
-        deps = kwargs.get("deps", []),
+        deps = kwargs.get("deps", []) if exclude_from_coverage else [],
         data = data,
         exclude_from_coverage = exclude_from_coverage,
         testonly = kwargs.get("testonly"),
