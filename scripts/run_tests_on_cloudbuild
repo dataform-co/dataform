@@ -1,8 +1,9 @@
 #!/bin/bash
 set -e
 
-# Run unit tests
-./scripts/run_tests
+# Run unit tests with coverage and enforce the minimum coverage threshold
+./scripts/run_coverage
+./scripts/check_coverage --min-line-coverage=80 bazel-out/_coverage/_coverage_report.dat
 
 # Run integration tests
 ./scripts/run_integration_tests
