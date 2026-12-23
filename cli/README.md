@@ -266,7 +266,7 @@ Compiles and executes the project against BigQuery (or validates it with `--dry-
 | `--filter` | string | — | Selects actions by tag with a subset of AIP-160 filtering, e.g. 'tags:a AND NOT tags:b'. OR binds tighter than AND, so use parentheses when mixing them. Cannot be combined with --actions or --tags. |
 | `--include-deps` | boolean | — | Also runs upstream dependencies of the selected actions. Requires --actions, --tags or --filter. |
 | `--include-dependents` | boolean | — | Also runs downstream dependents of the selected actions. Requires --actions, --tags or --filter. |
-| `--include-assertions` | boolean | — | Also runs built-in assertions associated with included actions. Requires --actions or --tags. |
+| `--include-assertions` | boolean | — | Also runs built-in assertions associated with included actions. Requires --actions, --tags or --filter. |
 | `--full-refresh` | boolean | `false` | Forces incremental tables (unless marked protected; see --override-protected) to be rebuilt from scratch. |
 | `--override-protected` | boolean | `false` | Also rebuilds incremental tables marked protected from scratch. This will purge data from all protected incremental tables (unless excluded by a --actions/--tags/--filter selector), potentially leading to permanent data loss. Requires --full-refresh. |
 | `--credentials` | string | `.df-credentials.json` | Path to the credentials JSON file to use. |

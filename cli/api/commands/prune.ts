@@ -192,7 +192,7 @@ function computeIncludedActionKeys(
     }
   }
 
-  // Include auto assertions belonging to selected actions.
+  // Include built-in assertions belonging to included actions.
   if (runConfig.includeAssertions) {
     (compiledGraph.assertions || []).forEach((assertion) => {
       const parentKey = targetKey(assertion.parentAction);

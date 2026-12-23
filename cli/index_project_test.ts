@@ -431,6 +431,27 @@ SELECT  1  as   test
       expect(result.stderr).contains("Unknown arguments: t, a, g, s");
     });
 
+    test("--filter is accepted with --include-assertions", async () => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      await runCli("init", [
+        projectDir,
+        "--default-database=dataform-database",
+        "--default-location=us-central1",
+      ]);
+
+      const result = await runCli("run", [
+        projectDir,
+        "--filter",
+        "tags:daily",
+        "--include-assertions",
+        "--build-only",
+      ]);
+
+      expect(result.exitCode).equals(1);
+      expect(result.stderr).to.include("credentials");
+      expect(result.stderr).not.to.include("include-assertions flag can only",);
+    });
+
     test("--include-deps without a selection names --filter", async () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
       await runCli("init", [

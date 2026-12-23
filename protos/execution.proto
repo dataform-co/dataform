@@ -14,7 +14,7 @@ message RunConfig {
   bool include_dependencies = 3;
   bool include_dependents = 11;
 
-  // Also includes auto assertions associated with selected actions.
+  // Also includes built-in assertions associated with included actions.
   bool include_assertions = 14;
 
   // A filter over action tags in a subset of AIP-160, as accepted by the CLI's --filter option.

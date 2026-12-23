@@ -876,27 +876,47 @@ SELECT 1 as id
     test("--output-filter supports --output-include-assertions", async () => {
       writeDefinitionFile(
         projectDir,
-        "filtered_asserted.sqlx",
+        "filtered_upstream.sqlx",
         `config {
           type: "table",
-          tags: ["daily"],
           assertions: { uniqueKey: ["id"] }
         }
         SELECT 1 AS id`,
       );
 
-      const result = await runCli("compile", [
+      writeDefinitionFile(
+        projectDir,
+        "filtered_downstream.sqlx",
+        `config {
+          type: "table",
+          tags: ["filter_assertions_test"]
+        }
+        SELECT * FROM \${ref("filtered_upstream")}`,
+      );
+
+      const args = [
         projectDir,
         "--output-filter",
-        "tags:daily",
-        "--output-include-assertions",
+        "tags:filter_assertions_test",
+        "--output-include-deps",
         "--json",
+      ];
+
+      const withoutFlag = await runCli("compile", args);
+      expect(withoutFlag.exitCode, withoutFlag.stderr).equals(0);
+      expect(JSON.parse(withoutFlag.stdout).assertions).deep.equals([]);
+
+      const withFlag = await runCli("compile", [...args, "--output-include-assertions"]);
+      expect(withFlag.exitCode, withFlag.stderr).equals(0);
+
+      const graph = JSON.parse(withFlag.stdout);
+      expect(graph.tables.map((table: any) => table.target.name).sort()).deep.equals([
+        "filtered_downstream",
+        "filtered_upstream",
       ]);
-
-      expect(result.exitCode, result.stderr).equals(0);
-
-      const graph = JSON.parse(result.stdout);
-      expect(graph.assertions.map((a: any) => a.parentAction.name)).to.include("filtered_asserted");
+      expect(graph.assertions.map((a: any) => a.parentAction.name)).deep.equals([
+        "filtered_upstream",
+      ]);
     });
 
     test("--output-tags supports --output-include-assertions", async () => {
