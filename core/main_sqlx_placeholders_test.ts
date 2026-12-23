@@ -87,7 +87,7 @@ SELECT \${info.missing}`,
   test("that evaluate to undefined fail compilation in a test input", () => {
     const compilationErrors = compile(
       `
-config { type: "test", dataset: "dataset" }
+config { type: "test", action: "tested_action" }
 js { const info = { column: "a" }; }
 input "upstream" {
   SELECT \${info.missing} AS a
@@ -95,7 +95,7 @@ input "upstream" {
 SELECT 1 AS a`,
       {
         "upstream.sqlx": `config { type: "table" } SELECT 1 AS a`,
-        "dataset.sqlx": `config { type: "table" } SELECT a FROM \${ref("upstream")}`,
+        "tested_action.sqlx": `config { type: "table" } SELECT a FROM \${ref("upstream")}`,
       },
     ).graphErrors.compilationErrors;
 

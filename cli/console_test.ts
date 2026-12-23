@@ -88,7 +88,7 @@ suite("printExecutionGraph", () => {
     const plainOutput = chunks.join("").replace(/\x1b\[[0-9;]*m/g, "");
     expect(plainOutput).equals(
       [
-        "4 dataset(s):",
+        "4 table(s):",
         "  ds.existing_table [table] (last modified: 2026-11-04 14:08:23 UTC)",
         "  ds.type_changed_to_view [view] (type: table -> view, last modified: 2026-11-04 14:08:23 UTC)",
         "  ds.view_to_mv [view] (type: view -> materialized view, last modified: 2026-11-04 14:08:23 UTC)",
@@ -142,7 +142,7 @@ suite("printExecutionGraph", () => {
     const plainOutput = chunks.join("").replace(/\x1b\[[0-9;]*m/g, "");
     expect(plainOutput).equals(
       [
-        "1 dataset(s):",
+        "1 table(s):",
         "  cat.ns.lh_orders [incremental] (last modified: 2026-11-04 14:08:23 UTC)",
         "",
       ].join("\n"),
@@ -409,19 +409,19 @@ suite("printExecutedAction", () => {
       captureStreams(() =>
         printExecutedAction(result, incrementalAction, false, false),
       ).stderr.split("\n")[0],
-    ).equals("Dataset creation failed:  ds.inc_tbl [incremental]");
+    ).equals("Table creation failed:  ds.inc_tbl [incremental]");
 
     expect(
       captureStreams(() =>
         printExecutedAction(result, incrementalAction, false, true),
       ).stderr.split("\n")[0],
-    ).equals("Dataset update failed:  ds.inc_tbl [incremental]");
+    ).equals("Table update failed:  ds.inc_tbl [incremental]");
 
     expect(
       captureStreams(() => printExecutedAction(result, incrementalAction, true, true)).stderr.split(
         "\n",
       )[0],
-    ).equals("Dataset dry run failed:  ds.inc_tbl [incremental]");
+    ).equals("Table dry run failed:  ds.inc_tbl [incremental]");
   });
 
   test("prints creation vs update for SKIPPED incremental tables", () => {
@@ -437,13 +437,13 @@ suite("printExecutedAction", () => {
       captureStreams(() =>
         printExecutedAction(result, incrementalAction, false, false),
       ).stdout.trim(),
-    ).equals("Skipping dataset creation:  ds.inc_tbl [incremental] (Run cancelled)");
+    ).equals("Skipping table creation:  ds.inc_tbl [incremental] (Run cancelled)");
 
     expect(
       captureStreams(() =>
         printExecutedAction(result, incrementalAction, false, true),
       ).stdout.trim(),
-    ).equals("Skipping dataset update:  ds.inc_tbl [incremental] (Run cancelled)");
+    ).equals("Skipping table update:  ds.inc_tbl [incremental] (Run cancelled)");
   });
 
   test("prints creation vs update for DISABLED incremental tables", () => {
@@ -457,13 +457,13 @@ suite("printExecutedAction", () => {
       captureStreams(() =>
         printExecutedAction(result, disabledIncrementalAction, false, false),
       ).stdout.trim(),
-    ).equals("Dataset creation disabled:  ds.inc_tbl [incremental] [disabled]");
+    ).equals("Table creation disabled:  ds.inc_tbl [incremental] [disabled]");
 
     expect(
       captureStreams(() =>
         printExecutedAction(result, disabledIncrementalAction, false, true),
       ).stdout.trim(),
-    ).equals("Dataset update disabled:  ds.inc_tbl [incremental] [disabled]");
+    ).equals("Table update disabled:  ds.inc_tbl [incremental] [disabled]");
   });
 
   test("logs delete_table step beneath successful table creation", () => {

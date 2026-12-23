@@ -56,8 +56,8 @@ export function formatBytesInHumanReadableFormat(bytes: number): string {
   return `${value} ${units[i]}`;
 }
 
-export function formatDatasetWarehouseState(
-  datasetType: string,
+export function formatTableWarehouseState(
+  tableType: string,
   tableMetadata?: dataform.ITableMetadata,
   materialized?: boolean,
 ): string {
@@ -68,7 +68,7 @@ export function formatDatasetWarehouseState(
   const existingType = tableMetadata.type ?? dataform.TableMetadata.Type.UNKNOWN;
   const oldTypeLabel = shortTypeLabel(existingType, tableMetadata.bigquery?.rawType);
   const newTypeLabel =
-    datasetType === "view" ? (materialized ? "materialized view" : "view") : "table";
+    tableType === "view" ? (materialized ? "materialized view" : "view") : "table";
   if (!isReplaceableTableType(existingType)) {
     details.push(`type: ${oldTypeLabel}, not replaceable`);
   } else if (oldTypeLabel !== newTypeLabel) {

@@ -216,7 +216,7 @@ SELECT * FROM ${ref("my-gcp-project", "analytics_catalog", "commerce", "orders_s
 - **Single dotted strings are not split in `ref()`:** `ref("project.catalog.namespace.table")` treats the entire string as an action `name` and fails with `Could not resolve`.
 - **Lakehouse entries in `dependencies`:** Pass a bare name or a target object (`{ catalog, namespace, name }` or `{ lakehouse: { ... }, name }`). A 4-part string fails with `Invalid dependency. Accepted inputs include: a string of the form 'name', 'dataset.name' or 'project.dataset.name', or a target object.`, and a 3-part string is parsed as `project.dataset.name`.
 - **Partial Lakehouse references require `defaultLakehouseConfig`:** Both `catalog` and `namespace` must resolve after applying `defaultLakehouseConfig`; Dataform does not fall back to matching a 3-part table by `name`.
-- **Unit tests (`type: "test"`):** Target a Lakehouse table with an object `dataset` (such as `{ catalog, namespace, name }` or `{ lakehouse: {}, name }` — bare strings fail when `defaultDataset` is set) and match each mocked `ref()` form in `input` (for example, `input "raw_orders"` for `ref("raw_orders")`, or 4-part `input` for 4-part `ref()`).
+- **Unit tests (`type: "test"`):** Target a Lakehouse table with an object `action` (or legacy `dataset`, such as `{ catalog, namespace, name }` or `{ lakehouse: {}, name }` — bare strings fail when `defaultDataset` is set) and match each mocked `ref()` form in `input` (for example, `input "raw_orders"` for `ref("raw_orders")`, or 4-part `input` for 4-part `ref()`).
 
 ---
 

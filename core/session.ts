@@ -249,7 +249,7 @@ export class Session {
   public sqlxJitAction(actionOptions: {
     sqlxConfig: any;
     jitCode: string;
-    jitCodeByType?: { operations: string; assertion: string; dataset: string };
+    jitCodeByType?: { operations: string; assertion: string; table: string };
     sqlStatementCount?: number;
     hasIncrementalWhere?: boolean;
     hasInputs?: boolean;
@@ -283,7 +283,7 @@ export class Session {
         ? actionOptions.jitCodeByType.operations
         : actionType === "assertion"
           ? actionOptions.jitCodeByType.assertion
-          : actionOptions.jitCodeByType.dataset
+          : actionOptions.jitCodeByType.table
       : actionOptions.jitCode;
 
     switch (actionType) {
@@ -530,7 +530,7 @@ export class Session {
   }
 
   /**
-   * Creates a unit test action (`.dataset(target).input(refName, sql).expect(sql)`).
+   * Creates a unit test action (`.action(target).input(refName, sql).expect(sql)`).
    *
    * Available only in the `/definitions` directory.
    *

@@ -168,8 +168,8 @@ ___
 **`deprecated`** Deprecated in favor of
 [OperationConfig.hasOutput](configs.md#dataform-ActionConfig-OperationConfig).
 
-Declares that this action creates a dataset which should be referenceable as a dependency
-target, for example by using the `ref` function.
+Declares that this action creates a table or other BigQuery output which should be
+referenceable as a dependency target, for example by using the `ref` function.
 
 **Parameters:**
 

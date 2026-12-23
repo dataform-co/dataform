@@ -7,8 +7,8 @@ import { targetIdentityKey } from "df/cli/api/utils/targets";
 import { mermaidRepresentation, mermaidSizeWarning } from "df/cli/mermaid";
 import {
   formatBytesInHumanReadableFormat,
-  formatDatasetWarehouseState,
   formatExecutionSuffix,
+  formatTableWarehouseState,
   tableTypeLabel,
 } from "df/cli/util";
 import { setOrValidateTableEnumType, tableTypeEnumToString } from "df/core/utils";
@@ -261,11 +261,11 @@ export function printCompiledGraph(
     writeStdOut(successOutput(`Compiled ${actionCount} action(s).`));
     if (graph.tables && graph.tables.length) {
       graph.tables.forEach(setOrValidateTableEnumType);
-      writeStdOut(`${graph.tables.length} dataset(s)${quietCompilation ? "." : ":"}`);
+      writeStdOut(`${graph.tables.length} table(s)${quietCompilation ? "." : ":"}`);
       if (!quietCompilation) {
         graph.tables.forEach((compiledTable) => {
           writeStdOut(
-            `${datasetString(
+            `${tableString(
               compiledTable.target,
               tableTypeEnumToString(compiledTable.enumType),
               compiledTable.disabled,
@@ -377,20 +377,20 @@ export function printExecutionGraph(executionGraph: dataform.ExecutionGraph, asJ
       }
       actionsByType[action.type].push(action);
     });
-    const datasetActions = actionsByType.table;
-    if (datasetActions && datasetActions.length) {
-      writeStdOut(`${datasetActions.length} dataset(s):`);
-      datasetActions.forEach((datasetAction) => {
-        const tableMetadata = datasetAction.target
-          ? tableMetadataByTarget.get(targetIdentityKey(datasetAction.target))
+    const tableActions = actionsByType.table;
+    if (tableActions && tableActions.length) {
+      writeStdOut(`${tableActions.length} table(s):`);
+      tableActions.forEach((tableAction) => {
+        const tableMetadata = tableAction.target
+          ? tableMetadataByTarget.get(targetIdentityKey(tableAction.target))
           : undefined;
-        const datasetType = datasetAction.tableType || datasetAction.type;
+        const tableType = tableAction.tableType || tableAction.type;
         writeStdOut(
-          `${datasetString(
-            datasetAction.target,
-            datasetType,
-            datasetAction.tasks.length === 0,
-          )} ${formatDatasetWarehouseState(datasetType, tableMetadata, datasetAction.materialized)}`,
+          `${tableString(
+            tableAction.target,
+            tableType,
+            tableAction.tasks.length === 0,
+          )} ${formatTableWarehouseState(tableType, tableMetadata, tableAction.materialized)}`,
           1,
         );
       });
@@ -447,7 +447,7 @@ export function printExecutedAction(
           writeStdOut(
             `${successOutput(
               `Table ${dryRun ? "dry run success" : isIncrementalUpdate ? "updated" : "created"}: `,
-            )} ${datasetString(
+            )} ${tableString(
               executionAction.target,
               executionAction.tableType,
               executionAction.tasks.length === 0,
@@ -496,8 +496,8 @@ export function printExecutedAction(
         case "table": {
           writeStdErr(
             `${errorOutput(
-              `Dataset ${dryRun ? "dry run" : isIncrementalUpdate ? "update" : "creation"} failed: `,
-            )} ${datasetString(
+              `Table ${dryRun ? "dry run" : isIncrementalUpdate ? "update" : "creation"} failed: `,
+            )} ${tableString(
               executionAction.target,
               executionAction.tableType,
               executionAction.tasks.length === 0,
@@ -546,8 +546,8 @@ export function printExecutedAction(
         case "table": {
           writeStdOut(
             `${warningOutput(
-              `Skipping dataset ${isIncrementalUpdate ? "update" : "creation"}: `,
-            )} ${datasetString(
+              `Skipping table ${isIncrementalUpdate ? "update" : "creation"}: `,
+            )} ${tableString(
               executionAction.target,
               executionAction.tableType,
               executionAction.tasks.length === 0,
@@ -591,8 +591,8 @@ export function printExecutedAction(
         case "table": {
           writeStdOut(
             `${warningOutput(
-              `Dataset ${isIncrementalUpdate ? "update" : "creation"} disabled: `,
-            )} ${datasetString(
+              `Table ${isIncrementalUpdate ? "update" : "creation"} disabled: `,
+            )} ${tableString(
               executionAction.target,
               executionAction.tableType,
               executionAction.tasks.length === 0,
@@ -663,8 +663,8 @@ export function printFormatFilesResult(
   }
 }
 
-function datasetString(target: dataform.ITarget, datasetType: string, disabled: boolean) {
-  return `${targetString(target)} [${datasetType}]${disabled ? " [disabled]" : ""}`;
+function tableString(target: dataform.ITarget, tableType: string, disabled: boolean) {
+  return `${targetString(target)} [${tableType}]${disabled ? " [disabled]" : ""}`;
 }
 
 function assertionString(target: dataform.ITarget, disabled: boolean) {
