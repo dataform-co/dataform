@@ -688,7 +688,7 @@ publish("shared", { type: "table" }).query("SELECT 1");
       writeDefinitionFile(
         projectDir,
         "tbl_test.sqlx",
-        `config { type: "test", dataset: "tbl" }\nSELECT 1 AS id`,
+        `config { type: "test", action: "tbl" }\nSELECT 1 AS id`,
       );
 
       const result = runMainInVm(

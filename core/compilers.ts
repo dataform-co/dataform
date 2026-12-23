@@ -163,12 +163,12 @@ export function validateSqlxActionBlocks(
       onError("Actions may only include input blocks if they are of type 'test'.");
     }
   }
-  const definesDataset = ["incremental", "table", "view"].includes(actionType);
-  if (options.hasPreOperations && !definesDataset) {
-    onError("Actions may only include pre_operations if they create a dataset.");
+  const hasBigQueryOutput = ["incremental", "table", "view"].includes(actionType);
+  if (options.hasPreOperations && !hasBigQueryOutput) {
+    onError("Actions may only include pre_operations if they have BigQuery output.");
   }
-  if (options.hasPostOperations && !definesDataset) {
-    onError("Actions may only include post_operations if they create a dataset.");
+  if (options.hasPostOperations && !hasBigQueryOutput) {
+    onError("Actions may only include post_operations if they have BigQuery output.");
   }
 }
 
@@ -260,7 +260,7 @@ function compileSqlxJit(
   const jitCodeByType = {
     operations: buildJitCodeString(js, makeSqlxJitReturnBlock(parts, "operations")),
     assertion: buildJitCodeString(js, makeSqlxJitReturnBlock(parts, "assertion")),
-    dataset: buildJitCodeString(js, makeSqlxJitReturnBlock(parts, "table")),
+    table: buildJitCodeString(js, makeSqlxJitReturnBlock(parts, "table")),
   };
   return `dataform.sqlxJitAction({
   sqlxConfig: {
@@ -268,7 +268,7 @@ function compileSqlxJit(
     type: "operations",
     ...${config || "{}"}
   },
-  jitCode: ${JSON.stringify(jitCodeByType.dataset)},
+  jitCode: ${JSON.stringify(jitCodeByType.table)},
   jitCodeByType: ${JSON.stringify(jitCodeByType)},
   sqlStatementCount: ${blockFlags.sqlStatementCount},
   hasIncrementalWhere: ${blockFlags.hasIncrementalWhere},

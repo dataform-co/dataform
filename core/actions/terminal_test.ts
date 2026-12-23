@@ -351,7 +351,7 @@ SELECT 1 AS id`,
     writeDefinitionFile(
       projectDir,
       "unit_test.sqlx",
-      `config { type: "test", dataset: "terminal_tbl" } SELECT 1 AS id`,
+      `config { type: "test", action: "terminal_tbl" } SELECT 1 AS id`,
     );
 
     const graph = compileProject(projectDir, { includeTestsInCompiledGraph: true });

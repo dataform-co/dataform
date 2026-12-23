@@ -451,7 +451,7 @@ async function runCliFlows(projectDir: string): Promise<void> {
     const testPath = path.join(definitionsDir, "table_test.sqlx");
     fs.writeFileSync(
       testPath,
-      'config {\n  type: "test",\n  dataset: "sample_table"\n}\n\n' +
+      'config {\n  type: "test",\n  action: "sample_table"\n}\n\n' +
         'input "sample_table" {\n  SELECT\n    1 AS sample_col\n}\n\nSELECT\n  1 AS sample_col\n',
     );
     try {

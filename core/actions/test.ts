@@ -25,7 +25,13 @@ import { dataform } from "df/protos/ts";
  */
 export interface ITestConfig extends INamedConfig {
   /**
-   * The dataset that this unit test tests.
+   * The action (`table`, `view`, or `incremental`) that this unit test tests.
+   */
+  action?: Resolvable;
+
+  /**
+   * @deprecated Legacy alias for `action`. The action (`table`, `view`, or `incremental`) that
+   * this unit test tests.
    */
   dataset?: Resolvable;
 
@@ -57,9 +63,9 @@ export interface ITestConfig extends INamedConfig {
 }
 
 /** @hidden */
-const ITestConfigProperties = strictKeysOf<ITestConfig>()([
+const ITestConfigProperties = strictKeysOf<Omit<ITestConfig, "dataset">>()([
   "type",
-  "dataset",
+  "action",
   "name",
   "filename",
   "tags",
@@ -77,7 +83,8 @@ const ITestConfigProperties = strictKeysOf<ITestConfig>()([
  * ```sql
  * -- definitions/name.sqlx
  * config {
- *   type: "test"
+ *   type: "test",
+ *   action: "my_table"
  * }
  *
  * input "foo" {
@@ -92,24 +99,25 @@ const ITestConfigProperties = strictKeysOf<ITestConfig>()([
  * ```js
  * // definitions/file.js
  * test("name")
- *   .input("sample_data", `SELECT 1 AS bar`)
+ *   .action("sample_data")
+ *   .input("foo", `SELECT 1 AS bar`)
  *   .expect(`SELECT 1 AS bar`);
  *
- * publish("sample_data", { type: "table" }).query("SELECT 1 AS bar")
+ * publish("sample_data", { type: "table" }).query((ctx) => `SELECT bar FROM ${ctx.ref("foo")}`);
  * ```
  *
- * Tests can target `table`, `view` and `incremental` datasets. For an `incremental` dataset, the
+ * Tests can target `table`, `view` and `incremental` actions. For an `incremental` action, the
  * test runs its query with `incremental()` set to `false`, which is the full-refresh `SELECT`; the
  * incremental branch, the `incremental_where` predicate and the insert/merge aren't tested. Refs in
  * either argument of `when(incremental(), ...)` still need an `input`, because JavaScript evaluates
  * both arguments.
  *
  * In any test, pre/post operations aren't run and `self()`, `name()`, `schema()` and `database()`
- * return empty strings. Datasets that use JiT compilation, or that define no query, can't be
+ * return empty strings. Actions that use JiT compilation, or that define no query, can't be
  * tested.
  *
  * Note: When using the Javascript API, methods in this class can be accessed by the returned value.
- * This is where `input` and `expect` come from.
+ * This is where `action`, `input` and `expect` come from.
  */
 export class Test extends ActionBuilder<dataform.Test> {
   /** @hidden Hold a reference to the Session instance. */
@@ -142,28 +150,34 @@ export class Test extends ActionBuilder<dataform.Test> {
 
   /** @hidden */
   public config(config: ITestConfig) {
+    const normalizedConfig: ITestConfig = { ...config };
+    const errorFileName = normalizedConfig.filename || this.proto.fileName;
+    this.resolveLegacyAlias(normalizedConfig, "dataset", "action", errorFileName);
+    if (normalizedConfig.dataset === undefined) {
+      delete normalizedConfig.dataset;
+    }
     checkExcessProperties(
       (e: Error) => this.session.compileError(e),
-      config,
+      normalizedConfig,
       ITestConfigProperties,
       "test config",
     );
-    if (config.name) {
-      this.proto.name = config.name;
+    if (normalizedConfig.name) {
+      this.proto.name = normalizedConfig.name;
     }
-    if (config.dataset) {
+    if (normalizedConfig.action) {
       this.rawTestTarget = resolvableAsTarget(
-        toResolvable(config.dataset),
+        toResolvable(normalizedConfig.action),
         this.session.projectConfig?.defaultLakehouseConfig,
       );
-      // Determine target from the parent dataset name
+      // Determine target from the tested action name
       this.testTarget = dataform.Target.create(
         this.applySessionToTarget(this.rawTestTarget, this.session.projectConfig),
       );
       const canonicalTestTarget = dataform.Target.create(
         this.applySessionToTarget(
           resolvableAsTarget(
-            toResolvable(config.dataset),
+            toResolvable(normalizedConfig.action),
             this.session.canonicalProjectConfig?.defaultLakehouseConfig,
           ),
           this.session.canonicalProjectConfig,
@@ -174,35 +188,45 @@ export class Test extends ActionBuilder<dataform.Test> {
       this.proto.target = overrideTargetWithNewName(this.testTarget, this.proto.name);
       this.proto.canonicalTarget = overrideTargetWithNewName(canonicalTestTarget, this.proto.name);
     }
-    if (config.filename) {
-      this.proto.fileName = config.filename;
+    if (normalizedConfig.filename) {
+      this.proto.fileName = normalizedConfig.filename;
     }
-    if (config.tags) {
-      this.proto.tags = config.tags;
+    if (normalizedConfig.tags) {
+      this.proto.tags = normalizedConfig.tags;
     }
-    if (config.hasOwnProperty("jobLabels")) {
-      setActionJobLabels(this.proto, config.jobLabels, this.session);
+    if (normalizedConfig.hasOwnProperty("jobLabels")) {
+      setActionJobLabels(this.proto, normalizedConfig.jobLabels, this.session);
     }
-    if (config.ignoreRowOrder !== undefined) {
-      if (typeof config.ignoreRowOrder !== "boolean") {
+    if (normalizedConfig.ignoreRowOrder !== undefined) {
+      if (typeof normalizedConfig.ignoreRowOrder !== "boolean") {
         this.session.compileError(
           new Error("ignoreRowOrder must be true or false."),
           this.proto.fileName,
         );
       } else {
-        this.proto.ignoreRowOrder = config.ignoreRowOrder;
+        this.proto.ignoreRowOrder = normalizedConfig.ignoreRowOrder;
       }
     }
     return this;
   }
 
   /**
-   * Sets the entity (table, view, or incremental table) that this unit test runs against.
+   * Sets the action (`table`, `view`, or `incremental`) that this unit test runs against.
+   * Accepts a target reference or an unqualified action alias.
+   */
+  public action(ref: Resolvable): this {
+    this.config({ action: ref });
+    return this;
+  }
+
+  /**
+   * @deprecated Deprecated in favor of [action](#action).
+   *
+   * Sets the action (`table`, `view`, or `incremental`) that this unit test runs against.
    * Accepts a target reference or an unqualified action alias.
    */
   public dataset(ref: Resolvable): this {
-    this.config({ dataset: ref });
-    return this;
+    return this.action(ref);
   }
 
   /**
@@ -271,7 +295,7 @@ export class Test extends ActionBuilder<dataform.Test> {
   }
 
   /**
-   * @hidden Resolves an unqualified alias in `dataset` before the test itself is inserted into
+   * @hidden Resolves an unqualified alias in `action` before the test itself is inserted into
    * `session.indexedActions`, so the test inherits the aliased action's project and dataset.
    */
   public prepareAliasTarget() {
@@ -285,19 +309,19 @@ export class Test extends ActionBuilder<dataform.Test> {
     if (actions.length !== 1) {
       return;
     }
-    const dataset = actions[0];
+    const testedAction = actions[0];
     if (!(
-      dataset instanceof Table ||
-      dataset instanceof View ||
-      dataset instanceof IncrementalTable
+      testedAction instanceof Table ||
+      testedAction instanceof View ||
+      testedAction instanceof IncrementalTable
     )) {
       return;
     }
-    const datasetTarget = dataset.getTarget();
-    this.testTarget = datasetTarget;
-    this.proto.target = overrideTargetWithNewName(datasetTarget, this.proto.name);
+    const testedActionTarget = testedAction.getTarget();
+    this.testTarget = testedActionTarget;
+    this.proto.target = overrideTargetWithNewName(testedActionTarget, this.proto.name);
     this.proto.canonicalTarget = overrideTargetWithNewName(
-      dataset.getCanonicalTarget(),
+      testedAction.getCanonicalTarget(),
       this.proto.name,
     );
     this.aliasTargetResolved = true;
@@ -307,8 +331,11 @@ export class Test extends ActionBuilder<dataform.Test> {
   public compile() {
     const testContext = new TestContext(this);
     if (!this.testTarget) {
+      if (!this.proto.target) {
+        this.proto.target = dataform.Target.create({ name: this.proto.name });
+      }
       this.session.compileError(
-        new Error("Tests must operate upon a specified dataset."),
+        new Error("Tests must operate upon a specified action."),
         this.proto.fileName,
       );
       return this.proto;
@@ -348,43 +375,45 @@ export class Test extends ActionBuilder<dataform.Test> {
         );
         return this.proto;
       }
-      const dataset = allResolved.length > 0 ? allResolved[0] : undefined;
+      const testedAction = allResolved.length > 0 ? allResolved[0] : undefined;
       if (!(
-        dataset &&
-        (dataset instanceof Table || dataset instanceof View || dataset instanceof IncrementalTable)
+        testedAction &&
+        (testedAction instanceof Table ||
+          testedAction instanceof View ||
+          testedAction instanceof IncrementalTable)
       )) {
         this.session.compileError(
-          new Error(`Dataset ${stringifyResolvable(this.testTarget)} could not be found.`),
+          new Error(`Action ${stringifyResolvable(this.testTarget)} could not be found.`),
           this.proto.fileName,
         );
         return this.proto;
       }
       if (resolvedViaAlias) {
-        const datasetTarget = dataset.getTarget();
-        this.testTarget = datasetTarget;
-        this.proto.target = overrideTargetWithNewName(datasetTarget, this.proto.name);
+        const testedActionTarget = testedAction.getTarget();
+        this.testTarget = testedActionTarget;
+        this.proto.target = overrideTargetWithNewName(testedActionTarget, this.proto.name);
         this.proto.canonicalTarget = overrideTargetWithNewName(
-          dataset.getCanonicalTarget(),
+          testedAction.getCanonicalTarget(),
           this.proto.name,
         );
       }
-      this.isLakehouseTarget = dataset.isLakehouse();
-      const resolvedTargetType = dataset.getTarget().targetType;
+      this.isLakehouseTarget = testedAction.isLakehouse();
+      const resolvedTargetType = testedAction.getTarget().targetType;
       if (resolvedTargetType) {
         this.proto.target.targetType = resolvedTargetType;
       }
-      if (dataset instanceof Table || dataset instanceof IncrementalTable) {
-        const canonicalTargetType = dataset.getCanonicalTarget().targetType;
+      if (testedAction instanceof Table || testedAction instanceof IncrementalTable) {
+        const canonicalTargetType = testedAction.getCanonicalTarget().targetType;
         if (canonicalTargetType) {
           this.proto.canonicalTarget.targetType = canonicalTargetType;
         }
       }
-      if (dataset.contextableQuery == null) {
-        // JiT datasets (and datasets without a query) have no query to test.
+      if (testedAction.contextableQuery == null) {
+        // JiT actions (and actions without a query) have no query to test.
         this.session.compileError(
           new Error(
-            `Dataset ${targetAsReadableString(dataset.getTarget())} has no query to test. ` +
-              `Datasets that use JiT compilation, or that define no query, can't be tested.`,
+            `Action ${targetAsReadableString(testedAction.getTarget())} has no query to test. ` +
+              `Actions that use JiT compilation, or that define no query, can't be tested.`,
           ),
           this.proto.fileName,
         );
@@ -406,8 +435,8 @@ export class Test extends ActionBuilder<dataform.Test> {
             if (inputByAction.has(resolvedAction)) {
               this.session.compileError(
                 new Error(
-                  `Duplicate test input for dataset "${targetAsReadableString(resolvedAction.getTarget())}". ` +
-                    `Provide only one input per dataset (by name or alias).`,
+                  `Duplicate test input for action "${targetAsReadableString(resolvedAction.getTarget())}". ` +
+                    `Provide only one input per action (by name or alias).`,
                 ),
                 this.proto.fileName,
               );
@@ -416,10 +445,10 @@ export class Test extends ActionBuilder<dataform.Test> {
             inputByAction.set(resolvedAction, contextableQuery);
           }
         }
-        // RefReplacingContext.incremental() is false, so incremental datasets are tested with their
+        // RefReplacingContext.incremental() is false, so incremental actions are tested with their
         // full-refresh query.
         const refReplacingContext = new RefReplacingContext(testContext, inputByAction);
-        this.proto.testQuery = refReplacingContext.apply(dataset.contextableQuery);
+        this.proto.testQuery = refReplacingContext.apply(testedAction.contextableQuery);
       }
     }
     this.proto.expectedOutputQuery = testContext.apply(this.contextableQuery);
@@ -492,7 +521,7 @@ class RefReplacingContext implements ITableContext {
     }
     this.testContext.test.session.compileError(
       new Error(
-        `Input for dataset "${JSON.stringify(
+        `Input for action "${JSON.stringify(
           target,
         )}" has not been provided. Provided inputs: ${Array.from(
           this.testContext.test.contextableInputs.keys(),

@@ -401,7 +401,7 @@ export class IncrementalTable extends ActionBuilder<dataform.Table> {
    * @deprecated Deprecated in favor of
    * [IncrementalTableConfig.protected](configs.md#dataform-ActionConfig-IncrementalTableConfig).
    *
-   * If called with `true`, prevents the dataset from being rebuilt from scratch.
+   * If called with `true`, prevents the table from being rebuilt from scratch.
    */
   public protected(isProtected: boolean): this {
     // To prevent accidental data deletion, protected defaults to true if unspecified.
