@@ -267,7 +267,15 @@ export function terminalDependencyErrorMsg(
   );
 }
 
-export function ambiguousActionNameMsg(act: Resolvable, allActs: Action[] | string[]) {
+export function ambiguousActionNameMsg(
+  act: string | dataform.ITarget,
+  allActs: Action[] | string[],
+) {
+  // References are often partially qualified, so only include the parts that were specified.
+  const actName =
+    typeof act === "string"
+      ? act
+      : [act.database, act.schema, act.name].filter((part) => !!part).join(".");
   const allActNames =
     typeof allActs[0] === "string"
       ? allActs
@@ -276,9 +284,7 @@ export function ambiguousActionNameMsg(act: Resolvable, allActs: Action[] | stri
           const alias = r.getAlias();
           return alias ? `${name} (alias: ${alias})` : name;
         });
-  return `Ambiguous Action name: ${stringifyResolvable(
-    act,
-  )}. Did you mean one of: ${allActNames.join(", ")}.`;
+  return `Ambiguous Action name: ${actName}. Did you mean one of: ${allActNames.join(", ")}.`;
 }
 
 /**

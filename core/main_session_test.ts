@@ -193,8 +193,43 @@ publish("b", {"schema": "foo"}).dependencies("a")`,
 
     expect(
       result.compile.compiledGraph.graphErrors.compilationErrors?.map((error) => error.message),
+    ).deep.equals([`Ambiguous Action name: a. Did you mean one of: foo.a, bar.a.`]);
+  });
+
+  test("reports an ambiguous ref once per action", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+    writeDefinitionFile(
+      projectDir,
+      "file.js",
+      `
+publish("orders", {"schema": "silver"})
+publish("orders", {"schema": "gold"})
+publish("b").query(ctx => \`select * from \${ctx.ref("orders")} join \${ctx.ref("orders")}\`)
+publish("c").query(ctx => \`select * from \${ctx.ref("orders")}\`)`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+    const message =
+      "Ambiguous Action name: orders. Did you mean one of: silver.orders, gold.orders.";
+    expect(
+      result.compile.compiledGraph.graphErrors.compilationErrors?.map((error) => ({
+        actionName: error.actionName,
+        fileName: error.fileName,
+        message: error.message,
+      })),
     ).deep.equals([
-      `Ambiguous Action name: {\"name\":\"a\",\"includeDependentAssertions\":false}. Did you mean one of: foo.a, bar.a.`,
+      {
+        actionName: "defaultProject.defaultDataset.b",
+        fileName: "definitions/file.js",
+        message,
+      },
+      {
+        actionName: "defaultProject.defaultDataset.c",
+        fileName: "definitions/file.js",
+        message,
+      },
     ]);
   });
 
