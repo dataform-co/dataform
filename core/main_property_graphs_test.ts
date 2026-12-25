@@ -544,7 +544,7 @@ semantic_model:
           compilationErrors: [
             graphError(
               "definitions/graph.yaml",
-              'Ambiguous Action name: {"name":"books","includeDependentAssertions":false}. Did you mean one of: one.books, two.books.',
+              "Ambiguous Action name: books. Did you mean one of: one.books, two.books.",
               {
                 actionName: "defaultProject.defaultDataset.AmbiguousRefGraph",
                 actionTarget: graphTarget,
