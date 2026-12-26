@@ -476,7 +476,7 @@
   },
   "facts": {
     "@@aspect_rules_js+//npm:extensions.bzl%pnpm": {
-      "exe:12.26.0": "{\"darwin-arm64\":\"sha512-pk0zRMEYZUf63PSn9sc9IQ8tLixHRpAGem34qyKAYtTKELcbufQ2X271MlS6EJbGiciFC21Wea3h3wWBra1vHQ==\",\"darwin-x64\":\"sha512-anyxq5Ew6iNpXYu2h+jW5WeZMPX/kv7TbHLm9k4rnRIb50MNJJfmaoTEKAdDUrO+ny9I2aF5pN/05RuzWPhdbQ==\",\"linux-arm64\":\"sha512-UrKGXpcTmvm7S8nEMCcJk0nRq/GtuJU+bhYaXtjQ/9nKT9HEINmMLEZJeli9wfgfgr+cWP1hv4SPhgZAOERX/w==\",\"linux-arm64-musl\":\"sha512-46GKcquLpXDdeE3SwEf9yg76fETb6EdA0k62+nGvJZTS4gzpSGn9Bkf956KusALiJvD+NFhyRn9dE5U+xH0XyA==\",\"linux-x64\":\"sha512-MZiMSTkC8buH3EGfkDootc2WvE/5tUzXhrM6hVcCgDWS7WbU7AefjLAp7hEjBw74E88JXglp7d+A0BSbRt91yA==\",\"linux-x64-musl\":\"sha512-erYpcj7GU3NU7++XkszdcCmYSXfED7GqyNJB5Rsfy1vdkO3r82GnAbATibVNITHeLIeJWqcw2Ayf3G2QEiTJKg==\",\"win32-arm64\":\"sha512-CeNctRVkKRRVGGwJ3Nb9hoyh0P/+ULMBmLsfXUw6AE17hEH0kVSiwdbnZqgy7G0EhYmEuIRAEIUnwRUSX377Vw==\",\"win32-x64\":\"sha512-p0x3aUOh+4BHLQvvE8DTpCzOYWe9tWdbiqtUwljCSfkXk/OeWTKDlCqzTd3rxAsZhDQkTIULWeMitJZqkWGt6g==\"}"
+      "exe:12.27.0": "{\"darwin-arm64\":\"sha512-sF+yohYk6yuNyjy7OLTpbBgEznZGgjlXKGUhcyWUcI5+kL8UoJeIUcZM+61KzU0FF9BxPRBj2/fW/nv7GL7RTw==\",\"darwin-x64\":\"sha512-5liw4i+tG0HXxWQM3j3+Ikkd3bRE9kFiRD9GFGfneLxOS5UpeS6eGAnRR2CeR2WyqHkg0UmmxgVpSaroFJxZpg==\",\"linux-arm64\":\"sha512-iBQitL8yHMgHSZq0hv0TLnceMl+Yk6WpbvPfuPFaRbIZb1NG6a7Hx+NXSYtea1N7fiLP7zIYeGU1CGSNTjKeJA==\",\"linux-arm64-musl\":\"sha512-SZRf0B7od6TbmB/Sa5LL3A4GdrtIlHXHN2kiHY48QrADfpt0bHt5wfDJLQ1XOKZ8s/DVmNa1CwzvcA3GWMMUnA==\",\"linux-x64\":\"sha512-snwNGnf2vyO+dcy01wHj7ePcGOXavm7QCGAhpzcfW1FLkmHN7a2M3LD2nQtQSrmbXmboB9+JkUDjqHk1xREAdw==\",\"linux-x64-musl\":\"sha512-/3CHpS4jVlJMAHU3CVFs3YBVVOS40ZCBvrNbfOfqY+KnCO+/pjFqBxzkjmIXVP+mtmd8eJMIsJt/wpea7qenwg==\",\"win32-arm64\":\"sha512-63Ai49tKv37oqiGtvo1NPiUUVCOS3AkRzVzTO/IBMfs3etxLyLDsvzcr+uFKLj7H0jW+SqJ+yBm3sXuBVehcNg==\",\"win32-x64\":\"sha512-prPtgpZREXg7idh2nxg1anL5zqFTO9vgIQ+j9hVkQ8ld2Kq0Za/znJtfGkOjPUn728mFMlKXPT3wCeBeORyEMw==\"}"
     },
     "@@aspect_tools_telemetry+//:extension.bzl%telemetry": {
       "notice_version": "2"
@@ -808,46 +808,46 @@
       }
     },
     "@@rules_nodejs+//nodejs:extensions.bzl%node": {
-      "26.15.0": {
-        "26.15.0-darwin_amd64": [
-          "node-v26.15.0-darwin-x64.tar.gz",
-          "node-v26.15.0-darwin-x64",
-          "4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06"
+      "26.15.1": {
+        "26.15.1-darwin_amd64": [
+          "node-v26.15.1-darwin-x64.tar.gz",
+          "node-v26.15.1-darwin-x64",
+          "e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32"
         ],
-        "26.15.0-darwin_arm64": [
-          "node-v26.15.0-darwin-arm64.tar.gz",
-          "node-v26.15.0-darwin-arm64",
-          "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"
+        "26.15.1-darwin_arm64": [
+          "node-v26.15.1-darwin-arm64.tar.gz",
+          "node-v26.15.1-darwin-arm64",
+          "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515"
         ],
-        "26.15.0-linux_amd64": [
-          "node-v26.15.0-linux-x64.tar.xz",
-          "node-v26.15.0-linux-x64",
-          "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6"
+        "26.15.1-linux_amd64": [
+          "node-v26.15.1-linux-x64.tar.xz",
+          "node-v26.15.1-linux-x64",
+          "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae"
         ],
-        "26.15.0-linux_arm64": [
-          "node-v26.15.0-linux-arm64.tar.xz",
-          "node-v26.15.0-linux-arm64",
-          "9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af"
+        "26.15.1-linux_arm64": [
+          "node-v26.15.1-linux-arm64.tar.xz",
+          "node-v26.15.1-linux-arm64",
+          "47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420"
         ],
-        "26.15.0-linux_ppc64le": [
-          "node-v26.15.0-linux-ppc64le.tar.xz",
-          "node-v26.15.0-linux-ppc64le",
-          "fb05d2014e2be0efb073473947ea35703b50bbb99da2f85b41166668b1a771e4"
+        "26.15.1-linux_ppc64le": [
+          "node-v26.15.1-linux-ppc64le.tar.xz",
+          "node-v26.15.1-linux-ppc64le",
+          "08d45b0bb57bf563858699de317ba194fe209915373fef3083c0f3d07bf14338"
         ],
-        "26.15.0-linux_s390x": [
-          "node-v26.15.0-linux-s390x.tar.xz",
-          "node-v26.15.0-linux-s390x",
-          "b0d7c8300c34e5695cf4fe50bca3f8613f89461835a7787f32f71db7b933fd2b"
+        "26.15.1-linux_s390x": [
+          "node-v26.15.1-linux-s390x.tar.xz",
+          "node-v26.15.1-linux-s390x",
+          "3a8ab9b9a1a7072c4ca1621e779378dbf6f0c2d7558ec52d4ca581bd9f6b110b"
         ],
-        "26.15.0-windows_amd64": [
-          "node-v26.15.0-win-x64.zip",
-          "node-v26.15.0-win-x64",
-          "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"
+        "26.15.1-windows_amd64": [
+          "node-v26.15.1-win-x64.zip",
+          "node-v26.15.1-win-x64",
+          "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e"
         ],
-        "26.15.0-windows_arm64": [
-          "node-v26.15.0-win-arm64.zip",
-          "node-v26.15.0-win-arm64",
-          "bc314197252db356d936f0e3d9c5e6f7fe3440769d1e34360994dae99cbdf32b"
+        "26.15.1-windows_arm64": [
+          "node-v26.15.1-win-arm64.zip",
+          "node-v26.15.1-win-arm64",
+          "41319cc1ed09ff2ec785fcc23343867d03e9479c5ebed3546a7fa50fb220729a"
         ]
       }
     }
