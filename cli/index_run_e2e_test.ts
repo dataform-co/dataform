@@ -355,6 +355,11 @@ SELECT 1 as id
   });
 
   suite("unit tests", ({ beforeEach }) => {
+    // Returns rows a, b. Tests below expect them in another order.
+    const LETTERS_DATASET = `
+config { type: "table" }
+SELECT letter FROM UNNEST(["a", "b"]) AS letter ORDER BY letter
+`;
     let projectDir: string;
 
     beforeEach("setup test project", async () => {
@@ -426,6 +431,62 @@ select 2
           name: "example_test",
           successful: false,
           messages: ['For row 0 and column "f0_": expected "2", but saw "1".'],
+        },
+      ]);
+    });
+
+    test("ignoreRowOrder passes when only the row order differs", async () => {
+      writeDefinitionFile(projectDir, "letters.sqlx", LETTERS_DATASET);
+      writeDefinitionFile(
+        projectDir,
+        "letters_test.sqlx",
+        `
+config { type: "test", dataset: "letters", ignoreRowOrder: true }
+SELECT letter FROM UNNEST(["b", "a"]) AS letter WITH OFFSET ORDER BY offset
+`,
+      );
+
+      const testResult = await runCli("test", [
+        projectDir,
+        "--credentials",
+        CREDENTIALS_PATH,
+        "--json",
+      ]);
+
+      expect(testResult.exitCode).equals(0);
+      expect(JSON.parse(testResult.stdout)).deep.equals([
+        { name: "letters_test", successful: true },
+      ]);
+    });
+
+    test("ignoreRowOrder lists missing and unexpected rows", async () => {
+      writeDefinitionFile(projectDir, "letters.sqlx", LETTERS_DATASET);
+      writeDefinitionFile(
+        projectDir,
+        "letters_test.sqlx",
+        `
+config { type: "test", dataset: "letters", ignoreRowOrder: true }
+SELECT letter FROM UNNEST(["c", "a"]) AS letter WITH OFFSET ORDER BY offset
+`,
+      );
+
+      const testResult = await runCli("test", [
+        projectDir,
+        "--credentials",
+        CREDENTIALS_PATH,
+        "--json",
+      ]);
+
+      expect(testResult.exitCode).equals(1);
+      expect(JSON.parse(testResult.stdout)).deep.equals([
+        {
+          name: "letters_test",
+          successful: false,
+          messages: [
+            "Ignoring row order, 1 expected row was missing and 1 unexpected row was found.",
+            'Missing row (expected 1, saw 0): {"letter": "c"}',
+            'Unexpected row (expected 0, saw 1): {"letter": "b"}',
+          ],
         },
       ]);
     });

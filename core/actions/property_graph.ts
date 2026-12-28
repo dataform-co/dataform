@@ -1,11 +1,11 @@
 import { verifyObjectMatchesProto, VerifyProtoErrorBehaviour } from "df/common/protos";
 import { ActionBuilder } from "df/core/actions";
+import { parseSourceTableString, resolveSourceRef } from "df/core/actions/property_graph_sources";
 import {
   buildEntityLabels,
   buildRelationshipLabels,
   formatDescriptionWithExamples,
   normalizePropertyGraphConfig,
-  parseSourceTableString,
   renderEdge,
   renderNode,
   resolveDeploymentTarget,
@@ -407,20 +407,11 @@ export class PropertyGraph extends ActionBuilder<dataform.PropertyGraph> {
       return parseSourceTableString(entity.sourceString, where);
     }
     if (entity.sourceRef) {
-      const ref = entity.sourceRef;
-      if (!ref.name) {
-        throw new Error(`${where}: 'source.ref' must include a 'name'.`);
-      }
-      const rawRef: dataform.ITarget = { name: ref.name };
-      if (ref.schema) {
-        rawRef.schema = ref.schema;
-      }
-      if (ref.database) {
-        rawRef.database = ref.database;
-      }
-      if (ref.hasOwnProperty("includeDependentAssertions")) {
-        rawRef.includeDependentAssertions = ref.includeDependentAssertions;
-      }
+      const rawRef = resolveSourceRef(
+        entity.sourceRef,
+        this.session.projectConfig?.defaultLakehouseConfig,
+        where,
+      );
       this.pendingRefs.set(pendingKey, rawRef);
       const depKey = `${rawRef.database || ""}.${rawRef.schema || ""}.${rawRef.name}`;
       if (!this.dependencyKeys.has(depKey)) {

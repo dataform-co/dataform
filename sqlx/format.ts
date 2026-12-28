@@ -73,11 +73,11 @@ function formatSqlx(node: SyntaxTreeNode, indent = "") {
       [placeholderId: string]: SyntaxTreeNode;
     } = {};
     const unformattedPlaceholderSql = stripUnformattableText(sqlxStatement, placeholders).join("");
-    const formattedPlaceholderSql = queryFormatter.formatQuery(unformattedPlaceholderSql);
-    return formatEveryLine(
-      replacePlaceholders(formattedPlaceholderSql, placeholders),
+    const formattedPlaceholderSql = formatEveryLine(
+      queryFormatter.formatQuery(unformattedPlaceholderSql),
       (line) => `${indent}${line}`,
     );
+    return replacePlaceholders(formattedPlaceholderSql, placeholders);
   });
 
   // Third, format all "inner" SQL blocks, e.g. "pre_operations { ... }".
@@ -150,8 +150,12 @@ function stripUnformattableText(
     [placeholderId: string]: SyntaxTreeNode;
   },
 ) {
+  // Tracks whether anything other than whitespace precedes the current part on its line.
+  let currentLineHasContent = false;
   return sqlxStatementParts.map((part) => {
     if (typeof part !== "string") {
+      const precededByContentOnSameLine = currentLineHasContent;
+      currentLineHasContent = true;
       const placeholderId = generatePlaceholderId();
       switch (part.type) {
         case SyntaxTreeNodeType.SQL_LITERAL_STRING:
@@ -164,16 +168,26 @@ function stripUnformattableText(
         case SyntaxTreeNodeType.SQL_COMMENT: {
           // google-sql-syntax-ts knows how to format comments (as long as they keep to a single
           // line); give it a hint.
-          const commentPlaceholderId = part.concatenate().startsWith("--")
+          const isLineComment = part.concatenate().startsWith("--");
+          const commentPlaceholderId = isLineComment
             ? `--${placeholderId}`
             : `/*${placeholderId}*/`;
           placeholders[commentPlaceholderId] = part;
-          return commentPlaceholderId;
+          // Comments always end up on their own line. Move trailing line comments there before
+          // the SQL is formatted, so that google-sql-syntax-ts chooses their indentation.
+          return isLineComment && precededByContentOnSameLine
+            ? `\n${commentPlaceholderId}`
+            : commentPlaceholderId;
         }
         default:
           throw new Error(`Misplaced SyntaxTreeNodeType inside SQLX: ${part.type}`);
       }
     }
+    const lastNewlineIndex = part.lastIndexOf("\n");
+    currentLineHasContent =
+      lastNewlineIndex >= 0
+        ? part.slice(lastNewlineIndex + 1).trim().length > 0
+        : currentLineHasContent || part.trim().length > 0;
     return part;
   });
 }
@@ -258,16 +272,15 @@ function formatSqlQueryPlaceholder(node: SyntaxTreeNode, jsIndent: string): stri
 }
 
 function formatJavaScriptPlaceholder(node: SyntaxTreeNode, jsIndent: string) {
-  const formattedJs = formatJavaScript(node.concatenate());
+  const formattedJs = formatJavaScript(`${jsIndent}${node.concatenate()}`);
   const textInsideBraces = formattedJs.slice(
     formattedJs.indexOf("{") + 1,
     formattedJs.lastIndexOf("}"),
   );
   // If the formatted JS is only a single line, trim all whitespace so that it stays a single line.
-  const finalJs = textInsideBraces.trim().includes("\n")
-    ? `\${${textInsideBraces}}`
-    : `\${${textInsideBraces.trim()}}`;
-  return formatEveryLine(finalJs, (line) => `${jsIndent}${line}`);
+  return textInsideBraces.trim().includes("\n")
+    ? `${jsIndent}\${${textInsideBraces}}`
+    : `${jsIndent}\${${textInsideBraces.trim()}}`;
 }
 
 function formatEveryLine(text: string, mapFn: (line: string) => string) {

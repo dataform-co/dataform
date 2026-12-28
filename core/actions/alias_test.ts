@@ -567,7 +567,7 @@ actions:
       ["definitions/spaces.sqlx", "Action alias cannot be empty."],
       [
         "definitions/test_alias.sqlx",
-        'Unexpected property "alias" in test config. Supported properties are: ["type","dataset","name","filename","tags","jobLabels"]',
+        'Unexpected property "alias" in test config. Supported properties are: ["type","dataset","name","filename","tags","jobLabels","ignoreRowOrder"]',
       ],
     ]);
     const undefOk = graph.tables.find((t) => t.target.name === "undef_ok");

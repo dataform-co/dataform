@@ -165,7 +165,53 @@ class ProcessTest(unittest.TestCase):
         self.assertIn("%s: could not run the trigger" % CANARY, status)
 
 
+class CheckRunsTest(unittest.TestCase):
+
+    def check_runs(self, pages):
+        with mock.patch.object(tool, "github",
+                               side_effect=[{"check_runs": p} for p in pages]) as github:
+            return tool.check_runs("head"), [c.args[0] for c in github.call_args_list]
+
+    def test_single_page(self):
+        runs, paths = self.check_runs([[run(TESTS)]])
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(len(paths), 1)
+        self.assertIn("filter=all&per_page=100&page=1", paths[0])
+
+    def test_reads_every_page(self):
+        other = [{"name": "Lint", "status": "completed", "conclusion": "success"}] * 100
+        runs, paths = self.check_runs([other, other, [run(TESTS), run(CANARY)]])
+        self.assertEqual(len(runs), 202)
+        self.assertEqual([p.rsplit("&", 1)[1] for p in paths], ["page=1", "page=2", "page=3"])
+        self.assertEqual(len(tool.trigger_runs(runs, TESTS)), 1)
+        self.assertEqual(len(tool.trigger_runs(runs, CANARY)), 1)
+
+    def test_full_last_page_is_followed_by_an_empty_one(self):
+        runs, paths = self.check_runs([[run(TESTS)] * 100, []])
+        self.assertEqual(len(runs), 100)
+        self.assertEqual(len(paths), 2)
+
+
 class MainTest(unittest.TestCase):
+
+    def test_reads_every_page_of_open_prs(self):
+        def pr(number, ref, repo=tool.REPO):
+            return {"number": number, "title": "t",
+                    "head": {"ref": ref, "sha": "s%d" % number, "repo": {"full_name": repo}},
+                    "base": {"sha": "base"}}
+        pages = [[pr(n, "feature-%d" % n) for n in range(100)],
+                 [pr(200, "dependabot/npm_and_yarn/a"), pr(201, "deps/security-updates"),
+                  pr(202, "dependabot/npm_and_yarn/b", repo="someone/fork")]]
+        env = {"RERUN_TRIGGER": TESTS, "PROJECT_ID": "p", "REGION": "r",
+               "CI_REGISTRY": "host/path/", "REGISTRY_TOKEN": "token"}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(tool, "github", side_effect=pages) as github, \
+                mock.patch.object(tool, "process", return_value="ok") as process, \
+                mock.patch("builtins.print"):
+            tool.main()
+        self.assertEqual([c.args[0].split("?")[1] for c in github.call_args_list],
+                         ["state=open&per_page=100&page=1", "state=open&per_page=100&page=2"])
+        self.assertEqual([c.args[0]["number"] for c in process.call_args_list], [200, 201])
 
     def test_not_set_does_nothing(self):
         with mock.patch.dict(os.environ, {"RERUN_TRIGGER": " , "}), \

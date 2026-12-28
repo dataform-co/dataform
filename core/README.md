@@ -203,7 +203,7 @@ GROUP BY 1, 2
 ```
 
 Key `table` config properties:
-- **Target & metadata**: `name`, `schema` (or `dataset`), `database` (or `project`), `description`, `columns`, `tags`, `disabled`, `dependencies`, `dependOnDependencyAssertions`, `hermetic`, `metadata` (`overview`, `extraProperties`).
+- **Target & metadata**: `name`, `schema` (or `dataset`), `database` (or `project`), `description`, `columns`, `tags`, `disabled`, `dependencies`, `dependOnDependencyAssertions`, `hermetic`, `terminal`, `metadata` (`overview`, `extraProperties`).
 - **BigQuery options**: `partitionBy`, `partitionExpirationDays`, `requirePartitionFilter`, `clusterBy`, `labels`, `additionalOptions`, and `iceberg` (all accepted at top level or nested under `bigquery: {}`; for `view`, `bigquery: {}` accepts `partitionBy`, `clusterBy`, `labels`, and `additionalOptions`), plus top-level `preserveGovernanceControls`.
 - **Execution & assertions**: `assertions` (`uniqueKey`, `uniqueKeys`, `nonNull`, `rowConditions`), `preOperations`, `postOperations`, `reservation`, `jobLabels`, `lakehouse`, `compilation_mode` (`"aot"` or `"jit"`).
 
@@ -359,6 +359,8 @@ input "stg_orders" {
 
 SELECT DATE("2026-01-01") AS order_date, "PL" AS country_code, 2 AS total_orders
 ```
+
+Rows are compared by position, so a dataset query without `ORDER BY` can fail only because the rows came back in another order. Set `ignoreRowOrder: true` in the config block (or call `.ignoreRowOrder()` in JavaScript) to compare them as a multiset instead: order is ignored, but each distinct row must appear the same number of times.
 
 ---
 
