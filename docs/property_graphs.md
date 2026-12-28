@@ -198,9 +198,12 @@ Each entry under `entities` (or its alias `datasets`) compiles to a `NODE TABLES
 | :--- | :--- | :--- |
 | Dataform `ref` shorthand | `source: { ref: "authors" }` | Yes |
 | Qualified Dataform `ref` | `source: { ref: { name: "authors", schema: "raw", database: "my-proj", include_dependent_assertions: true } }` | Yes |
-| `bigquery:` table shorthand | `source: "bigquery:my-proj.raw.authors"` | No (external table) |
-| Bare 3-part table identifier | `source: "my-proj.raw.authors"` | No (external table) |
-| GCP table resource URI (no leading `//`) | `source: "bigquery.googleapis.com/projects/my-proj/datasets/raw/tables/authors"` | No (external table) |
+| Lakehouse Dataform `ref` | `source: { ref: { name: "authors", catalog: "my_cat", namespace: "my_ns" } }` | Yes |
+| `bigquery:` table shorthand | `source: "bigquery:my-proj.raw.authors"` or `"bigquery:my-proj.my_cat.my_ns.authors"` | No (external table) |
+| Bare 3-part / 4-part table identifier | `source: "my-proj.raw.authors"` or `"my-proj.my_cat.my_ns.authors"` | No (external table) |
+| GCP table resource URI (no leading `//`) | `source: "bigquery.googleapis.com/projects/my-proj/datasets/raw/tables/authors"` or `"biglake.googleapis.com/projects/my-proj/catalogs/my_cat/namespaces/my_ns/tables/authors"` | No (external table) |
+
+- **Lakehouse backing tables:** On `source.ref`, pass `catalog` and `namespace` (or `lakehouse: { catalog, namespace }`, or `lakehouse: {}` to fall back to `defaultLakehouseConfig` in `workflow_settings.yaml`) instead of `schema`. External Lakehouse sources use a 4-part identifier or `biglake.googleapis.com/...` table URI. The graph's own `deployments[0].target` remains a 3-part BigQuery dataset target.
 
 #### Properties (`fields`)
 

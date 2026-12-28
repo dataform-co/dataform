@@ -297,6 +297,10 @@ message Table {
   // Optional globally unique alias for referencing this action.
   string alias = 40;
 
+  // If true, other actions (except assertions and tests) cannot depend on this
+  // action.
+  bool terminal = 41;
+
   reserved 1, 2, 7, 12, 16;
 }
 
@@ -321,6 +325,9 @@ message Operation {
 
   // Optional globally unique alias for referencing this action.
   string alias = 16;
+
+  // If true, other actions (except assertions) cannot depend on this action.
+  bool terminal = 17;
 
   reserved 1, 2, 4, 5;
 }
@@ -396,6 +403,10 @@ message Test {
   repeated Target dependency_targets = 9;
 
   ActionDescriptor action_descriptor = 11;
+
+  // If true, the test runner compares the rows of the test query and the expected output query as
+  // a multiset: row order is ignored, but each distinct row must appear the same number of times.
+  bool ignore_row_order = 12;
 }
 
 message Notebook {
