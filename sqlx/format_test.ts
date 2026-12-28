@@ -458,6 +458,55 @@ string""" AS s
       expect(await formatFile(filePath)).equal(expected);
       expect(format(expected, "sqlx")).equal(expected);
     });
+
+    test("formats hash comments without swallowing code on CRLF lines or splitting apostrophes", async () => {
+      const crlfInput = [
+        'config { type: "table" }',
+        "SELECT",
+        "  1 AS a, # first",
+        "  2 AS b,",
+        "  3 AS c",
+      ].join("\r\n");
+      const crlfExpected = `config {
+  type: "table"
+}
+
+SELECT
+  1 AS a,
+  # first
+  2 AS b,
+  3 AS c
+`;
+      const formattedCrlf = format(crlfInput, "sqlx");
+      expect(formattedCrlf).equal(crlfExpected);
+      expect(format(formattedCrlf, "sqlx")).equal(crlfExpected);
+
+      const apostropheInput = `config { type: "table" }
+
+pre_operations {
+  # don't
+  SELECT 2
+}
+
+SELECT 1 AS x
+`;
+      const apostropheExpected = `config {
+  type: "table"
+}
+
+SELECT
+  1 AS x
+
+pre_operations {
+  # don't
+  SELECT
+    2
+}
+`;
+      const formattedApostrophe = format(apostropheInput, "sqlx");
+      expect(formattedApostrophe).equal(apostropheExpected);
+      expect(format(formattedApostrophe, "sqlx")).equal(apostropheExpected);
+    });
   });
 
   suite("formatter with dollar signs", () => {

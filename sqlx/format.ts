@@ -168,7 +168,8 @@ function stripUnformattableText(
         case SyntaxTreeNodeType.SQL_COMMENT: {
           // google-sql-syntax-ts knows how to format comments (as long as they keep to a single
           // line); give it a hint.
-          const isLineComment = part.concatenate().startsWith("--");
+          const commentText = part.concatenate();
+          const isLineComment = commentText.startsWith("--") || commentText.startsWith("#");
           const commentPlaceholderId = isLineComment
             ? `--${placeholderId}`
             : `/*${placeholderId}*/`;
