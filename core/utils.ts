@@ -11,7 +11,7 @@ import { View } from "df/core/actions/view";
 import { Contextable, Resolvable } from "df/core/contextables";
 import * as Path from "df/core/path";
 import { Session } from "df/core/session";
-import { isResolvableArray } from "df/core/targets";
+import { isResolvableArray, targetAsReadableString } from "df/core/targets";
 import { dataform } from "df/protos/ts";
 
 type actionsWithDependencies =
@@ -253,6 +253,17 @@ export function qualifiedAliasErrorMsg(alias: string): string {
   return (
     `Action alias "${alias}" cannot be qualified with a project, dataset, or ` +
     `catalog/namespace. Reference it using "${alias}" directly.`
+  );
+}
+
+export function terminalDependencyErrorMsg(
+  actionTarget: dataform.ITarget,
+  terminalTarget: dataform.ITarget,
+): string {
+  return (
+    `Action "${targetAsReadableString(actionTarget)}" cannot depend on ` +
+    `"${targetAsReadableString(terminalTarget)}" because it is marked as terminal. ` +
+    `Terminal actions can only be referenced by assertions and tests.`
   );
 }
 

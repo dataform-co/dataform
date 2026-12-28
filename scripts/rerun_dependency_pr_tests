@@ -85,9 +85,24 @@ def available(name, version):
     return result.stdout.strip() == "200"
 
 
+def github_pages(path, key=None):
+    """Returns the items of every page of a GitHub list (path must already have
+    a query string). The items are the response itself, or its `key` field."""
+    items, page = [], 1
+    while True:
+        data = github("%s&per_page=100&page=%d" % (path, page))
+        batch = data[key] if key else data
+        items.extend(batch)
+        if len(batch) < 100:
+            return items
+        page += 1
+
+
 def check_runs(sha):
-    """Returns all check runs on a commit."""
-    return github("/repos/%s/commits/%s/check-runs?filter=all&per_page=100" % (REPO, sha))["check_runs"]
+    """Returns all check runs on a commit (every run of each check, since
+    MAX_RUNS counts them). Every page is read: a trigger's runs on a later page
+    would look like "not run yet"."""
+    return github_pages("/repos/%s/commits/%s/check-runs?filter=all" % (REPO, sha), "check_runs")
 
 
 def trigger_runs(runs, trigger):
@@ -157,7 +172,7 @@ def main():
     for name in ("PROJECT_ID", "REGION", "CI_REGISTRY", "REGISTRY_TOKEN"):
         if not os.environ.get(name):
             sys.exit("%s must be set" % name)
-    prs = [pr for pr in github("/repos/%s/pulls?state=open&per_page=100" % REPO)
+    prs = [pr for pr in github_pages("/repos/%s/pulls?state=open" % REPO)
            if BOT_BRANCH.match(pr["head"]["ref"]) and
            (pr["head"].get("repo") or {}).get("full_name") == REPO]
     print("=== Re-running tests of %d dependency PR(s)%s" % (len(prs), " (dry run)" if DRY_RUN else ""))

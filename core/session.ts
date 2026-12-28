@@ -859,6 +859,7 @@ export class Session {
         includeDependentAssertions: boolean;
       }> = [];
       const includeAssertionsByResolvedKey = new Map<string, boolean>();
+      const reportedTerminalKeys = new Set<string>();
       for (const dependency of action.dependencyTargets) {
         if (!dependency) {
           continue;
@@ -884,6 +885,23 @@ export class Session {
         } else if (possibleDeps.length === 1) {
           const dependencyTarget = possibleDeps[0].getTarget();
           const resolvedKey = targetIdentityKey(dependencyTarget);
+          // Terminal actions may only be depended upon by assertions and tests.
+          if (
+            possibleDeps[0].isTerminal() &&
+            !(action instanceof dataform.Assertion || action instanceof dataform.Test)
+          ) {
+            // The same dependency can be declared several times (e.g. repeated `ref()` calls), but
+            // is only reported once per action.
+            if (!reportedTerminalKeys.has(resolvedKey)) {
+              reportedTerminalKeys.add(resolvedKey);
+              this.compileError(
+                new Error(utils.terminalDependencyErrorMsg(action.target, dependencyTarget)),
+                action.fileName,
+                action.target,
+              );
+            }
+            continue;
+          }
           const includeDependentAssertions = Boolean(dependency.includeDependentAssertions);
           const previousInclude = includeAssertionsByResolvedKey.get(resolvedKey);
           if (previousInclude !== undefined && previousInclude !== includeDependentAssertions) {
