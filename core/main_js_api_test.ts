@@ -730,6 +730,71 @@ publish("name", {
         expectedError: "partitionBy/clusterBy can be applied only to materialized views",
       },
       {
+        testName: "allowNonIncrementalDefinition invalid for BigQuery non-materialized views",
+        fileContents: `
+publish("name", {
+  type: "view",
+  materialized: false,
+  allowNonIncrementalDefinition: true,
+  maxStaleness: "INTERVAL 4 HOUR",
+})`,
+        expectedError:
+          "allowNonIncrementalDefinition/maxStaleness can be applied only to materialized views",
+      },
+      {
+        testName: "maxStaleness invalid for BigQuery non-materialized views",
+        fileContents: `
+publish("name", {
+  type: "view",
+  materialized: false,
+  maxStaleness: "INTERVAL 4 HOUR",
+})`,
+        expectedError:
+          "allowNonIncrementalDefinition/maxStaleness can be applied only to materialized views",
+      },
+      {
+        testName:
+          "allowNonIncrementalDefinition without maxStaleness invalid for materialized views",
+        fileContents: `
+publish("name", {
+  type: "view",
+  materialized: true,
+  allowNonIncrementalDefinition: true,
+})`,
+        expectedError: "allowNonIncrementalDefinition requires maxStaleness to be set",
+      },
+      {
+        testName: "duplicate maxStaleness is invalid for materialized views",
+        fileContents: `
+publish("name", {
+  type: "view",
+  materialized: true,
+  maxStaleness: "INTERVAL 4 HOUR",
+  bigquery: {
+    additionalOptions: {
+      max_staleness: "INTERVAL 8 HOUR"
+    }
+  }
+})`,
+        expectedError: "maxStaleness has been declared twice",
+      },
+      {
+        testName: "duplicate allowNonIncrementalDefinition is invalid for materialized views",
+        fileContents: `
+publish("name", {
+  type: "view",
+  materialized: true,
+  allowNonIncrementalDefinition: true,
+  maxStaleness: "INTERVAL 4 HOUR",
+  bigquery: {
+    additionalOptions: {
+      allow_non_incremental_definition: "true"
+    }
+  }
+})`,
+        expectedError: "allowNonIncrementalDefinition has been declared twice",
+      },
+      {
         testName: "partitionExpirationDays invalid for BigQuery views",
         fileContents: `
 publish("name", {
@@ -739,7 +804,7 @@ publish("name", {
   }
 })`,
         expectedError:
-          'Unexpected property "partitionExpirationDays" in BigQuery view config. Supported properties are: ["labels","additionalOptions","partitionBy","clusterBy"]',
+          'Unexpected property "partitionExpirationDays" in BigQuery view config. Supported properties are: ["labels","additionalOptions","partitionBy","clusterBy","allowNonIncrementalDefinition","maxStaleness"]',
       },
       {
         testName: "requirePartitionFilter invalid for BigQuery views",
@@ -751,7 +816,7 @@ publish("name", {
   }
 })`,
         expectedError:
-          'Unexpected property "requirePartitionFilter" in BigQuery view config. Supported properties are: ["labels","additionalOptions","partitionBy","clusterBy"]',
+          'Unexpected property "requirePartitionFilter" in BigQuery view config. Supported properties are: ["labels","additionalOptions","partitionBy","clusterBy","allowNonIncrementalDefinition","maxStaleness"]',
       },
       {
         testName: "partitionExpirationDays invalid for BigQuery materialized views",
@@ -764,7 +829,7 @@ publish("name", {
   }
 })`,
         expectedError:
-          'Unexpected property "partitionExpirationDays" in BigQuery view config. Supported properties are: ["labels","additionalOptions","partitionBy","clusterBy"]',
+          'Unexpected property "partitionExpirationDays" in BigQuery view config. Supported properties are: ["labels","additionalOptions","partitionBy","clusterBy","allowNonIncrementalDefinition","maxStaleness"]',
       },
       {
         testName: "requirePartitionFilter invalid for BigQuery materialized views",
@@ -777,7 +842,7 @@ publish("name", {
   }
 })`,
         expectedError:
-          'Unexpected property "requirePartitionFilter" in BigQuery view config. Supported properties are: ["labels","additionalOptions","partitionBy","clusterBy"]',
+          'Unexpected property "requirePartitionFilter" in BigQuery view config. Supported properties are: ["labels","additionalOptions","partitionBy","clusterBy","allowNonIncrementalDefinition","maxStaleness"]',
       },
       {
         testName: "materialized invalid for BigQuery tables",
