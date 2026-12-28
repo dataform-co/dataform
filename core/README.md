@@ -112,6 +112,7 @@ my-dataform-project/
 | `includeTestsInCompiledGraph` | `boolean` | `false` | Includes unit test actions (`type: "test"`) in `CompiledGraph.tests`. |
 | `preserveGovernanceControls` | `boolean` | `false` | Preserves existing BigQuery column governance controls (such as Data Policies) when recreating tables. |
 | `defaultJobLabels` | `map<string, string>` | `{}` | Default labels applied to BigQuery jobs executed for actions in the project. |
+| `strictConfigValidation` | `boolean` | `false` | Reports compilation errors for explicitly defined top-level SQLX config fields whose values evaluate to undefined. Disabled by default. Supported by Dataform OSS only. |
 | `defaultNotebookRuntimeOptions` | `object` | — | Default runtime options for Notebook actions (`outputBucket`, `runtimeTemplateName`, `repositorySnapshotDestination`). |
 | `defaultIcebergConfig` | `object` | — | Project-level defaults for BigQuery Apache Iceberg tables (`bucketName`, `tableFolderRoot`, `tableFolderSubpath`, `connection`). |
 | `extension` | `object` | — | External compilation extension package configuration (`name`, `compilationMode`, `options`). |
