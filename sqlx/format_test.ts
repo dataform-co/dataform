@@ -349,7 +349,7 @@ FROM
       fs.writeFileSync(filePath, fileContents);
       expect(await formatFile(filePath)).equal(expected);
 
-      const edgeCases = `# stray \` in hash comment
+      const edgeCases = `SELECT \`unclosed
 SELECT
   \`a/*b*/c\`,
   \`d#e\`,
@@ -365,7 +365,8 @@ pre_operations {
   select \`k}--m\` from t
 }
 `;
-      const expectedEdgeCases = `# stray \` in hash comment
+      const expectedEdgeCases = `SELECT
+  \`unclosed
 SELECT
   \`a/*b*/c\`,
   \`d#e\`,
@@ -480,6 +481,24 @@ SELECT
       const formattedCrlf = format(crlfInput, "sqlx");
       expect(formattedCrlf).equal(crlfExpected);
       expect(format(formattedCrlf, "sqlx")).equal(crlfExpected);
+
+      const crlfCtePath = path.join(process.env.TEST_TMPDIR, "crlf_hash_cte.sqlx");
+      const crlfCteInput = ["WITH a AS ( # comment", "  SELECT 1", ")", "SELECT * FROM a"].join(
+        "\r\n",
+      );
+      const crlfCteExpected = `WITH
+  a AS (
+    # comment
+  SELECT
+    1 )
+SELECT
+  *
+FROM
+  a
+`;
+      fs.writeFileSync(crlfCtePath, crlfCteInput);
+      expect(await formatFile(crlfCtePath)).equal(crlfCteExpected);
+      expect(format(crlfCteExpected, "sqlx")).equal(crlfCteExpected);
 
       const apostropheInput = `config { type: "table" }
 
