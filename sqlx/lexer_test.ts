@@ -436,11 +436,34 @@ suite("@dataform/sqlx", () => {
       ]);
       expect(innerBlock.equals(expectedInnerBlock)).equals(true);
     });
+    test("hash comments run to end of line in SQL and inner SQL blocks", () => {
+      for (const eol of ["\n", "\r\n"]) {
+        const actual = SyntaxTreeNode.create(
+          `# don't parse pre_operations { SELECT 1 }${eol}SELECT 1 AS a # inline ${eol}pre_operations {${eol}  # stray \` and 'quote' with \${1 + 1}${eol}  SELECT 2${eol}}`,
+        );
+        const expected = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL_COMMENT, [
+            "# don't parse pre_operations { SELECT 1 }",
+          ]),
+          `${eol}SELECT 1 AS a `,
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL_COMMENT, ["# inline "]),
+          `${eol}`,
+          new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
+            `pre_operations {${eol}  `,
+            new SyntaxTreeNode(SyntaxTreeNodeType.SQL_COMMENT, [
+              "# stray ` and 'quote' with ${1 + 1}",
+            ]),
+            `${eol}  SELECT 2${eol}}`,
+          ]),
+        ]);
+        expect(actual.equals(expected), `Failed for eol: ${JSON.stringify(eol)}`).equals(true);
+      }
+    });
     test("unclosed backtick-quoted SQL identifiers stop at line breaks without consuming the file", () => {
       for (const eol of ["\n", "\r\n"]) {
-        const actual = SyntaxTreeNode.create(`# stray \`note${eol}SELECT \`a--b\``);
+        const actual = SyntaxTreeNode.create(`SELECT \`note${eol}SELECT \`a--b\``);
         const expected = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
-          "# stray ",
+          "SELECT ",
           new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`note"]),
           `${eol}SELECT `,
           new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`a--b`"]),
@@ -450,10 +473,10 @@ suite("@dataform/sqlx", () => {
         expect((actual.children()[3] as SyntaxTreeNode).isClosed()).equals(true);
       }
 
-      const innerUnclosed = SyntaxTreeNode.create("pre_operations {\n  # stray `\n  SELECT 1\n}");
+      const innerUnclosed = SyntaxTreeNode.create("pre_operations {\n  SELECT `\n  SELECT 1\n}");
       const expectedInner = new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
         new SyntaxTreeNode(SyntaxTreeNodeType.SQL, [
-          "pre_operations {\n  # stray ",
+          "pre_operations {\n  SELECT ",
           new SyntaxTreeNode(SyntaxTreeNodeType.SQL_QUOTED_IDENTIFIER, ["`"]),
           "\n  SELECT 1\n}",
         ]),

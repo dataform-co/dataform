@@ -647,12 +647,31 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
     expect(sleepDelays).to.deep.equal([1000, 2000]);
   });
 
-  test("drain waits for all pending writes to complete", async () => {
-    let finished = false;
+  test("drain returns immediately without warning when there are no pending writes", async () => {
+    const stderrMessages: string[] = [];
+    const mockClient = createMockCatalogClient({
+      updateEntry: (async () => [{}]) as ICatalogClient["updateEntry"],
+    });
+
+    const writer = new KnowledgeCatalogMetadataWriter(
+      dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
+      {
+        clientProvider: () => mockClient,
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
+      },
+    );
+
+    await writer.drain(10);
+    expect(stderrMessages).to.deep.equal([]);
+  });
+
+  test("drain waits for all pending writes to complete without warning", async () => {
+    let completedWrites = 0;
+    const stderrMessages: string[] = [];
     const mockClient = createMockCatalogClient({
       updateEntry: (async () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
-        finished = true;
+        completedWrites++;
         return [{}];
       }) as ICatalogClient["updateEntry"],
     });
@@ -661,22 +680,29 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
       dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
       {
         clientProvider: () => mockClient,
-        stderr: { write: () => undefined },
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
       },
     );
 
     void writer.writeMetadata(
-      { database: "target-proj", schema: "my_dataset", name: "my_table" },
+      { database: "target-proj", schema: "my_dataset", name: "table_1" },
       "us-central1",
-      dataform.Metadata.create({ overview: "Table overview." }),
+      dataform.Metadata.create({ overview: "Table 1 overview." }),
     );
-    expect(finished).to.equal(false);
+    void writer.writeMetadata(
+      { database: "target-proj", schema: "my_dataset", name: "table_2" },
+      "us-central1",
+      dataform.Metadata.create({ overview: "Table 2 overview." }),
+    );
+    expect(completedWrites).to.equal(0);
 
     await writer.drain();
-    expect(finished).to.equal(true);
+    expect(completedWrites).to.equal(2);
+    expect(stderrMessages).to.deep.equal([]);
   });
 
-  test("drain stops waiting when maxWaitMs elapses", async () => {
+  test("drain stops waiting and logs warning when maxWaitMs elapses", async () => {
+    const stderrMessages: string[] = [];
     const mockClient = createMockCatalogClient({
       updateEntry: (() => new Promise(() => undefined)) as ICatalogClient["updateEntry"],
     });
@@ -685,7 +711,7 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
       dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
       {
         clientProvider: () => mockClient,
-        stderr: { write: () => undefined },
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
       },
     );
 
@@ -696,6 +722,53 @@ suite("@dataform/cli/catalog/metadata_writer", () => {
     );
 
     await writer.drain(10);
+    expect(stderrMessages).to.deep.equal([
+      "Warning: Timed out after 10ms while 1 Knowledge Catalog metadata write(s) were still in progress (target-proj.my_dataset.my_table).\n",
+    ]);
+  });
+
+  test("drain truncates pending target list in timeout warning after 5 targets", async () => {
+    const stderrMessages: string[] = [];
+    const mockClient = createMockCatalogClient({
+      updateEntry: (() => new Promise(() => undefined)) as ICatalogClient["updateEntry"],
+    });
+
+    const writer = new KnowledgeCatalogMetadataWriter(
+      dataform.BigQuery.create({ projectId: "default-proj", location: "us-central1" }),
+      {
+        clientProvider: () => mockClient,
+        stderr: { write: (msg: string) => stderrMessages.push(msg) },
+      },
+    );
+
+    for (let i = 1; i <= 5; i++) {
+      void writer.writeMetadata(
+        { database: "target-proj", schema: "my_dataset", name: `table_${i}` },
+        "us-central1",
+        dataform.Metadata.create({ overview: `Table ${i} overview.` }),
+      );
+    }
+
+    await writer.drain(10);
+    expect(stderrMessages).to.deep.equal([
+      "Warning: Timed out after 10ms while 5 Knowledge Catalog metadata write(s) were still in progress (" +
+        "target-proj.my_dataset.table_1, target-proj.my_dataset.table_2, target-proj.my_dataset.table_3, " +
+        "target-proj.my_dataset.table_4, target-proj.my_dataset.table_5).\n",
+    ]);
+
+    stderrMessages.length = 0;
+    void writer.writeMetadata(
+      { database: "target-proj", schema: "my_dataset", name: "table_6" },
+      "us-central1",
+      dataform.Metadata.create({ overview: "Table 6 overview." }),
+    );
+
+    await writer.drain(10);
+    expect(stderrMessages).to.deep.equal([
+      "Warning: Timed out after 10ms while 6 Knowledge Catalog metadata write(s) were still in progress (" +
+        "target-proj.my_dataset.table_1, target-proj.my_dataset.table_2, target-proj.my_dataset.table_3, " +
+        "target-proj.my_dataset.table_4, target-proj.my_dataset.table_5, ... and 1 more).\n",
+    ]);
   });
 
   test("createCatalogClientProvider configures impersonated auth client when impersonateServiceAccount is set", async () => {

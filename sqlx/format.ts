@@ -168,7 +168,8 @@ function stripUnformattableText(
         case SyntaxTreeNodeType.SQL_COMMENT: {
           // google-sql-syntax-ts knows how to format comments (as long as they keep to a single
           // line); give it a hint.
-          const isLineComment = part.concatenate().startsWith("--");
+          const commentText = part.concatenate();
+          const isLineComment = commentText.startsWith("--") || commentText.startsWith("#");
           const commentPlaceholderId = isLineComment
             ? `--${placeholderId}`
             : `/*${placeholderId}*/`;
@@ -183,12 +184,14 @@ function stripUnformattableText(
           throw new Error(`Misplaced SyntaxTreeNodeType inside SQLX: ${part.type}`);
       }
     }
-    const lastNewlineIndex = part.lastIndexOf("\n");
+    // Normalize CRLF/CR so google-sql-syntax-ts matches trailing line comments (`.*?(\n|$)`).
+    const normalizedPart = part.replace(/\r\n?/g, "\n");
+    const lastNewlineIndex = normalizedPart.lastIndexOf("\n");
     currentLineHasContent =
       lastNewlineIndex >= 0
-        ? part.slice(lastNewlineIndex + 1).trim().length > 0
-        : currentLineHasContent || part.trim().length > 0;
-    return part;
+        ? normalizedPart.slice(lastNewlineIndex + 1).trim().length > 0
+        : currentLineHasContent || normalizedPart.trim().length > 0;
+    return normalizedPart;
   });
 }
 

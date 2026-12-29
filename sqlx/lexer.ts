@@ -321,8 +321,8 @@ export class SyntaxTreeNode {
         currentNode = nodeStack[nodeStack.length - 1];
       } else if (token.type === SQL_BACKTICK_IDENTIFIER_LEXER_TOKEN_NAMES.LINE_TERMINATOR) {
         // Quoted identifiers cannot span unescaped newlines in GoogleSQL; leave the node unclosed
-        // and emit the newline into the enclosing SQL node so a stray backtick (e.g. in a `#`
-        // comment) cannot consume the rest of the file.
+        // and emit the newline into the enclosing SQL node so a stray backtick in SQL cannot
+        // consume the rest of the file.
         nodeStack.pop();
         currentNode = nodeStack[nodeStack.length - 1];
         currentNode.push(token.value);
@@ -444,7 +444,7 @@ function buildSqlxLexer(): { [x: string]: moo.Rules } {
     push: LEXER_STATE_NAMES.INNER_SQL_BLOCK,
   };
   sqlLexer[SQL_LEXER_TOKEN_NAMES.STATEMENT_SEPERATOR] = /[^\S\r\n]*---[^\S\r\n]*$/;
-  sqlLexer[SQL_LEXER_TOKEN_NAMES.SINGLE_LINE_COMMENT] = /--.*?$/;
+  sqlLexer[SQL_LEXER_TOKEN_NAMES.SINGLE_LINE_COMMENT] = /(?:--|#)[^\r\n]*/;
   sqlLexer[SQL_LEXER_TOKEN_NAMES.MULTI_LINE_COMMENT] = /\/\*[\s\S]*?\*\//;
   sqlLexer[SQL_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER] = {
     match: "${",
@@ -586,7 +586,7 @@ function buildSqlxLexer(): { [x: string]: moo.Rules } {
   const innerSqlBlockLexer: moo.Rules = {};
   innerSqlBlockLexer[INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.STATEMENT_SEPERATOR] =
     /[^\S\r\n]*---[^\S\r\n]*$/;
-  innerSqlBlockLexer[INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.SINGLE_LINE_COMMENT] = /--.*?$/;
+  innerSqlBlockLexer[INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.SINGLE_LINE_COMMENT] = /(?:--|#)[^\r\n]*/;
   innerSqlBlockLexer[INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.MULTI_LINE_COMMENT] = /\/\*[\s\S]*?\*\//;
   innerSqlBlockLexer[INNER_SQL_BLOCK_LEXER_TOKEN_NAMES.START_JS_PLACEHOLDER] = {
     match: "${",
