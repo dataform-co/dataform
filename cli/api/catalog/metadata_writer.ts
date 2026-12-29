@@ -21,6 +21,7 @@ const DATAFORM_CLI_LIB_NAME = "dataform-cli";
 const NOT_FOUND_MAX_ATTEMPTS = 5;
 const NOT_FOUND_INITIAL_DELAY_MILLIS = 1000;
 const DEFAULT_DRAIN_TIMEOUT_MS = 15_000;
+const MAX_DRAIN_WARNING_TARGETS = 5;
 
 export const CATALOG_RETRY_CONFIG = {
   retryCodes: [4, 8, 13, 14], // DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED, INTERNAL, UNAVAILABLE
@@ -66,7 +67,7 @@ export class KnowledgeCatalogMetadataWriter {
   private readonly clientProvider: CatalogClientProvider;
   private readonly stderr: IStderrLike;
   private readonly sleepFn: (millis: number) => Promise<void>;
-  private readonly pending = new Set<Promise<void>>();
+  private readonly pending = new Map<Promise<void>, string>();
 
   constructor(
     credentials: dataform.IBigQuery,
@@ -91,11 +92,11 @@ export class KnowledgeCatalogMetadataWriter {
     location: string | undefined,
     metadata: dataform.IMetadata | null | undefined,
   ): Promise<void> {
+    const targetProject = target.database || this.credentials.projectId;
+    const targetFqn = `${targetProject}.${target.schema}.${target.name}`;
     const p = this.writeMetadataInternal(target, location, metadata)
       .catch((e) => {
         const err = coerceAsError(e);
-        const targetProject = target.database || this.credentials.projectId;
-        const targetFqn = `${targetProject}.${target.schema}.${target.name}`;
         this.stderr.write(
           `Warning: Failed to write Knowledge Catalog metadata for ${targetFqn}: ${err.message}\n`,
         );
@@ -103,7 +104,7 @@ export class KnowledgeCatalogMetadataWriter {
       .finally(() => {
         this.pending.delete(p);
       });
-    this.pending.add(p);
+    this.pending.set(p, targetFqn);
     return p;
   }
 
@@ -112,15 +113,31 @@ export class KnowledgeCatalogMetadataWriter {
       return;
     }
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     const timeoutPromise = new Promise<void>((resolve) => {
-      timeoutId = setTimeout(resolve, maxWaitMs);
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        resolve();
+      }, maxWaitMs);
     });
     try {
-      await Promise.race([Promise.allSettled([...this.pending]), timeoutPromise]);
+      await Promise.race([Promise.allSettled([...this.pending.keys()]), timeoutPromise]);
     } finally {
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
       }
+    }
+    if (timedOut && this.pending.size > 0) {
+      const remaining = [...this.pending.values()];
+      const shown = remaining.slice(0, MAX_DRAIN_WARNING_TARGETS).join(", ");
+      const extra =
+        remaining.length > MAX_DRAIN_WARNING_TARGETS
+          ? `, ... and ${remaining.length - MAX_DRAIN_WARNING_TARGETS} more`
+          : "";
+      this.stderr.write(
+        `Warning: Timed out after ${maxWaitMs}ms while ${remaining.length} ` +
+          `Knowledge Catalog metadata write(s) were still in progress (${shown}${extra}).\n`,
+      );
     }
   }
 

@@ -239,4 +239,24 @@ SELECT \${info.missing}`);
 
     expect(errorMessage).equals(undefinedPlaceholderMessage);
   });
+
+  test("inside # comments are not evaluated while later placeholders still compile", () => {
+    const compiledGraph = compile(`
+config { type: "table" }
+js { const info = { column: "a" }; }
+# pre_operations { SELECT \${info.missing} }
+pre_operations {
+  # don't evaluate \${info.missing} \` \\
+  SELECT \${info.column}
+}
+SELECT \${info.column} AS a # \${info.missing}`);
+
+    expect(compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+    expect(compiledGraph.tables[0].preOps[0].trim()).equals(
+      "# don't evaluate ${info.missing} ` \\\n  SELECT a",
+    );
+    expect(compiledGraph.tables[0].query.trim()).equals(
+      "# pre_operations { SELECT ${info.missing} }\n\nSELECT a AS a # ${info.missing}",
+    );
+  });
 });

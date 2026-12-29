@@ -1,7 +1,10 @@
 import { expect } from "chai";
 
 import * as dfapi from "df/cli/api";
-import { createCatalogClientProvider } from "df/cli/api/catalog/metadata_writer";
+import {
+  CATALOG_RETRY_CONFIG,
+  createCatalogClientProvider,
+} from "df/cli/api/catalog/metadata_writer";
 import { buildBigQueryEntryName } from "df/cli/api/catalog/request_builder";
 import { BigQueryDbAdapter } from "df/cli/api/dbadapters/bigquery";
 import { ExecutionSql } from "df/cli/api/dbadapters/execution_sql";
@@ -205,10 +208,13 @@ integrationSuite("@dataform/integration/run_incremental_and_metadata", ({ before
         );
         const [metadata, [entry]] = await Promise.all([
           dbadapter.table(expected.target),
-          catalogClient.getEntry({
-            name: entryName,
-            view: "ALL",
-          }),
+          catalogClient.getEntry(
+            {
+              name: entryName,
+              view: "ALL",
+            },
+            { retry: CATALOG_RETRY_CONFIG },
+          ),
         ]);
         return { expected, metadata, entry };
       }),
