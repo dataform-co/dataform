@@ -206,14 +206,14 @@ importers:
   .:
     dependencies:
       '@google-cloud/bigquery':
-        specifier: ^9.6.1
-        version: 9.6.1(supports-color@8.1.1)
+        specifier: ^9.7.0
+        version: 9.7.0(supports-color@8.1.1)
       '@google-cloud/dataplex':
-        specifier: ^6.3.0
-        version: 6.3.0(supports-color@8.1.1)
+        specifier: ^6.4.0
+        version: 6.4.0(supports-color@8.1.1)
       '@google-cloud/lineage':
-        specifier: ^3.2.0
-        version: 3.2.0(supports-color@8.1.1)
+        specifier: ^3.3.0
+        version: 3.3.0(supports-color@8.1.1)
       chokidar:
         specifier: ^6.0.0
         version: 6.0.0
@@ -221,11 +221,11 @@ importers:
         specifier: ^11.4.1
         version: 11.4.1
       glob:
-        specifier: ^15.0.0
-        version: 15.0.0
+        specifier: ^15.0.2
+        version: 15.0.2
       google-auth-library:
-        specifier: ^11.3.4
-        version: 11.3.4(supports-color@8.1.1)
+        specifier: ^11.4.0
+        version: 11.4.0(supports-color@8.1.1)
       google-sql-syntax-ts:
         specifier: ^1.0.3
         version: 1.0.3
@@ -236,8 +236,8 @@ importers:
         specifier: ^2.0.3
         version: 2.0.3
       js-yaml:
-        specifier: ^5.5.0
-        version: 5.5.0
+        specifier: ^5.5.1
+        version: 5.5.1
       long:
         specifier: ^5.3.2
         version: 5.3.2
@@ -361,7 +361,7 @@ importers:
         version: 5.113.0(webpack-cli@7.3.3)
       webpack-cli:
         specifier: 7.3.3
-        version: 7.3.3(js-yaml@5.5.0)(webpack@5.113.0)
+        version: 7.3.3(js-yaml@5.5.1)(webpack@5.113.0)
 
 packages:
 
@@ -430,8 +430,8 @@ packages:
     resolution: {integrity: sha512-+CNAzxglkrpNf/kKywqQfk74QjtceuOE7Qm+AF8miRvPF/wmmK5+OJOgVh3AVTT3RP2mH3+FOaxlE5v72owk0A==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@google-cloud/bigquery@9.6.1':
-    resolution: {integrity: sha512-+uluOi66FjTdW19p0nnJ5+rqsffS0ykHynJU7svDmA9uMn3C+pKOwOgnudmV8gDoPvAefmSPbZF/z2PqJ0TSPQ==}
+  '@google-cloud/bigquery@9.7.0':
+    resolution: {integrity: sha512-jkXeM6mB7GHLzvlgKMOxzsFbRGIGbla+RNbCwb5qX4ehUif8MrumhdS0djC9W6EAvug3/aySPXrfdRm3GjGaLA==}
     engines: {node: '>=22'}
     peerDependencies:
       '@google-cloud/bigquery-storage': ^6.3.0
@@ -443,12 +443,12 @@ packages:
     resolution: {integrity: sha512-sl6sfukASNpdCHGP8zAHgC+7qx3PBYR0tTEhFbiEPjyZs2QX5Ygl4Yuulql5MoD/VzXe9w55UzNgQQNVEVuVmw==}
     engines: {node: '>=22'}
 
-  '@google-cloud/dataplex@6.3.0':
-    resolution: {integrity: sha512-vcm0d0XEw7RQzyQjuUwoDcOHOS6ZKtMphWtDt7Kqukq1ppJhD4rciHys9eEWdFNHdUFi+DtCn6s5D+uBPUKs8g==}
+  '@google-cloud/dataplex@6.4.0':
+    resolution: {integrity: sha512-D5YNUyidrTG3RQTZN5+vpVY0S7GcjiwsO7TtF58TFNLR6WOD+IsPyLrudyoNK3NHhZXzwvTpmyggQrkADwR1Jw==}
     engines: {node: '>=22'}
 
-  '@google-cloud/lineage@3.2.0':
-    resolution: {integrity: sha512-XYLesWtlFD6+i0UqbTfZbaiIa12Hmf2D+Q+w9BSBD/MlE6SFtzOwthAn9eq2fm73vUHfOPtwzBMoEmayOFatjA==}
+  '@google-cloud/lineage@3.3.0':
+    resolution: {integrity: sha512-8QrkfUbM0aiDT2QjNiyjYx8dF20aJXMSBaSz/BC4QsSBEWyAAEzVA3mVyWrOVKdNfBOzRUUowDsZs0g0OJPeYA==}
     engines: {node: '>=22'}
 
   '@google-cloud/paginator@7.2.0':
@@ -1465,12 +1465,12 @@ packages:
     resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
     engines: {node: 18 || 20 || >=22}
 
-  glob@15.0.0:
-    resolution: {integrity: sha512-tiRK5MxAsWTadBLU7T3r2hanLM785BdqH9cfQ9wSTQNU+yULR5gTNiHjB1jpp88qIbX1U+rdrCUXhNv9A2G91g==}
+  glob@15.0.2:
+    resolution: {integrity: sha512-/1BMdVXr0J+N1dQKcx8Nj7gHaJxXNAGwlqzrXigELQiILxcVpA40s7UhFB42DBafzHnqOZTPJ955/Gf308xKjA==}
     engines: {node: 20 || >=22}
 
-  google-auth-library@11.3.4:
-    resolution: {integrity: sha512-RaYCDoeYIIFTRgH8hesSxqLrmtC2l+DB3cSCS/SN1TPGjI2VpPdJmF3bfRLUn8VvP/4I2Af9fsktw2f9SvVSVg==}
+  google-auth-library@11.4.0:
+    resolution: {integrity: sha512-srwp45k3yG3hyZhE/RphOhRyFO5bEW7uSKtDfJ8qBL76bgP7gRO16rFbXAF1yzltPPaPLzSG+irOCrtnMONiQg==}
     engines: {node: '>=22'}
 
   google-gax@6.17.0:
@@ -1601,8 +1601,8 @@ packages:
   js-tokens@10.0.0:
     resolution: {integrity: sha512-lM/UBzQmfJRo9ABXbPWemivdCW8V2G8FHaHdypQaIy523snUjog0W71ayWXTjiR+ixeMyVHN2XcpnTd/liPg/Q==}
 
-  js-yaml@5.5.0:
-    resolution: {integrity: sha512-paNr4LFIFPjeeSmwNYdrb8FafLLG/Cr2Af3GjbsHJ5CxIjH4r0c2emlmRdAtpPAieP1gRVzk6buBbVP5gBMGAg==}
+  js-yaml@5.5.1:
+    resolution: {integrity: sha512-yGfcrUmqLe9gF2XWYmoS05HHltnn8w+OW/F7EYBUXXTnqTRjOcliEcSQ/K4joI5ioKhwkAemxHAnxMNuwT5JLg==}
     hasBin: true
 
   js2xmlparser@4.0.2:
@@ -2301,7 +2301,7 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@google-cloud/bigquery@9.6.1(supports-color@8.1.1)':
+  '@google-cloud/bigquery@9.7.0(supports-color@8.1.1)':
     dependencies:
       '@google-cloud/common': 8.2.2(supports-color@8.1.1)
       '@google-cloud/paginator': 7.2.0
@@ -2324,20 +2324,20 @@ snapshots:
       arrify: 2.0.1
       duplexify: 4.1.3
       extend: 3.0.2
-      google-auth-library: 11.3.4(supports-color@8.1.1)
+      google-auth-library: 11.4.0(supports-color@8.1.1)
       html-entities: 2.6.0
       retry-request: 9.1.0
       teeny-request: 11.1.1(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
 
-  '@google-cloud/dataplex@6.3.0(supports-color@8.1.1)':
+  '@google-cloud/dataplex@6.4.0(supports-color@8.1.1)':
     dependencies:
       google-gax: 6.17.0(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
 
-  '@google-cloud/lineage@3.2.0(supports-color@8.1.1)':
+  '@google-cloud/lineage@3.3.0(supports-color@8.1.1)':
     dependencies:
       google-gax: 6.17.0(supports-color@8.1.1)
     transitivePeerDependencies:
@@ -3278,12 +3278,12 @@ snapshots:
       minipass: 7.1.3
       path-scurry: 3.0.3
 
-  glob@15.0.0:
+  glob@15.0.2:
     dependencies:
       minimatch: 11.0.10
       path-scurry: 4.1.0
 
-  google-auth-library@11.3.4(supports-color@8.1.1):
+  google-auth-library@11.4.0(supports-color@8.1.1):
     dependencies:
       base64-js: 1.3.0
       ecdsa-sig-formatter: 1.0.11
@@ -3300,7 +3300,7 @@ snapshots:
       '@grpc/proto-loader': 0.8.1
       '@opentelemetry/api': 1.10.0
       duplexify: 4.1.3
-      google-auth-library: 11.3.4(supports-color@8.1.1)
+      google-auth-library: 11.4.0(supports-color@8.1.1)
       google-logging-utils: 2.3.0
       node-fetch: 3.3.2
       object-hash: 3.0.0
@@ -3415,7 +3415,7 @@ snapshots:
   js-tokens@10.0.0:
     optional: true
 
-  js-yaml@5.5.0:
+  js-yaml@5.5.1:
     dependencies:
       argparse: 3.0.4
 
@@ -3940,7 +3940,7 @@ snapshots:
 
   web-streams-polyfill@3.3.3: {}
 
-  webpack-cli@7.3.3(js-yaml@5.5.0)(webpack@5.113.0):
+  webpack-cli@7.3.3(js-yaml@5.5.1)(webpack@5.113.0):
     dependencies:
       '@discoveryjs/json-ext': 1.1.0
       commander: 14.0.3
@@ -3950,7 +3950,7 @@ snapshots:
       webpack: 5.113.0(webpack-cli@7.3.3)
       webpack-merge: 6.0.1
     optionalDependencies:
-      js-yaml: 5.5.0
+      js-yaml: 5.5.1
 
   webpack-merge@6.0.1:
     dependencies:
@@ -3979,7 +3979,7 @@ snapshots:
       watchpack: 2.6.4
       webpack-sources: 3.7.1
     optionalDependencies:
-      webpack-cli: 7.3.3(js-yaml@5.5.0)(webpack@5.113.0)
+      webpack-cli: 7.3.3(js-yaml@5.5.1)(webpack@5.113.0)
     transitivePeerDependencies:
       - '@minify-html/node'
       - '@napi-rs/image'
