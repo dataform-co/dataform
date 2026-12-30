@@ -173,9 +173,8 @@ message ActionConfig {
     // dependency_targets as well.
     optional bool include_dependent_assertions = 5;
 
-    // Configuration options for a Lakehouse (4-part) target. Use instead of
-    // `dataset` (takes precedence if both are set). Missing fields fall back to
-    // `defaultLakehouseConfig`.
+    // Configuration options for a Lakehouse (4-part) target. Cannot be combined
+    // with `dataset`. Missing fields fall back to `defaultLakehouseConfig`.
     LakehouseConfig lakehouse = 6;
   }
 
