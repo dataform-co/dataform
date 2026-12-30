@@ -1,5 +1,5 @@
 test("successful")
-  .dataset("example_table")
+  .action("example_table")
   .input(
     "sample_data",
     `
@@ -17,7 +17,7 @@ test("successful")
   );
 
 test("expected more rows than got")
-  .dataset("example_table")
+  .action("example_table")
   .input(
     "sample_data",
     `
@@ -34,7 +34,7 @@ test("expected more rows than got")
   );
 
 test("expected fewer columns than got")
-  .dataset("example_table")
+  .action("example_table")
   .input(
     "sample_data",
     `
@@ -52,7 +52,7 @@ test("expected fewer columns than got")
   );
 
 test("wrong columns")
-  .dataset("example_table")
+  .action("example_table")
   .input(
     "sample_data",
     `
@@ -70,7 +70,7 @@ test("wrong columns")
   );
 
 test("wrong row contents")
-  .dataset("example_table")
+  .action("example_table")
   .input(
     "sample_data",
     `

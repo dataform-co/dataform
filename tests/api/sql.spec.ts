@@ -78,7 +78,7 @@ suite("@dataform/api/sql", () => {
       ).equals(cleanSql("create or replace table `deeb.schema.incremental` as select 1 as test"));
     });
 
-    test("full refresh of a protected dataset", () => {
+    test("full refresh of a protected table", () => {
       const protectedIncrementalTable = {
         ...incrementalTable,
         protected: true,
@@ -107,7 +107,7 @@ suite("@dataform/api/sql", () => {
       );
     });
 
-    test("full refresh of a protected dataset with override protected", () => {
+    test("full refresh of a protected table with override protected", () => {
       const protectedIncrementalTable = {
         ...incrementalTable,
         protected: true,

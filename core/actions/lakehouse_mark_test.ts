@@ -82,12 +82,12 @@ defaultLakehouseConfig:
     writeDefinitionFile(
       projectDir,
       "ut_tbl.sqlx",
-      `config { type: "test", dataset: { catalog: "c1", namespace: "n1", name: "tbl_full" } }\nSELECT 1 AS x`,
+      `config { type: "test", action: { catalog: "c1", namespace: "n1", name: "tbl_full" } }\nSELECT 1 AS x`,
     );
     writeDefinitionFile(
       projectDir,
       "ut_inc.sqlx",
-      `config { type: "test", dataset: { catalog: "c2", namespace: "n2", name: "inc_full" } }\nSELECT 1 AS x`,
+      `config { type: "test", action: { catalog: "c2", namespace: "n2", name: "inc_full" } }\nSELECT 1 AS x`,
     );
 
     const graph = runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
@@ -379,8 +379,8 @@ publish("lh_js_inc_db", { type: "incremental", lakehouse: { catalog: "cat", name
 operate("lh_js_op_db", { hasOutput: true, lakehouse: { catalog: "cat", namespace: "ns" } })
   .database("other_proj")
   .queries(["SELECT 1"]);
-test("ut_lh_tbl").dataset({ catalog: "cat", namespace: "ns", name: "lh_tbl" }).expect("SELECT 1 AS x");
-test("ut_lh_inc").dataset({ catalog: "cat", namespace: "ns", name: "lh_inc" }).expect("SELECT 1 AS x");
+test("ut_lh_tbl").action({ catalog: "cat", namespace: "ns", name: "lh_tbl" }).expect("SELECT 1 AS x");
+test("ut_lh_inc").action({ catalog: "cat", namespace: "ns", name: "lh_inc" }).expect("SELECT 1 AS x");
 `,
     );
 
@@ -554,12 +554,12 @@ defaultLocation: US
     writeDefinitionFile(
       projectDir,
       "ut_lh_tbl.sqlx",
-      `config { type: "test", dataset: { catalog: "override_cat", namespace: "override_ns", name: "lh_tbl" } }\nSELECT 1`,
+      `config { type: "test", action: { catalog: "override_cat", namespace: "override_ns", name: "lh_tbl" } }\nSELECT 1`,
     );
     writeDefinitionFile(
       projectDir,
       "ut_lh_inc.sqlx",
-      `config { type: "test", dataset: { catalog: "override_cat", namespace: "override_ns", name: "lh_inc" } }\nSELECT 1`,
+      `config { type: "test", action: { catalog: "override_cat", namespace: "override_ns", name: "lh_inc" } }\nSELECT 1`,
     );
 
     const graph = runMainInVm(
@@ -615,11 +615,11 @@ defaultLocation: US
     splitSession.declare({ name: "split_decl", lakehouse: {} });
     splitSession
       .test("ut_split_tbl")
-      .dataset({ catalog: "override_cat", namespace: "override_ns", name: "split_tbl" })
+      .action({ catalog: "override_cat", namespace: "override_ns", name: "split_tbl" })
       .expect("SELECT 1 AS x");
     splitSession
       .test("ut_split_inc")
-      .dataset({ catalog: "override_cat", namespace: "override_ns", name: "split_inc" })
+      .action({ catalog: "override_cat", namespace: "override_ns", name: "split_inc" })
       .expect("SELECT 1 AS x");
     const splitGraph = splitSession.compile();
     expect(splitGraph.graphErrors.compilationErrors).deep.equals([]);

@@ -53,11 +53,11 @@ suite("examples", () => {
         },
         {
           fileName: "definitions/has_compile_errors/assertion_with_postops.sqlx",
-          message: "Actions may only include post_operations if they create a dataset.",
+          message: "Actions may only include post_operations if they have BigQuery output.",
         },
         {
           fileName: "definitions/has_compile_errors/assertion_with_preops.sqlx",
-          message: "Actions may only include pre_operations if they create a dataset.",
+          message: "Actions may only include pre_operations if they have BigQuery output.",
         },
         {
           fileName: "definitions/has_compile_errors/protected_assertion.sqlx",

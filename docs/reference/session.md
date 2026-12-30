@@ -182,7 +182,7 @@ ___
 
 ▸ **test**(`name`: `string`): [Test](test.md)
 
-Creates a unit test action (`.dataset(target).input(refName, sql).expect(sql)`).
+Creates a unit test action (`.action(target).input(refName, sql).expect(sql)`).
 
 Available only in the `/definitions` directory.
 

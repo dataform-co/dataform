@@ -312,11 +312,11 @@ defaultLocation: US
         "ut.js",
         `
 test("ut_dotted")
-  .dataset("dotted_tbl")
+  .action("dotted_tbl")
   .expect("SELECT 1 AS x");
 
 test("ut_dotted_inc")
-  .dataset("dotted_inc")
+  .action("dotted_inc")
   .expect("SELECT 1 AS x");
 `,
       );
@@ -401,19 +401,19 @@ defaultLocation: US
         "ut.js",
         `
 test("ut_lh")
-  .dataset({ catalog: "cat", namespace: "ns", name: "lh" })
+  .action({ catalog: "cat", namespace: "ns", name: "lh" })
   .expect("SELECT 1 AS x");
 
 test("ut_plain")
-  .dataset("plain")
+  .action("plain")
   .expect("SELECT 1 AS x");
 
 test("ut_lh_inc")
-  .dataset({ catalog: "cat", namespace: "ns", name: "lh_inc" })
+  .action({ catalog: "cat", namespace: "ns", name: "lh_inc" })
   .expect("SELECT 1 AS x");
 
 test("ut_plain_inc")
-  .dataset("plain_inc")
+  .action("plain_inc")
   .expect("SELECT 1 AS x");
 `,
       );
@@ -423,7 +423,7 @@ test("ut_plain_inc")
         `
 config {
   type: "test",
-  dataset: { catalog: "cat", namespace: "ns", name: "lh" }
+  action: { catalog: "cat", namespace: "ns", name: "lh" }
 }
 SELECT 1 AS x
 `,

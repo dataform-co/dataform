@@ -537,7 +537,7 @@ SELECT '\${name()}' AS n, '\${self()}' AS s
     writeDefinitionFile(
       projectDir,
       "test_alias.sqlx",
-      `config { type: "test", dataset: "undef_ok", alias: "nope" } SELECT 1`,
+      `config { type: "test", action: "undef_ok", alias: "nope" } SELECT 1`,
     );
     writeDefinitionFile(
       projectDir,
@@ -567,7 +567,7 @@ actions:
       ["definitions/spaces.sqlx", "Action alias cannot be empty."],
       [
         "definitions/test_alias.sqlx",
-        'Unexpected property "alias" in test config. Supported properties are: ["type","dataset","name","filename","tags","jobLabels","ignoreRowOrder"]',
+        'Unexpected property "alias" in test config. Supported properties are: ["type","action","name","filename","tags","jobLabels","ignoreRowOrder"]',
       ],
     ]);
     const undefOk = graph.tables.find((t) => t.target.name === "undef_ok");
@@ -615,7 +615,7 @@ actions:
     writeDefinitionFile(
       projectDir,
       "existing_test.sqlx",
-      `config { type: "test", dataset: { schema: "s1", name: "plain_shared" } } SELECT 1`,
+      `config { type: "test", action: { schema: "s1", name: "plain_shared" } } SELECT 1`,
     );
     writeDefinitionFile(
       projectDir,
@@ -807,7 +807,7 @@ SELECT * FROM \${ref({ name: "a", includeDependentAssertions: true })}
     ).deep.equals(expectedDeps);
   });
 
-  test("supports unit test dataset and input matching via aliases", () => {
+  test("supports unit test action and input matching via aliases", () => {
     const projectDir = createProject(`
 defaultProject: defaultProject
 defaultDataset: defaultDataset
@@ -839,7 +839,7 @@ SELECT id FROM \${ref("very_long_raw")}
       projectDir,
       "test_cross_name.sqlx",
       `
-config { type: "test", dataset: "mdl" }
+config { type: "test", action: "mdl" }
 input "very_long_raw" { SELECT 1 AS id }
 SELECT 1 AS id
 `,
@@ -886,7 +886,7 @@ SELECT 2 AS id
       `
 publish("with_missing_input", { type: "table" }).query((ctx) => \`SELECT * FROM \${ctx.resolve("not_in_graph")}\`);
 test("unindexed_input_test")
-  .dataset("with_missing_input")
+  .action("with_missing_input")
   .input("not_in_graph", "SELECT 3 AS id")
   .expect("SELECT 3 AS id");
 `,
@@ -898,7 +898,7 @@ test("unindexed_input_test")
     expect(unindexedTest.testQuery).equals("SELECT * FROM (SELECT 3 AS id)");
   });
 
-  test("rejects qualified alias in test dataset/input, duplicate inputs, and preserves non-alias dataset scoping", () => {
+  test("rejects qualified alias in test action/input, duplicate inputs, and preserves non-alias action scoping", () => {
     const projectDir = createProject();
     writeDefinitionFile(
       projectDir,
@@ -920,19 +920,19 @@ SELECT id FROM \${ref("raw")}
     );
     writeDefinitionFile(
       projectDir,
-      "bad_dataset.sqlx",
-      `config { type: "test", dataset: { schema: "analytics", name: "mdl" } } SELECT 1 AS id`,
+      "bad_action.sqlx",
+      `config { type: "test", action: { schema: "analytics", name: "mdl" } } SELECT 1 AS id`,
     );
     writeDefinitionFile(
       projectDir,
       "bad_plain_scope.sqlx",
-      `config { type: "test", dataset: "other_schema_plain" } SELECT 1 AS id`,
+      `config { type: "test", action: "other_schema_plain" } SELECT 1 AS id`,
     );
     writeDefinitionFile(
       projectDir,
       "dup_input.sqlx",
       `
-config { type: "test", dataset: "mdl" }
+config { type: "test", action: "mdl" }
 input "raw" { SELECT 1 AS id }
 input "very_long_raw" { SELECT 2 AS id }
 SELECT 1 AS id
@@ -942,7 +942,7 @@ SELECT 1 AS id
       projectDir,
       "qual_input.sqlx",
       `
-config { type: "test", dataset: "mdl" }
+config { type: "test", action: "mdl" }
 input "ext", "raw" { SELECT 1 AS id }
 SELECT 1 AS id
 `,
@@ -954,10 +954,10 @@ SELECT 1 AS id
       `Action alias "mdl" cannot be qualified with a project, dataset, or catalog/namespace. Reference it using "mdl" directly.`,
     );
     expect(messages).to.include(
-      `Dataset {"schema":"defaultDataset","name":"other_schema_plain","database":"defaultProject"} could not be found.`,
+      `Action {"schema":"defaultDataset","name":"other_schema_plain","database":"defaultProject"} could not be found.`,
     );
     expect(messages).to.include(
-      `Duplicate test input for dataset "defaultProject.ext.very_long_raw". Provide only one input per dataset (by name or alias).`,
+      `Duplicate test input for action "defaultProject.ext.very_long_raw". Provide only one input per action (by name or alias).`,
     );
     expect(messages).to.include(
       `Action alias "raw" cannot be qualified with a project, dataset, or catalog/namespace. Reference it using "raw" directly.`,

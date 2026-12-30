@@ -73,7 +73,7 @@ Lineage events are emitted for every Dataform action that executes a BigQuery jo
 | `table`, `view`, `incremental` | `TABLE` | Yes | Yes | `inputs` are populated from `dependencyTargets`; `outputs` is the 3-part `<database>.<schema>.<name>` target. |
 | `assertion` (manual & built-in) | `ASSERTION` | Yes | Yes | `outputs` is the assertion view written to the assertion dataset; `inputs` are the assertion's `dependencyTargets`. |
 | `propertyGraph` | `PROPERTY_GRAPH` | Yes | Yes | `inputs` are populated from `dependencyTargets` (node/edge tables referenced via `ref`). |
-| `operations` (`hasOutput: true`) | `OPERATIONS` | Yes | Yes | Declares a referenceable output dataset at `target`, so both `inputs` and `outputs` are populated on `COMPLETE`. |
+| `operations` (`hasOutput: true`) | `OPERATIONS` | Yes | Yes | Declares a referenceable BigQuery output at `target`, so both `inputs` and `outputs` are populated on `COMPLETE`. |
 | `operations` (`hasOutput: false` / unset) | `OPERATIONS` | Yes | No (`[]`) | `Process` and `Run` events are recorded in Data Lineage, but `inputs` and `outputs` are empty because no single output table is declared at `target`. |
 | `declaration` | — | No | No | Source declarations do not run a BigQuery job; they appear as upstream `inputs` on dependent actions. |
 

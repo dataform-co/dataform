@@ -196,14 +196,14 @@ message ActionConfig {
   // Options for shorthand specifying assertions, useable for some table-based
   // action types.
   message TableAssertionsConfig {
-    // Column(s) which constitute the dataset's unique key index.
+    // Column(s) which constitute the table or view's unique key index.
     //  If set, the resulting assertion will fail if there is more than one row
-    //  in the dataset with the same values for all of these column(s).
+    //  in the table or view with the same values for all of these column(s).
     repeated string unique_key = 1;
 
     // Combinations of column(s), each of which should constitute a unique key
-    // index for the dataset. If set, the resulting assertion(s) will fail if
-    // there is more than one row in the dataset with the same values for all of
+    // index for the table or view. If set, the resulting assertion(s) will fail if
+    // there is more than one row in the table or view with the same values for all of
     // the column(s) in the unique key(s).
     message UniqueKey {
       repeated string unique_key = 1;
@@ -217,7 +217,7 @@ message ActionConfig {
     // values for these column(s).
     repeated string non_null = 3;
 
-    // General condition(s) which should hold true for all rows in the dataset.
+    // General condition(s) which should hold true for all rows in the table or view.
     // If set, the resulting assertion will fail if any row violates any of
     // these condition(s).
     repeated string row_conditions = 4;
@@ -353,9 +353,9 @@ message ActionConfig {
     // be add as dedpendency to this action
     bool depend_on_dependency_assertions = 18;
 
-    // Assertions to be run on the dataset.
+    // Assertions to be run on the table.
     // If configured, relevant assertions will automatically be created and run
-    // as a dependency of this dataset.
+    // as a dependency of this table.
     TableAssertionsConfig assertions = 19;
 
     // If true, this indicates that the action only depends on data from
@@ -484,9 +484,9 @@ message ActionConfig {
     // a dependency.
     bool hermetic = 16;
 
-    // Assertions to be run on the dataset.
+    // Assertions to be run on the view.
     // If configured, relevant assertions will automatically be created and run
-    // as a dependency of this dataset.
+    // as a dependency of this view.
     TableAssertionsConfig assertions = 17;
 
     // Metadata for this view.
@@ -580,7 +580,7 @@ message ActionConfig {
     // Queries to run after `query`.
     repeated string post_operations = 9;
 
-    // If true, prevents the dataset from being rebuilt from scratch.
+    // If true, prevents the table from being rebuilt from scratch.
     bool protected = 10;
 
     // If set, unique key represents a set of names of columns that will act as
@@ -627,9 +627,9 @@ message ActionConfig {
     // be add as dedpendency to this action
     bool depend_on_dependency_assertions = 21;
 
-    // Assertions to be run on the dataset.
+    // Assertions to be run on the incremental table.
     // If configured, relevant assertions will automatically be created and run
-    // as a dependency of this dataset.
+    // as a dependency of this incremental table.
     TableAssertionsConfig assertions = 22;
 
     // If true, this indicates that the action only depends on data from
@@ -775,9 +775,9 @@ message ActionConfig {
     // actions.
     bool disabled = 7;
 
-    // Declares that this action creates a dataset which should be
-    // referenceable as a dependency target, for example by using the `ref`
-    // function.
+    // Declares that this action creates a table or other BigQuery output which
+    // should be referenceable as a dependency target, for example by using the
+    // `ref` function.
     bool has_output = 8;
 
     // Description of the operation.

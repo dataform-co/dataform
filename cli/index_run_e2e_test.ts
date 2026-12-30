@@ -356,7 +356,7 @@ SELECT 1 as id
 
   suite("unit tests", ({ beforeEach }) => {
     // Returns rows a, b. Tests below expect them in another order.
-    const LETTERS_DATASET = `
+    const LETTERS_TABLE = `
 config { type: "table" }
 SELECT letter FROM UNNEST(["a", "b"]) AS letter ORDER BY letter
 `;
@@ -382,7 +382,7 @@ select 1
         projectDir,
         "example_test.sqlx",
         `
-config { type: "test", dataset: "example" }
+config { type: "test", action: "example" }
 select 1
 `,
       );
@@ -411,7 +411,7 @@ select 1
         projectDir,
         "example_test.sqlx",
         `
-config { type: "test", dataset: "example" }
+config { type: "test", action: "example" }
 select 2
 `,
       );
@@ -436,12 +436,12 @@ select 2
     });
 
     test("ignoreRowOrder passes when only the row order differs", async () => {
-      writeDefinitionFile(projectDir, "letters.sqlx", LETTERS_DATASET);
+      writeDefinitionFile(projectDir, "letters.sqlx", LETTERS_TABLE);
       writeDefinitionFile(
         projectDir,
         "letters_test.sqlx",
         `
-config { type: "test", dataset: "letters", ignoreRowOrder: true }
+config { type: "test", action: "letters", ignoreRowOrder: true }
 SELECT letter FROM UNNEST(["b", "a"]) AS letter WITH OFFSET ORDER BY offset
 `,
       );
@@ -460,12 +460,12 @@ SELECT letter FROM UNNEST(["b", "a"]) AS letter WITH OFFSET ORDER BY offset
     });
 
     test("ignoreRowOrder lists missing and unexpected rows", async () => {
-      writeDefinitionFile(projectDir, "letters.sqlx", LETTERS_DATASET);
+      writeDefinitionFile(projectDir, "letters.sqlx", LETTERS_TABLE);
       writeDefinitionFile(
         projectDir,
         "letters_test.sqlx",
         `
-config { type: "test", dataset: "letters", ignoreRowOrder: true }
+config { type: "test", action: "letters", ignoreRowOrder: true }
 SELECT letter FROM UNNEST(["c", "a"]) AS letter WITH OFFSET ORDER BY offset
 `,
       );
@@ -811,7 +811,7 @@ SELECT 1 AS id
         ]);
 
         expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
-        expect(result.stdout).to.include("2 dataset(s):");
+        expect(result.stdout).to.include("2 table(s):");
         expect(result.stdout).to.match(
           new RegExp(
             `${uniqueDataset}\\.example_table.*\\[view\\] \\(type: table -> view, last modified: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} UTC\\)`,
@@ -846,7 +846,7 @@ SELECT 1 AS id
           projectDir,
           "passing_test.sqlx",
           `
-config { type: "test", dataset: "example_table" }
+config { type: "test", action: "example_table" }
 SELECT 1 AS id
 `,
         );
@@ -876,7 +876,7 @@ SELECT 1 AS id
           projectDir,
           "failing_test.sqlx",
           `
-config { type: "test", dataset: "example_table" }
+config { type: "test", action: "example_table" }
 SELECT 2 AS id
 `,
         );

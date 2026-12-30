@@ -117,7 +117,7 @@ integrationSuite("JiT support main", ({ afterEach }) => {
     expect(runResult.exitCode).equals(0);
     // When an action is disabled, it should print a "disabled" message.
     expect(runResult.stdout).to.include(
-      "Dataset creation disabled:  dataform.disabled_jit [table] [disabled]",
+      "Table creation disabled:  dataform.disabled_jit [table] [disabled]",
     );
   });
 

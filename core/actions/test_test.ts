@@ -36,7 +36,7 @@ actions:
       `
 config {
   type: "test",
-  dataset: "action",
+  action: "action",
   tags: ["tag1", "tag2"]
 }
 SELECT 1`,
@@ -127,7 +127,7 @@ SELECT a,b,c FROM \${ref("a_declaration")}
       `
 config {
   type: "test",
-  dataset: "action1"
+  action: "action1"
 }
 input "a_declaration" {
   SELECT 1 AS a, 2 AS b, 3 AS c, 4 AS d
@@ -150,7 +150,7 @@ SELECT a,b FROM \${ref("action1")}
       `
 config {
   type: "test",
-  dataset: "action2"
+  action: "action2"
 }
 input "action1" {
   SELECT 1 AS a, 2 AS b, 3 AS c
@@ -291,8 +291,8 @@ SELECT 2
       `
 config {
   type: "test",
-  dataset: {
-    schema: "schema1",
+  action: {
+    dataset: "schema1",
     name: "action",
   },
 }
@@ -303,8 +303,8 @@ SELECT 1`,
       `
 config {
   type: "test",
-  dataset: {
-    schema: "schema2",
+  action: {
+    dataset: "schema2",
     name: "action",
   },
 }
@@ -433,7 +433,7 @@ SELECT a,b,c FROM \${ref("a_declaration")}
       `
 config {
   type: "test",
-  dataset: "action1"
+  action: "action1"
 }
 input "a_declaration" {
   SELECT 1 AS a, 2 AS b, 3 AS c, 4 AS d
@@ -456,7 +456,7 @@ SELECT a,b FROM \${ref("action1")}
       `
 config {
   type: "test",
-  dataset: "action2"
+  action: "action2"
 }
 input "action1" {
   SELECT 1 AS a, 2 AS b, 3 AS c
@@ -472,7 +472,7 @@ SELECT 1 AS a, 2 AS b`,
     );
   });
 
-  suite("incremental datasets", () => {
+  suite("incremental actions", () => {
     test(`sqlx test uses the full-refresh query`, () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
       const workflowSettingsPath = path.join(projectDir, "workflow_settings.yaml");
@@ -513,7 +513,7 @@ post_operations {
         `
 config {
   type: "test",
-  dataset: "action"
+  action: "action"
 }
 input "source" {
   SELECT 1 AS id, TIMESTAMP("2026-01-01") AS ts
@@ -570,7 +570,7 @@ publish("action", { type: "incremental" }).query(
     )}\`,
 );
 test("action_test")
-  .dataset("action")
+  .action("action")
   .input("source", "SELECT 1 AS id")
   .expect("SELECT 1 AS id");
 `,
@@ -630,7 +630,7 @@ SELECT id FROM \${ref("source")}
       fs.writeFileSync(
         actionTestSqlxPath,
         `
-config { type: "test", dataset: "action" }
+config { type: "test", action: "action" }
 input "source" { SELECT 1 AS id }
 SELECT 1 AS id`,
       );
@@ -640,7 +640,7 @@ SELECT 1 AS id`,
       const errors = result.compile.compiledGraph.graphErrors.compilationErrors;
       expect(errors.length).equals(1);
       expect(errors[0].message).contains(
-        `Input for dataset "{"name":"other"}" has not been provided.`,
+        `Input for action "{"name":"other"}" has not been provided.`,
       );
     });
 
@@ -670,7 +670,7 @@ SELECT 1 AS id`,
       fs.writeFileSync(
         actionTestSqlxPath,
         `
-config { type: "test", dataset: "action" }
+config { type: "test", action: "action" }
 SELECT 1 AS id`,
       );
 
@@ -701,9 +701,9 @@ SELECT 1 AS id`,
     });
   });
 
-  suite("datasets without an ahead-of-time query", () => {
-    ["table", "view", "incremental"].forEach((datasetType) => {
-      test(`test on a JiT-compiled ${datasetType} fails to compile with a clear error`, () => {
+  suite("actions without an ahead-of-time query", () => {
+    ["table", "view", "incremental"].forEach((actionType) => {
+      test(`test on a JiT-compiled ${actionType} fails to compile with a clear error`, () => {
         const projectDir = tmpDirFixture.createNewTmpDir();
         const workflowSettingsPath = path.join(projectDir, "workflow_settings.yaml");
         const definitionsDir = path.join(projectDir, "definitions");
@@ -714,7 +714,7 @@ SELECT 1 AS id`,
         fs.mkdirSync(definitionsDir);
         fs.writeFileSync(
           actionSqlxPath,
-          `config { type: "${datasetType}", compilation_mode: "jit" }
+          `config { type: "${actionType}", compilation_mode: "jit" }
 js {
   const foo = "bar";
 }
@@ -723,7 +723,7 @@ SELECT 1 AS id`,
         fs.writeFileSync(
           actionTestSqlxPath,
           `
-config { type: "test", dataset: "action" }
+config { type: "test", action: "action" }
 SELECT 1 AS id`,
         );
 
@@ -731,21 +731,21 @@ SELECT 1 AS id`,
 
         const errors = result.compile.compiledGraph.graphErrors.compilationErrors;
         expect(errors.map((error) => error.message)).deep.equals([
-          `Dataset defaultProject.defaultDataset.action has no query to test. Datasets that use JiT compilation, or that define no query, can't be tested.`,
+          `Action defaultProject.defaultDataset.action has no query to test. Actions that use JiT compilation, or that define no query, can't be tested.`,
         ]);
       });
     });
-    ["table", "view", "incremental"].forEach((datasetType) => {
+    ["table", "view", "incremental"].forEach((actionType) => {
       [
-        { description: "no query", queryCall: "", datasetErrors: [] },
+        { description: "no query", queryCall: "", actionErrors: [] },
         {
           description: "a null query",
           queryCall: ".query(null)",
-          // Validating the dataset's compiled proto also rejects the null query.
-          datasetErrors: [`Unexpected empty value for "query".`],
+          // Validating the action's compiled proto also rejects the null query.
+          actionErrors: [`Unexpected empty value for "query".`],
         },
-      ].forEach(({ description, queryCall, datasetErrors }) => {
-        test(`test on a js ${datasetType} with ${description} fails to compile with a clear error`, () => {
+      ].forEach(({ description, queryCall, actionErrors }) => {
+        test(`test on a js ${actionType} with ${description} fails to compile with a clear error`, () => {
           const projectDir = tmpDirFixture.createNewTmpDir();
           const workflowSettingsPath = path.join(projectDir, "workflow_settings.yaml");
           const definitionsDir = path.join(projectDir, "definitions");
@@ -756,8 +756,8 @@ SELECT 1 AS id`,
           fs.writeFileSync(
             fileJsPath,
             `
-publish("action", { type: "${datasetType}" })${queryCall};
-test("action_test").dataset("action").expect("SELECT 1 AS id");
+publish("action", { type: "${actionType}" })${queryCall};
+test("action_test").action("action").expect("SELECT 1 AS id");
 `,
           );
 
@@ -765,8 +765,8 @@ test("action_test").dataset("action").expect("SELECT 1 AS id");
 
           const errors = result.compile.compiledGraph.graphErrors.compilationErrors;
           expect(errors.map((error) => error.message)).deep.equals([
-            ...datasetErrors,
-            `Dataset defaultProject.defaultDataset.action has no query to test. Datasets that use JiT compilation, or that define no query, can't be tested.`,
+            ...actionErrors,
+            `Action defaultProject.defaultDataset.action has no query to test. Actions that use JiT compilation, or that define no query, can't be tested.`,
           ]);
         });
       });
@@ -804,7 +804,7 @@ actions:
       `
 config {
   type: "test",
-  dataset: "action",
+  action: "action",
   tags: ["tag1", "tag2"]
 }
 SELECT 1`,
@@ -865,7 +865,11 @@ SELECT 1`,
     );
   });
 
-  const nonDatasetTarget = { database: "defaultProject", schema: "defaultDataset", name: "action" };
+  const nonTestableTarget = {
+    database: "defaultProject",
+    schema: "defaultDataset",
+    name: "action",
+  };
   [
     {
       actionType: "operations",
@@ -886,7 +890,7 @@ SELECT 1`,
       expectedCompiledAction: {},
     },
   ].forEach(({ actionType, actionSqlx, compiledGraphField, expectedCompiledAction }) => {
-    test(`test with includeTestsInCompiledGraph set on a non-dataset ${actionType} action fails to compile`, () => {
+    test(`test with includeTestsInCompiledGraph set on an untestable ${actionType} action fails to compile`, () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
       const workflowSettingsPath = path.join(projectDir, "workflow_settings.yaml");
       const definitionsDir = path.join(projectDir, "definitions");
@@ -907,7 +911,7 @@ includeTestsInCompiledGraph: true
       fs.writeFileSync(
         actionTestSqlxPath,
         `
-config { type: "test", dataset: "action" }
+config { type: "test", action: "action" }
 SELECT 1`,
       );
 
@@ -916,7 +920,7 @@ SELECT 1`,
 
       expect(compiledGraph.graphErrors.compilationErrors.map((error) => error.message)).deep.equals(
         [
-          `Dataset {"schema":"defaultDataset","name":"action","database":"defaultProject"} could not be found.`,
+          `Action {"schema":"defaultDataset","name":"action","database":"defaultProject"} could not be found.`,
           `Tests are only supported for tables, views and incremental tables. Action "defaultProject.defaultDataset.action" is not one of these.`,
         ],
       );
@@ -924,8 +928,8 @@ SELECT 1`,
       expect(asPlainObject(compiledGraph[compiledGraphField])).deep.equals(
         asPlainObject([
           {
-            target: nonDatasetTarget,
-            canonicalTarget: nonDatasetTarget,
+            target: nonTestableTarget,
+            canonicalTarget: nonTestableTarget,
             fileName: "definitions/action.sqlx",
             ...expectedCompiledAction,
           },
@@ -964,7 +968,7 @@ actions:
       `
 config {
   type: "test",
-  dataset: "action",
+  action: "action",
   jobLabels: {
     env: "prod",
     cost_center: "analytics"
@@ -978,7 +982,7 @@ SELECT 1`,
       `
 config {
   type: "test",
-  dataset: "action"
+  action: "action"
 }
 SELECT 1`,
     );
@@ -986,12 +990,12 @@ SELECT 1`,
       path.join(definitionsDir, "js_test.js"),
       `
 test("js_test")
-  .dataset("action")
+  .action("action")
   .jobLabels({ env: "staging" })
   .expect("SELECT 1");
 
 test("js_defaults_test")
-  .dataset("action")
+  .action("action")
   .expect("SELECT 1");
 `,
     );
@@ -1052,13 +1056,13 @@ test("js_defaults_test")
 config { type: "view" }
 SELECT 1 AS id`,
         "on_test.sqlx": `
-config { type: "test", dataset: "action", ignoreRowOrder: true }
+config { type: "test", action: "action", ignoreRowOrder: true }
 SELECT 1 AS id`,
         "off_test.sqlx": `
-config { type: "test", dataset: "action", ignoreRowOrder: false }
+config { type: "test", action: "action", ignoreRowOrder: false }
 SELECT 1 AS id`,
         "unset_test.sqlx": `
-config { type: "test", dataset: "action" }
+config { type: "test", action: "action" }
 SELECT 1 AS id`,
       });
 
@@ -1078,8 +1082,8 @@ SELECT 1 AS id`,
       const { errors, tests } = compileProject({
         "file.js": `
 publish("action", { type: "view" }).query("SELECT 1 AS id");
-test("on_test").dataset("action").ignoreRowOrder().expect("SELECT 1 AS id");
-test("off_test").dataset("action").ignoreRowOrder().ignoreRowOrder(false).expect("SELECT 1 AS id");`,
+test("on_test").action("action").ignoreRowOrder().expect("SELECT 1 AS id");
+test("off_test").action("action").ignoreRowOrder().ignoreRowOrder(false).expect("SELECT 1 AS id");`,
       });
 
       expect(errors).deep.equals([]);
@@ -1094,7 +1098,7 @@ test("off_test").dataset("action").ignoreRowOrder().ignoreRowOrder(false).expect
 config { type: "view" }
 SELECT 1 AS id`,
         "string_test.sqlx": `
-config { type: "test", dataset: "action", ignoreRowOrder: "true" }
+config { type: "test", action: "action", ignoreRowOrder: "true" }
 SELECT 1 AS id`,
       });
 
@@ -1110,11 +1114,11 @@ SELECT 1 AS id`,
 config { type: "view" }
 SELECT 1 AS id`,
         "sqlx_test.sqlx": `
-config { type: "test", dataset: "action", ignoreRowOrder: undefined }
+config { type: "test", action: "action", ignoreRowOrder: undefined }
 SELECT 1 AS id`,
         "file.js": `
 function forwardingTest(name, { ignoreRowOrder } = {}) {
-  return test(name).dataset("action").config({ ignoreRowOrder });
+  return test(name).action("action").config({ ignoreRowOrder });
 }
 forwardingTest("js_test").expect("SELECT 1 AS id");`,
       });
@@ -1131,10 +1135,10 @@ forwardingTest("js_test").expect("SELECT 1 AS id");`,
 config { type: "view" }
 SELECT 1 AS id`,
         "null_test.sqlx": `
-config { type: "test", dataset: "action", ignoreRowOrder: null }
+config { type: "test", action: "action", ignoreRowOrder: null }
 SELECT 1 AS id`,
         "number_test.sqlx": `
-config { type: "test", dataset: "action", ignoreRowOrder: 1 }
+config { type: "test", action: "action", ignoreRowOrder: 1 }
 SELECT 1 AS id`,
       });
 
@@ -1144,6 +1148,130 @@ SELECT 1 AS id`,
       ]);
       expect(tests.get("null_test").ignoreRowOrder).equals(false);
       expect(tests.get("number_test").ignoreRowOrder).equals(false);
+    });
+  });
+
+  suite("action config and legacy dataset alias", () => {
+    function compileProject(files: { [path: string]: string }) {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      const definitionsDir = path.join(projectDir, "definitions");
+      fs.writeFileSync(
+        path.join(projectDir, "workflow_settings.yaml"),
+        VALID_WORKFLOW_SETTINGS_YAML,
+      );
+      fs.mkdirSync(definitionsDir);
+      Object.entries(files).forEach(([filename, contents]) =>
+        fs.writeFileSync(path.join(definitionsDir, filename), contents),
+      );
+      const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+      return {
+        errors: result.compile.compiledGraph.graphErrors.compilationErrors,
+        tests: new Map(result.compile.compiledGraph.tests.map((t) => [t.name, t])),
+      };
+    }
+
+    test("legacy dataset config and .dataset() JS method remain valid aliases for action", () => {
+      const { errors, tests } = compileProject({
+        "action.sqlx": `
+config { type: "table", dataset: "analytics" }
+SELECT 1 AS id`,
+        "legacy_sqlx_test.sqlx": `
+config { type: "test", dataset: { dataset: "analytics", name: "action" } }
+SELECT 1 AS id`,
+        "modern_sqlx_test.sqlx": `
+config { type: "test", action: { dataset: "analytics", name: "action" } }
+SELECT 1 AS id`,
+        "js_tests.js": `
+const sharedConfig = { dataset: { dataset: "analytics", name: "action" } };
+test("legacy_js_method_test").dataset({ dataset: "analytics", name: "action" }).expect("SELECT 1 AS id");
+test("legacy_js_config_test_1").config(sharedConfig).expect("SELECT 1 AS id");
+test("legacy_js_config_test_2").config(sharedConfig).expect("SELECT 1 AS id");
+if (sharedConfig.dataset === undefined || "action" in sharedConfig) {
+  throw new Error("config() mutated caller-owned object");
+}`,
+      });
+
+      expect(errors).deep.equals([]);
+      const modern = asPlainObject(tests.get("modern_sqlx_test"));
+      const legacy = asPlainObject(tests.get("legacy_sqlx_test"));
+      expect(legacy.testQuery).equals(modern.testQuery);
+      expect(legacy.expectedOutputQuery).equals(modern.expectedOutputQuery);
+      expect(legacy.target).deep.equals({
+        database: "defaultProject",
+        schema: "analytics",
+        name: "legacy_sqlx_test",
+      });
+      for (const name of [
+        "legacy_js_method_test",
+        "legacy_js_config_test_1",
+        "legacy_js_config_test_2",
+      ]) {
+        expect(tests.get(name).testQuery).equals("\n\nSELECT 1 AS id");
+        expect(asPlainObject(tests.get(name).target)).deep.equals({
+          database: "defaultProject",
+          schema: "analytics",
+          name,
+        });
+      }
+    });
+
+    test("specifying both action and dataset in the same config reports a compile error and uses action", () => {
+      const { errors, tests } = compileProject({
+        "a.sqlx": `config { type: "table" }\nSELECT 1 AS id`,
+        "b.sqlx": `config { type: "table" }\nSELECT 2 AS id`,
+        "both_values_test.sqlx": `
+config { type: "test", action: "a", dataset: "b" }
+SELECT 1 AS id`,
+        "empty_legacy_test.sqlx": `
+config { type: "test", action: "a", dataset: "" }
+SELECT 1 AS id`,
+      });
+
+      expect(errors.map((e) => ({ fileName: e.fileName, message: e.message }))).deep.equals([
+        {
+          fileName: "definitions/both_values_test.sqlx",
+          message:
+            "'dataset' is a legacy alias for 'action'; cannot specify both at the same time. It's recommended to use 'action'.",
+        },
+        {
+          fileName: "definitions/empty_legacy_test.sqlx",
+          message:
+            "'dataset' is a legacy alias for 'action'; cannot specify both at the same time. It's recommended to use 'action'.",
+        },
+      ]);
+      expect(tests.get("both_values_test").testQuery).equals("\nSELECT 1 AS id");
+      expect(tests.get("empty_legacy_test").testQuery).equals("\nSELECT 1 AS id");
+    });
+
+    test("treats undefined action or dataset as unset when forwarding configs", () => {
+      const { errors, tests } = compileProject({
+        "a.sqlx": `config { type: "table" }\nSELECT 1 AS id`,
+        "action_with_undef_dataset.sqlx": `
+config { type: "test", action: "a", dataset: undefined }
+SELECT 1 AS id`,
+        "dataset_with_undef_action.sqlx": `
+config { type: "test", action: undefined, dataset: "a" }
+SELECT 1 AS id`,
+      });
+
+      expect(errors).deep.equals([]);
+      expect(tests.get("action_with_undef_dataset").testQuery).equals("\nSELECT 1 AS id");
+      expect(tests.get("dataset_with_undef_action").testQuery).equals("\nSELECT 1 AS id");
+    });
+
+    test("reports compile error when neither action nor dataset is specified", () => {
+      const { errors } = compileProject({
+        "missing_action_test.sqlx": `
+config { type: "test" }
+SELECT 1 AS id`,
+      });
+
+      expect(errors.map((e) => ({ fileName: e.fileName, message: e.message }))).deep.equals([
+        {
+          fileName: "definitions/missing_action_test.sqlx",
+          message: "Tests must operate upon a specified action.",
+        },
+      ]);
     });
   });
 });

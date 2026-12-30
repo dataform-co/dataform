@@ -1717,7 +1717,7 @@ publish("name", {
       file: "definitions/file.sqlx",
       extraFiles: { "definitions/base.sqlx": 'config { type: "table" }\nSELECT 1' },
       content:
-        'config { type: "test", dataset: "base", jobLabels: { "goog-reserved": "v" } }\nSELECT 1',
+        'config { type: "test", action: "base", jobLabels: { "goog-reserved": "v" } }\nSELECT 1',
     },
     {
       name: "dataPreparation",

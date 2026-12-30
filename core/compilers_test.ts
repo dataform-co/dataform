@@ -237,7 +237,7 @@ SELECT 2`;
         }
       });
 
-      test("throws error when pre_operations or post_operations are used on non-dataset jit sqlx", () => {
+      test("throws error when pre_operations or post_operations are used on jit sqlx without BigQuery output", () => {
         for (const actionType of ["operations", "assertion"]) {
           const preCode = `config { type: "${actionType}", compilation_mode: "jit" }
 SELECT 1
@@ -245,7 +245,7 @@ pre_operations {
   SELECT 0
 }`;
           expect(() => compile(preCode, `definitions/${actionType}.sqlx`)).to.throw(
-            "Actions may only include pre_operations if they create a dataset.",
+            "Actions may only include pre_operations if they have BigQuery output.",
           );
 
           const postCode = `config { type: "${actionType}", compilation_mode: "jit" }
@@ -254,7 +254,7 @@ post_operations {
   SELECT 2
 }`;
           expect(() => compile(postCode, `definitions/${actionType}.sqlx`)).to.throw(
-            "Actions may only include post_operations if they create a dataset.",
+            "Actions may only include post_operations if they have BigQuery output.",
           );
         }
       });

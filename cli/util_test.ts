@@ -3,8 +3,8 @@ import Long from "long";
 
 import {
   formatBytesInHumanReadableFormat,
-  formatDatasetWarehouseState,
   formatExecutionSuffix,
+  formatTableWarehouseState,
   validateIcebergConfigBucketName,
   validateIcebergConfigTableFolderRoot,
   validateIcebergConfigTableFolderSubpath,
@@ -213,30 +213,30 @@ suite("Lakehouse Config Validation", () => {
   });
 });
 
-suite("formatDatasetWarehouseState", () => {
+suite("formatTableWarehouseState", () => {
   const timestampMillis = Long.fromNumber(Date.UTC(2026, 10, 4, 14, 8, 23));
 
   test("returns does not exist when metadata is missing", () => {
-    expect(formatDatasetWarehouseState("table", undefined)).equals("(does not exist)");
+    expect(formatTableWarehouseState("table", undefined)).equals("(does not exist)");
   });
 
   test("formats last modified date when types match", () => {
     expect(
-      formatDatasetWarehouseState("table", {
+      formatTableWarehouseState("table", {
         type: dataform.TableMetadata.Type.TABLE,
         lastUpdatedMillis: timestampMillis,
       }),
     ).equals("(last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("incremental", {
+      formatTableWarehouseState("incremental", {
         type: dataform.TableMetadata.Type.TABLE,
         lastUpdatedMillis: timestampMillis,
       }),
     ).equals("(last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("view", {
+      formatTableWarehouseState("view", {
         type: dataform.TableMetadata.Type.VIEW,
         lastUpdatedMillis: timestampMillis,
       }),
@@ -245,21 +245,21 @@ suite("formatDatasetWarehouseState", () => {
 
   test("includes old and new types when warehouse type differs from action type", () => {
     expect(
-      formatDatasetWarehouseState("view", {
+      formatTableWarehouseState("view", {
         type: dataform.TableMetadata.Type.TABLE,
         lastUpdatedMillis: timestampMillis,
       }),
     ).equals("(type: table -> view, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("table", {
+      formatTableWarehouseState("table", {
         type: dataform.TableMetadata.Type.VIEW,
         lastUpdatedMillis: timestampMillis,
       }),
     ).equals("(type: view -> table, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("incremental", {
+      formatTableWarehouseState("incremental", {
         type: dataform.TableMetadata.Type.VIEW,
         lastUpdatedMillis: timestampMillis,
       }),
@@ -268,7 +268,7 @@ suite("formatDatasetWarehouseState", () => {
 
   test("handles materialized views and non-replaceable BigQuery object types", () => {
     expect(
-      formatDatasetWarehouseState(
+      formatTableWarehouseState(
         "view",
         {
           type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
@@ -279,7 +279,7 @@ suite("formatDatasetWarehouseState", () => {
     ).equals("(last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState(
+      formatTableWarehouseState(
         "view",
         {
           type: dataform.TableMetadata.Type.VIEW,
@@ -290,28 +290,28 @@ suite("formatDatasetWarehouseState", () => {
     ).equals("(type: view -> materialized view, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("table", {
+      formatTableWarehouseState("table", {
         type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
         lastUpdatedMillis: timestampMillis,
       }),
     ).equals("(type: materialized view -> table, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("table", {
+      formatTableWarehouseState("table", {
         type: dataform.TableMetadata.Type.EXTERNAL,
         lastUpdatedMillis: timestampMillis,
       }),
     ).equals("(type: external table, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("view", {
+      formatTableWarehouseState("view", {
         type: dataform.TableMetadata.Type.SNAPSHOT,
         lastUpdatedMillis: timestampMillis,
       }),
     ).equals("(type: table snapshot, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("table", {
+      formatTableWarehouseState("table", {
         type: dataform.TableMetadata.Type.UNKNOWN,
         bigquery: { rawType: "FUTURE_TYPE" },
         lastUpdatedMillis: timestampMillis,
@@ -319,7 +319,7 @@ suite("formatDatasetWarehouseState", () => {
     ).equals("(type: future_type, not replaceable, last modified: 2026-11-04 14:08:23 UTC)");
 
     expect(
-      formatDatasetWarehouseState("table", {
+      formatTableWarehouseState("table", {
         type: dataform.TableMetadata.Type.UNKNOWN,
         lastUpdatedMillis: timestampMillis,
       }),
