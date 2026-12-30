@@ -517,6 +517,20 @@ message ActionConfig {
     // it, and `resolve()` is not restricted. Useful for data that is meant to
     // be consumed only outside of Dataform.
     bool terminal = 24;
+
+    // Optional. Applicable only to materialized view. If true, allows a
+    // non-incremental definition, so the materialized view supports most SQL
+    // queries (such as `OUTER JOIN`, `UNION`, and `HAVING`) and is refreshed in
+    // its entirety. This must be accompanied by `max_staleness`. See
+    // https://cloud.google.com/bigquery/docs/materialized-views-create#non-incremental.
+    bool allow_non_incremental_definition = 25;
+
+    // Optional. Applicable only to materialized view. The maximum staleness
+    // interval within which BigQuery may return data directly from the
+    // materialized view without reading the base tables, as a BigQuery
+    // `INTERVAL` expression such as `INTERVAL 4 HOUR`. See
+    // https://cloud.google.com/bigquery/docs/materialized-views-create#max_staleness.
+    string max_staleness = 26;
   }
 
   enum OnSchemaChange {

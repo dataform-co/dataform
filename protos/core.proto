@@ -143,6 +143,13 @@ message BigQueryOptions {
   string storage_uri = 11;
   repeated string incremental_predicates = 12;
   bool preserve_governance_controls = 13;
+  // Materialized view only. Allows a non-incremental definition for a
+  // materialized view. See ViewConfig.allow_non_incremental_definition.
+  bool allow_non_incremental_definition = 14;
+  // Materialized view only. The maximum staleness interval for a materialized
+  // view, as a BigQuery `INTERVAL` expression such as `INTERVAL 4 HOUR`. See
+  // ViewConfig.max_staleness.
+  string max_staleness = 15;
 }
 
 message GraphErrors {

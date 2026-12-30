@@ -637,6 +637,14 @@ DROP TABLE IF EXISTS ${emptyTempTableName};
     if (table.bigquery && table.bigquery.partitionBy && table.bigquery.requirePartitionFilter) {
       options.push(`require_partition_filter=${table.bigquery.requirePartitionFilter}`);
     }
+    if (table.bigquery && table.bigquery.allowNonIncrementalDefinition) {
+      options.push(
+        `allow_non_incremental_definition=${table.bigquery.allowNonIncrementalDefinition}`,
+      );
+    }
+    if (table.bigquery && table.bigquery.maxStaleness) {
+      options.push(`max_staleness=${table.bigquery.maxStaleness}`);
+    }
     if (table.bigquery && table.bigquery.additionalOptions) {
       for (const [optionName, optionValue] of Object.entries(table.bigquery.additionalOptions)) {
         options.push(`${optionName}=${optionValue}`);

@@ -77,6 +77,8 @@ actions:
     bigquery: {
     partitionBy: "partitionBy",
     clusterBy: ["clusterBy"],
+    allowNonIncrementalDefinition: true,
+    maxStaleness: "INTERVAL 4 HOUR",
     labels: {"key": "val"},
     additionalOptions: {
         option1Key: "option1",
@@ -143,6 +145,8 @@ SELECT 1`,
             bigquery: {
               clusterBy: ["clusterBy"],
               partitionBy: "partitionBy",
+              allowNonIncrementalDefinition: true,
+              maxStaleness: "INTERVAL 4 HOUR",
               additionalOptions: {
                 option1Key: "option1",
                 option2Key: "option2",
@@ -250,6 +254,8 @@ actions:
     partitionBy: partitionBy
     clusterBy:
     - clusterBy
+    allowNonIncrementalDefinition: true
+    maxStaleness: INTERVAL 4 HOUR
     description: description
     labels:
       key: val
@@ -286,6 +292,8 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
         bigquery: {
           clusterBy: ["clusterBy"],
           partitionBy: "partitionBy",
+          allowNonIncrementalDefinition: true,
+          maxStaleness: "INTERVAL 4 HOUR",
           additionalOptions: {
             option1Key: "option1",
             option2Key: "option2",

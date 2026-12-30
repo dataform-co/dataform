@@ -36,6 +36,8 @@ import { dataform } from "df/protos/ts";
 export interface ILegacyViewBigqueryConfig {
   partitionBy?: string;
   clusterBy?: string[];
+  allowNonIncrementalDefinition?: boolean;
+  maxStaleness?: string;
   labels: { [key: string]: string };
   additionalOptions: { [key: string]: string };
 }
@@ -224,11 +226,15 @@ export class View extends ActionBuilder<dataform.Table> {
       Object.keys(config.labels).length ||
       Object.keys(config.additionalOptions).length ||
       config.partitionBy.length > 0 ||
-      config.clusterBy.length > 0
+      config.clusterBy.length > 0 ||
+      config.allowNonIncrementalDefinition ||
+      config.maxStaleness.length > 0
     ) {
       this.bigquery({
         partitionBy: config.partitionBy,
         clusterBy: config.clusterBy,
+        allowNonIncrementalDefinition: config.allowNonIncrementalDefinition,
+        maxStaleness: config.maxStaleness,
         labels: config.labels,
         additionalOptions: config.additionalOptions,
       });
@@ -649,6 +655,8 @@ export class View extends ActionBuilder<dataform.Table> {
           "additionalOptions",
           "partitionBy",
           "clusterBy",
+          "allowNonIncrementalDefinition",
+          "maxStaleness",
         ]),
         "BigQuery view config",
       );
@@ -670,6 +678,15 @@ export class View extends ActionBuilder<dataform.Table> {
         unverifiedConfig.clusterBy = unverifiedConfig.bigquery.clusterBy;
         delete unverifiedConfig.bigquery.clusterBy;
       }
+      if (unverifiedConfig.bigquery.allowNonIncrementalDefinition !== undefined) {
+        unverifiedConfig.allowNonIncrementalDefinition =
+          unverifiedConfig.bigquery.allowNonIncrementalDefinition;
+        delete unverifiedConfig.bigquery.allowNonIncrementalDefinition;
+      }
+      if (unverifiedConfig.bigquery.maxStaleness !== undefined) {
+        unverifiedConfig.maxStaleness = unverifiedConfig.bigquery.maxStaleness;
+        delete unverifiedConfig.bigquery.maxStaleness;
+      }
       if (Object.keys(unverifiedConfig.bigquery).length === 0) {
         delete unverifiedConfig.bigquery;
       }
@@ -689,6 +706,66 @@ export class View extends ActionBuilder<dataform.Table> {
     if (!config.materialized && (config.partitionBy.length > 0 || config.clusterBy.length > 0)) {
       this.session.compileError(
         `partitionBy/clusterBy can be applied only to materialized views`,
+        config.filename,
+        dataform.Target.create({
+          database: config.project,
+          schema: config.dataset,
+          name: config.name,
+        }),
+      );
+    }
+
+    const additionalAllowNonIncrementalDefinition =
+      config.additionalOptions?.allow_non_incremental_definition;
+    const additionalMaxStaleness = config.additionalOptions?.max_staleness;
+    const hasAllowNonIncrementalDefinition =
+      config.allowNonIncrementalDefinition || additionalAllowNonIncrementalDefinition !== undefined;
+    const hasMaxStaleness = config.maxStaleness.length > 0 || additionalMaxStaleness !== undefined;
+
+    if (!config.materialized && (hasAllowNonIncrementalDefinition || hasMaxStaleness)) {
+      this.session.compileError(
+        `allowNonIncrementalDefinition/maxStaleness can be applied only to materialized views`,
+        config.filename,
+        dataform.Target.create({
+          database: config.project,
+          schema: config.dataset,
+          name: config.name,
+        }),
+      );
+    }
+
+    if (
+      config.allowNonIncrementalDefinition &&
+      additionalAllowNonIncrementalDefinition !== undefined
+    ) {
+      this.session.compileError(
+        `allowNonIncrementalDefinition has been declared twice`,
+        config.filename,
+        dataform.Target.create({
+          database: config.project,
+          schema: config.dataset,
+          name: config.name,
+        }),
+      );
+    }
+
+    if (config.maxStaleness.length > 0 && additionalMaxStaleness !== undefined) {
+      this.session.compileError(
+        `maxStaleness has been declared twice`,
+        config.filename,
+        dataform.Target.create({
+          database: config.project,
+          schema: config.dataset,
+          name: config.name,
+        }),
+      );
+    }
+
+    const effectiveAllowNonIncrementalDefinition =
+      config.allowNonIncrementalDefinition || additionalAllowNonIncrementalDefinition === "true";
+    if (config.materialized && effectiveAllowNonIncrementalDefinition && !hasMaxStaleness) {
+      this.session.compileError(
+        `allowNonIncrementalDefinition requires maxStaleness to be set`,
         config.filename,
         dataform.Target.create({
           database: config.project,

@@ -217,6 +217,61 @@ suite("@dataform/api/sql", () => {
     );
   });
 
+  test("bigquery_materialized_view_options", () => {
+    const testGraph: dataform.ICompiledGraph = dataform.CompiledGraph.create({
+      projectConfig: { warehouse: "bigquery", defaultDatabase: "deeb", defaultLocation: "US" },
+      tables: [
+        {
+          target: {
+            schema: "schema",
+            name: "materialized_options",
+          },
+          type: "view",
+          query: "select 1 as test",
+          materialized: true,
+          bigquery: {
+            allowNonIncrementalDefinition: true,
+            maxStaleness: "INTERVAL 4 HOUR",
+          },
+        },
+        plainTableDef({ type: "view" }),
+      ],
+    });
+    const expectedExecutionActions: dataform.IExecutionAction[] = [
+      {
+        type: "table",
+        tableType: "view",
+        materialized: true,
+        target: {
+          schema: "schema",
+          name: "materialized_options",
+        },
+        tasks: [
+          {
+            type: "statement",
+            statement:
+              "create or replace materialized view `deeb.schema.materialized_options` OPTIONS(allow_non_incremental_definition=true,max_staleness=INTERVAL 4 HOUR)as select 1 as test",
+          },
+        ],
+        dependencyTargets: [],
+        hermeticity: dataform.ActionHermeticity.HERMETIC,
+      },
+      plainTableAction({
+        tableType: "view",
+        tasks: [
+          {
+            type: "statement",
+            statement: "create or replace view `deeb.schema.plain` as select 1 as test",
+          },
+        ],
+      }),
+    ];
+    const executionGraph = new Builder(testGraph, {}, dataform.WarehouseState.create({})).build();
+    expect(asPlainObject(executionGraph.actions)).deep.equals(
+      asPlainObject(expectedExecutionActions),
+    );
+  });
+
   test("bigquery_partitionby", () => {
     const testGraph: dataform.ICompiledGraph = dataform.CompiledGraph.create({
       projectConfig: { warehouse: "bigquery", defaultDatabase: "deeb", defaultLocation: "US" },
