@@ -581,3 +581,67 @@ suite("Runner with 4-part Lakehouse targets", () => {
     expect(result.actions[0].tasks[0].errorMessage).to.include("Nothing was deleted.");
   });
 });
+
+suite("Runner with unselected actions between selected ones", () => {
+  const target = (name: string): dataform.ITarget => ({ schema: "schema", name });
+  const action = (name: string, ...dependencies: string[]) => ({
+    target: target(name),
+    dependencyTargets: dependencies.map(target),
+    queries: [name],
+  });
+
+  const runAAndC = async (executeA: () => Promise<void>) => {
+    const events: string[] = [];
+    const mockedDbAdapter = mock(BigQueryDbAdapter);
+    when(mockedDbAdapter.schemas(anything())).thenResolve(["schema"]);
+    when(mockedDbAdapter.execute(anyString(), anything())).thenCall(async (statement: string) => {
+      events.push(`start ${statement}`);
+      await (statement === "a" ? executeA() : undefined);
+      events.push(`end ${statement}`);
+      return { rows: [], metadata: {} };
+    });
+    const dbadapter = instance(mockedDbAdapter);
+    const compiledGraph = dataform.CompiledGraph.create({
+      projectConfig: { warehouse: "bigquery" },
+      operations: [action("a"), action("b", "a"), action("c", "b")],
+    });
+    const graph = await build(compiledGraph, { actions: ["a", "c"] }, dbadapter);
+    const result = await new Runner(dbadapter, graph).execute().result();
+    return { events, statuses: result.actions.map(({ status }) => status) };
+  };
+
+  test("runs an action after the selected action it transitively depends on", async () => {
+    const { events } = await runAAndC(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(events).deep.equals(["start a", "end a", "start c", "end c"]);
+  });
+
+  test("skips an action when the selected action it transitively depends on fails", async () => {
+    const { events, statuses } = await runAAndC(() => Promise.reject(new Error("failed")));
+    expect(events).deep.equals(["start a"]);
+    const { FAILED, SKIPPED } = dataform.ActionResult.ExecutionStatus;
+    expect(statuses).deep.equals([FAILED, SKIPPED]);
+  });
+
+  test("build() sets the closest selected actions as indirect dependencies", async () => {
+    const compiledGraph = dataform.CompiledGraph.create({
+      projectConfig: { warehouse: "bigquery" },
+      operations: [
+        action("root"),
+        action("a", "root"),
+        action("left", "a"),
+        action("right", "a", "notebook"),
+        action("c", "left", "right"),
+      ],
+      notebooks: [action("notebook", "preparation")],
+      dataPreparations: [action("preparation", "d")],
+      assertions: [{ target: target("d"), query: "d" }],
+    });
+    const runConfig = { actions: ["root", "a", "c", "d"] };
+    const { actions } = await build(compiledGraph, runConfig, instance(mock(BigQueryDbAdapter)));
+
+    const [, a, c] = actions;
+    expect(a.indirectDependencyTargets).deep.equals([]);
+    expect(c.dependencyTargets).deep.equals([target("left"), target("right")]);
+    expect(c.indirectDependencyTargets).to.have.deep.members([target("a"), target("d")]);
+  });
+});

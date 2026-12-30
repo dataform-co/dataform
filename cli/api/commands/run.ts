@@ -514,10 +514,14 @@ export class Runner {
     const skippableActions = [];
     const stillPendingActions = [];
     for (const pendingAction of this.pendingActions) {
+      const dependencies = [
+        ...pendingAction.dependencyTargets,
+        ...(pendingAction.indirectDependencyTargets || []),
+      ];
       if (
         // An action is executable if all dependencies either: do not exist in the graph, or
         // have executed successfully.
-        pendingAction.dependencyTargets.every(
+        dependencies.every(
           (dependency) =>
             !this.allActionTargets.has(targetIdentityKey(dependency)) ||
             this.successfullyExecutedActionTargets.has(targetIdentityKey(dependency)),
@@ -527,7 +531,7 @@ export class Runner {
       } else if (
         // An action is skippable if it is not executable and all dependencies either: do not
         // exist in the graph, or have completed execution.
-        pendingAction.dependencyTargets.every(
+        dependencies.every(
           (dependency) =>
             !this.allActionTargets.has(targetIdentityKey(dependency)) ||
             this.executedActionTargets.has(targetIdentityKey(dependency)),

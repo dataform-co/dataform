@@ -30,6 +30,48 @@ function collectTargetAliases(
   return aliasesByTarget;
 }
 
+/**
+ * Sets `indirectDependencyTargets` on each action: the closest actions in the run that it depends
+ * on through actions that are not in the run (not selected, or never run by the CLI).
+ */
+function setIndirectDependencyTargets(
+  actions: dataform.IExecutionAction[],
+  compiledGraph: dataform.ICompiledGraph,
+) {
+  const compiledActions: dataform.IOperation[] = [].concat(
+    compiledGraph.tables || [],
+    compiledGraph.operations || [],
+    compiledGraph.assertions || [],
+    compiledGraph.notebooks || [],
+    compiledGraph.dataPreparations || [],
+    compiledGraph.propertyGraphs || [],
+  );
+  const compiledActionsByKey = new Map(
+    compiledActions.map((action) => [targetIdentityKey(action.target), action]),
+  );
+  const keysInRun = new Set(actions.map((action) => targetIdentityKey(action.target)));
+
+  for (const action of actions) {
+    action.indirectDependencyTargets = [];
+    const visitedKeys = new Set((action.dependencyTargets || []).map(targetIdentityKey));
+    const keysToExpand = [...visitedKeys].filter((key) => !keysInRun.has(key));
+    while (keysToExpand.length > 0) {
+      const dependencies = compiledActionsByKey.get(keysToExpand.pop())?.dependencyTargets || [];
+      for (const dependency of dependencies) {
+        const key = targetIdentityKey(dependency);
+        if (!visitedKeys.has(key)) {
+          visitedKeys.add(key);
+          if (keysInRun.has(key)) {
+            action.indirectDependencyTargets.push(dependency);
+          } else {
+            keysToExpand.push(key);
+          }
+        }
+      }
+    }
+  }
+}
+
 export async function build(
   compiledGraph: dataform.ICompiledGraph,
   runConfig: dataform.IRunConfig,
@@ -44,7 +86,7 @@ export async function build(
     prunedGraph.tables.map((table) => targetStringifier.stringify(table.target)),
   );
 
-  return new Builder(
+  const executionGraph = new Builder(
     prunedGraph,
     runConfig,
     await state(
@@ -53,6 +95,8 @@ export async function build(
     ),
     aliasesByTarget,
   ).build();
+  setIndirectDependencyTargets(executionGraph.actions, compiledGraph);
+  return executionGraph;
 }
 
 export class Builder {
