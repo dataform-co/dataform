@@ -132,7 +132,7 @@ class BlockingChecksTest(unittest.TestCase):
                          (["Cloud Build", "Windows", "a"], ["Linux", "b"]))
 
     def test_latest_run_of_each_check_counts(self):
-        # e.g. "Needs /gcbrun" first, then the build after /gcbrun.
+        # e.g. a check that wasn't started at first, then its build.
         runs = [check("Cloud Build", "action_required", id=1), check("Cloud Build", id=2)]
         self.assertEqual(tool.blocking_checks(runs, []), ([], []))
 

@@ -16,8 +16,8 @@ name: Update queued PRs
 # secrets) and checkout always checks out the default branch so PR code is never
 # executed. Dependency bot PRs (dependabot/*, deps/security-updates,
 # deps/toolchain-updates) are skipped so scripts/bot_pr_auto_merge does not
-# dismiss their approvals; fork PRs are skipped because they require manual
-# /gcbrun.
+# dismiss their approvals; fork PRs are skipped because a push doesn't start
+# their Cloud Build tests (scripts/run_fork_pr_tests starts them after a review).
 
 on: # zizmor: ignore[dangerous-triggers] -- default branch checkout only; never checks out PR code.
   push:

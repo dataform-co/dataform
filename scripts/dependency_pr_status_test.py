@@ -82,7 +82,7 @@ class ClassifyTest(unittest.TestCase):
         runs = [run("test (cb)", "failure", app=self.CB), run(self.PUBLIC, "failure")]
         self.assertEqual(status.classify(runs, 1), "failure")
 
-    def test_waiting_for_gcbrun_is_pending(self):
+    def test_action_required_is_pending(self):
         runs = [run("test (cb)", "action_required", app=self.CB), run(self.PUBLIC, "success")]
         self.assertEqual(status.classify(runs, 1), "pending")
 

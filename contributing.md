@@ -244,7 +244,7 @@ Dependency updates are proposed automatically (see `.github/dependabot.yml`):
 
 `pnpm-workspace.yaml` limits pnpm to the root project. Dependabot runs `pnpm update -r`, which would otherwise also try to read the `package.json` files of the test fixtures under `tests/`.
 
-To merge one of these PRs, check the changes and the release notes, approve it, and comment `/gcbrun` to start the required Cloud Build checks (PRs from bots don't start them automatically). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the checks have already finished when you approve, the workflow merges the PR right away, but only if no check failed: a `neutral` result passes (the `CodeQL` check is sometimes `neutral` with "configurations not found" on Dependabot PRs, which means the analyses didn't run on that commit, not that anything was found), while a failed check that isn't required leaves the PR unmerged with a warning in the workflow run. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
+To merge one of these PRs, check the changes and the release notes, and approve it. The required Cloud Build checks start on their own on every push to the PR's branch (see [Cloud Build tests on pull requests](#cloud-build-tests-on-pull-requests)). The Dependency PR auto-merge workflow then enables auto-merge, and GitHub merges the PR once the checks pass. If the checks have already finished when you approve, the workflow merges the PR right away, but only if no check failed: a `neutral` result passes (the `CodeQL` check is sometimes `neutral` with "configurations not found" on Dependabot PRs, which means the analyses didn't run on that commit, not that anything was found), while a failed check that isn't required leaves the PR unmerged with a warning in the workflow run. If the bot pushes new versions after your approval, the workflow dismisses the approval and disables auto-merge, so approve again after checking the new changes (approvals on other PRs aren't affected). If a new version breaks something, fix it in the PR, or exclude the version with an `ignore` entry in `.github/dependabot.yml` and open an issue.
 
 To bring a Dependabot PR (`dependabot/*` branches) up to date with `main`, comment `@dependabot rebase` instead of clicking **Update branch**. "Update branch" adds a merge commit made by you, and Dependabot then treats the branch as edited by someone else: it stops rebasing the PR and moving it to newer versions. If that already happened, comment `@dependabot recreate` (it drops any commits that were added to the branch). Dependabot confirms a command with a thumbs-up reaction on the comment within a few seconds. Sometimes it doesn't pick a command up (there's no reaction): try again later, or wait for its nightly run, which also rebases its PRs. The Dependency PR auto-merge workflow keeps a note about this at the top of each Dependabot PR (`scripts/dependabot_pr_note`). The PRs from `deps/security-updates` and `deps/toolchain-updates` are opened by our own workflows, so "Update branch" is fine there.
 
@@ -355,6 +355,17 @@ and `cmd.exe`, with `@dataform/core` installed from the locally built tarball.
    1. The automated integration tests must pass.
 
    1. Once a pull request is accepted and all automated integration tests are passing, we will merge it for you.
+
+### Cloud Build tests on pull requests
+
+The integration tests and the canary test run in Cloud Build and report the required checks `test-push-trigger` and `canary-test-push-trigger` on the PR.
+
+- **PRs from a branch of this repo** (including the dependency bot PRs): the tests start on every push. Nothing else is needed.
+- **PRs from forks:** the tests run code with access to the test project, so a maintainer (a user with write access) has to look at the changes first. The tests start within a few minutes, in one of two ways (`scripts/run_fork_pr_tests`, run every few minutes from `cloudbuild-fork-pr-tests.yaml`):
+  - **Approval:** when a maintainer approves the PR at its head commit and no maintainer has requested changes. A push that changes the PR's diff needs a new approval; a push that doesn't (e.g. **Update branch**) keeps it, and the tests start again on the new commit.
+  - **`/test <sha>` comment:** to see the results before approving, a maintainer comments `/test` followed by the full SHA of the commit they looked at, on a line with nothing else. Copy the SHA from the PR's **Commits** tab (the copy button next to the commit). The tests only run while that commit is the PR's head; if the PR has moved on, the bot replies and asks for a new comment.
+
+To run a check again on the same commit (e.g. after a flaky failure), use **Re-run** on the check.
 
 ### Auto-Merge Queue for Maintainers
 

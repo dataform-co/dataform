@@ -20,7 +20,8 @@ auto-merge was enabled):
     the next PR, because the front PR just received a new commit;
   - dependency bot PRs (dependabot/* and BOT_BRANCHES) are skipped because
     scripts/bot_pr_auto_merge dismisses approvals whenever a new commit is
-    pushed to them; fork PRs are skipped because they require manual /gcbrun.
+    pushed to them; fork PRs are skipped because a push doesn't start their
+    Cloud Build tests (scripts/run_fork_pr_tests starts them after a review).
 
 Environment:
   GITHUB_TOKEN  Token with contents and pull requests write access (required

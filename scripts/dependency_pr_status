@@ -109,7 +109,7 @@ def classify(runs, waiting_days):
     """Returns "pending", "green", "waiting", "stale", "failure" or "unknown"
     (no public build to compare with)."""
     cloud_build = [r for r in runs if r["app"]["slug"] == CLOUD_BUILD_APP
-                   and r.get("conclusion") != "action_required"]  # Needs /gcbrun.
+                   and r.get("conclusion") != "action_required"]  # Not started yet.
     others = [r for r in runs if r["app"]["slug"] != CLOUD_BUILD_APP]
     if not cloud_build or any(r["status"] != "completed" for r in cloud_build):
         return "pending"
