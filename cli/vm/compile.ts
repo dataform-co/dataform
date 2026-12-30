@@ -124,14 +124,23 @@ export function listenForCompileRequest() {
 }
 
 // Reads the CLI's own version from the package.json baked next to the bundle
-// by pkg_json(version = DF_VERSION). Returns "0.0.0" when unreadable.
+// by pkg_json(version = DF_VERSION), falling back to the Bazel package output
+// when running unbundled from source. Returns "0.0.0" when unreadable.
 function readCliVersion(): string {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
-    return pkg.version || "0.0.0";
-  } catch {
-    return "0.0.0";
+  for (const candidate of [
+    path.join(__dirname, "package.json"),
+    path.join(__dirname, "../../packages/@dataform/cli/package.json"),
+  ]) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(candidate, "utf8"));
+      if (pkg.version) {
+        return pkg.version;
+      }
+    } catch {
+      // Try next candidate.
+    }
   }
+  return "0.0.0";
 }
 
 // The oldest @dataform/core version this CLI works with. It is not tied to the CLI version, so

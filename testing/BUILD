@@ -10,6 +10,12 @@ js_library(
     visibility = ["//visibility:public"],
 )
 
+js_library(
+    name = "coverage-collector",
+    srcs = ["coverage-collector.js"],
+    visibility = ["//visibility:public"],
+)
+
 ts_library(
     name = "testing",
     srcs = [
@@ -56,11 +62,13 @@ ts_library(
 ts_test_suite(
     name = "tests",
     srcs = [
+        "coverage_collector_test.ts",
         "credentials_test.ts",
         "fixtures_test.ts",
         "index_test.ts",
     ],
     deps = [
+        ":coverage-collector",
         ":testing",
         "//:node_modules/@types/chai",
         "//:node_modules/@types/fs-extra",
