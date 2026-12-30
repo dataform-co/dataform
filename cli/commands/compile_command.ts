@@ -1,7 +1,13 @@
 import * as chokidar from "chokidar";
 
 import { compile, prune } from "df/cli/api";
-import { compileOptions, ICompileArgs } from "df/cli/commands/compile_options";
+import { findUnmatchedSelectors } from "df/cli/api/commands/prune";
+import {
+  compileOptions,
+  ICompileArgs,
+  outputActionsOption,
+  outputTagsOption,
+} from "df/cli/commands/compile_options";
 import { assertProjectDirExists, projectDirOption } from "df/cli/common_options";
 import {
   compiledGraphOutputType,
@@ -10,11 +16,13 @@ import {
   printCompiledGraph,
   printCompiledGraphErrors,
   printError,
+  printUnmatchedSelectorWarnings,
 } from "df/cli/console";
 import { ProjectConfigOptions } from "df/cli/project_config_options";
 import { setSignalHandler } from "df/cli/signals";
 import { compiledGraphHasErrors } from "df/cli/util";
 import { ICommand } from "df/cli/yargswrapper";
+import { dataform } from "df/protos/ts";
 
 const RECOMPILE_DELAY = 500;
 
@@ -58,16 +66,24 @@ export const compileCommand: ICommand<ICompileArgs> = {
         (argv.outputActions?.length ?? 0) > 0 ||
         (argv.outputTags?.length ?? 0) > 0 ||
         !!argv.outputFilter;
-      const outputGraph =
-        hasSelector && !compiledGraphHasErrors(compiledGraph)
-          ? prune(compiledGraph, {
-              actions: argv.outputActions,
-              tags: argv.outputTags,
-              filter: argv.outputFilter,
-              includeDependencies: argv.outputIncludeDeps,
-              includeDependents: argv.outputIncludeDependents,
-            })
-          : compiledGraph;
+      let outputGraph: dataform.ICompiledGraph = compiledGraph;
+      if (hasSelector && !compiledGraphHasErrors(compiledGraph)) {
+        outputGraph = prune(compiledGraph, {
+          actions: argv.outputActions,
+          tags: argv.outputTags,
+          filter: argv.outputFilter,
+          includeDependencies: argv.outputIncludeDeps,
+          includeDependents: argv.outputIncludeDependents,
+        });
+        // Selector entries that matched nothing are reported on stderr, keeping --json valid.
+        printUnmatchedSelectorWarnings(
+          findUnmatchedSelectors(compiledGraph, {
+            actions: argv.outputActions,
+            tags: argv.outputTags,
+          }),
+          { actions: outputActionsOption.name, tags: outputTagsOption.name },
+        );
+      }
       printCompiledGraph(outputGraph, outputType, argv.quiet);
       if (compiledGraphHasErrors(compiledGraph)) {
         print("");
