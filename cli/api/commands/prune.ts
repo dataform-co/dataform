@@ -192,5 +192,21 @@ function computeIncludedActionKeys(
     }
   }
 
+  // Include built-in assertions belonging to included actions.
+  if (runConfig.includeAssertions) {
+    (compiledGraph.assertions || []).forEach((assertion) => {
+      const parentKey = targetKey(assertion.parentAction);
+      const assertionKey = targetKey(assertion.target);
+
+      if (
+        parentKey !== undefined &&
+        assertionKey !== undefined &&
+        includedActionKeys.has(parentKey)
+      ) {
+        includedActionKeys.add(assertionKey);
+      }
+    });
+  }
+
   return { includedActionKeys, keyByAction };
 }

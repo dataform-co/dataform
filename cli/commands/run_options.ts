@@ -35,6 +35,7 @@ export interface IRunArgs
   overrideProtected: boolean;
   includeDeps?: boolean;
   includeDependents?: boolean;
+  includeAssertions?: boolean;
   executionTimeout?: number | null;
   jitTimeout?: number | null;
   jobPrefix?: string | null;
@@ -141,6 +142,16 @@ export const includeDependentsOption: INamedOption<yargs.Options, IRunArgs> = {
   check: requiresSelection("include-dependents", actionsOption, tagsOption, filterOption),
 };
 
+export const includeAssertionsOption: INamedOption<yargs.Options, IRunArgs> = {
+  name: "include-assertions",
+  option: {
+    describe:
+      "Also runs built-in assertions associated with included actions. Requires --actions, --tags or --filter.",
+    type: "boolean",
+  },
+  check: requiresSelection("include-assertions", actionsOption, tagsOption, filterOption),
+};
+
 export const emitLineageOption: INamedOption<yargs.Options, IRunArgs> = {
   name: "emit-lineage",
   option: {
@@ -230,6 +241,7 @@ export const runOptions: Array<INamedOption<yargs.Options, IRunArgs>> = [
   filterOption,
   includeDepsOption,
   includeDependentsOption,
+  includeAssertionsOption,
   fullRefreshOption,
   overrideProtectedOption,
   credentialsOption,
