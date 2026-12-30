@@ -14,6 +14,49 @@ import {
 
 suite("jit_compiler", ({ afterEach }) => {
   const tmpDirFixture = new TmpDirFixture(afterEach);
+  test("strict config validation reports undefined SQLX fields in JIT", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      VALID_WORKFLOW_SETTINGS_YAML + "\nstrictConfigValidation: true\n",
+    );
+    writeDefinitionFile(
+      projectDir,
+      "undefined_columns_jit.sqlx",
+      `config {
+  type: "table",
+  compilation_mode: "jit",
+  columns: undefined
+}
+SELECT 1 AS a`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+    const errors = result.compile.compiledGraph.graphErrors.compilationErrors;
+
+    expect(errors.length).to.equal(1);
+    expect(errors[0].fileName).to.equal("definitions/undefined_columns_jit.sqlx");
+    expect(errors[0].message).to.include('Config field "columns" evaluates to undefined.');
+  });
+
+  test("undefined SQLX fields are ignored in JIT when strict validation is disabled", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+    writeDefinitionFile(
+      projectDir,
+      "undefined_columns_jit_default.sqlx",
+      `config {
+  type: "table",
+  compilation_mode: "jit",
+  columns: undefined
+}
+SELECT 1 AS a`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+    expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+  });
+
   const rpcCallback: (
     method: string,
     request: Uint8Array,

@@ -50,6 +50,86 @@ function toVerifiableAction(graph: dataform.ICompiledGraph, actionType: string):
 
 suite("session", ({ afterEach }) => {
   const tmpDirFixture = new TmpDirFixture(afterEach);
+  test("strict config validation reports undefined SQLX fields in AoT", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      VALID_WORKFLOW_SETTINGS_YAML + "\nstrictConfigValidation: true\n",
+    );
+    writeDefinitionFile(
+      projectDir,
+      "undefined_columns.sqlx",
+      `config {
+  type: "table",
+  columns: undefined
+}
+SELECT 1 AS a`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+    const errors = result.compile.compiledGraph.graphErrors.compilationErrors;
+
+    expect(errors.length).to.equal(1);
+    expect(errors[0].fileName).to.equal("definitions/undefined_columns.sqlx");
+    expect(errors[0].message).to.include('Config field "columns" evaluates to undefined.');
+  });
+
+  test("undefined SQLX fields are ignored when strict validation is disabled", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+    writeDefinitionFile(
+      projectDir,
+      "undefined_columns_default.sqlx",
+      `config {
+  type: "table",
+  columns: undefined
+}
+SELECT 1 AS a`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+    expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+  });
+
+  test("strict config validation allows omitted SQLX fields", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      VALID_WORKFLOW_SETTINGS_YAML + "\nstrictConfigValidation: true\n",
+    );
+    writeDefinitionFile(
+      projectDir,
+      "valid_config.sqlx",
+      `config {
+  type: "table"
+}
+SELECT 1 AS a`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+    expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+  });
+
+  test("strict config validation accepts defined SQLX fields", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(
+      projectDir,
+      VALID_WORKFLOW_SETTINGS_YAML + "\nstrictConfigValidation: true\n",
+    );
+    writeDefinitionFile(
+      projectDir,
+      "defined_columns.sqlx",
+      `config {
+  type: "table",
+  columns: { a: "Description for a" }
+}
+SELECT 1 AS a`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+    expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+  });
+
   suite("resolve succeeds", () => {
     [
       WorkflowSettingsTemplates.bigquery,

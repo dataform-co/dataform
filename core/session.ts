@@ -965,6 +965,17 @@ export class Session {
   private processSqlxConfig(actionOptions: { sqlxConfig: any }): string {
     const { sqlxConfig } = actionOptions;
 
+    if (this.projectConfig.strictConfigValidation) {
+      for (const [key, value] of Object.entries(sqlxConfig)) {
+        if (value === undefined) {
+          this.compileError(
+            `Config field "${key}" evaluates to undefined.`,
+            sqlxConfig.filename || sqlxConfig.fileName,
+          );
+        }
+      }
+    }
+
     if (sqlxConfig.hasOwnProperty("compilation_mode")) {
       const mode = sqlxConfig.compilation_mode;
       if (mode !== "jit" && mode !== "aot") {
