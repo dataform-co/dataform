@@ -86,7 +86,7 @@ export class SqlActionJitContext implements JitContext<IActionContext> {
         throw new Error(qualifiedAliasErrorMsg(refTarget.name));
       }
       if (nameCandidates.length > 1) {
-        throw new Error(ambiguousActionNameMsg(ref, nameCandidates));
+        throw new Error(ambiguousActionNameMsg(refTarget, nameCandidates));
       }
       return this.resolveReference(
         stringifyResolvable(ref),
@@ -100,7 +100,7 @@ export class SqlActionJitContext implements JitContext<IActionContext> {
         : nameCandidates;
 
     if (candidates.length > 1) {
-      throw new Error(ambiguousActionNameMsg(ref, candidates));
+      throw new Error(ambiguousActionNameMsg(refTarget, candidates));
     }
 
     return this.resolveReference(

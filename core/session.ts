@@ -86,6 +86,7 @@ export class Session {
   // from user code (e.g. failed refs) can be attributed without relying on
   // getCallerFile().
   private currentActionFile: string | undefined;
+  private currentActionTarget: dataform.ITarget | undefined;
 
   constructor(
     rootDir?: string,
@@ -334,15 +335,19 @@ export class Session {
 
   public resolve(ref: Resolvable | string[], ...rest: string[]): string {
     ref = toResolvable(ref, rest);
-    const { actions: allResolved, qualifiedAlias } = this.findActionsByTarget(
-      utils.resolvableAsTarget(ref, this.projectConfig?.defaultLakehouseConfig),
-    );
+    const refTarget = utils.resolvableAsTarget(ref, this.projectConfig?.defaultLakehouseConfig);
+    const { actions: allResolved, qualifiedAlias } = this.findActionsByTarget(refTarget);
     if (qualifiedAlias) {
       this.compileError(new Error(utils.qualifiedAliasErrorMsg(qualifiedAlias)));
       return "";
     }
     if (allResolved.length > 1) {
-      this.compileError(new Error(utils.ambiguousActionNameMsg(ref, allResolved)));
+      this.ambiguousActionError(
+        refTarget,
+        allResolved,
+        this.currentActionFile,
+        this.currentActionTarget,
+      );
       return "";
     }
     const resolved = allResolved.length > 0 ? allResolved[0] : undefined;
@@ -795,6 +800,30 @@ export class Session {
     return !!this.projectConfig.schemaSuffix ? `_${this.projectConfig.schemaSuffix}` : "";
   }
 
+  /**
+   * Reports an ambiguous reference at most once per action. `ref()` both resolves its argument and
+   * adds it as a dependency, so the same ambiguity is found again when dependencies are qualified.
+   */
+  private ambiguousActionError(
+    reference: dataform.ITarget,
+    candidates: Action[],
+    fileName?: string,
+    actionTarget?: dataform.ITarget,
+  ) {
+    const message = utils.ambiguousActionNameMsg(reference, candidates);
+    const alreadyReported =
+      !!actionTarget &&
+      this.graphErrors.compilationErrors.some(
+        (error) =>
+          error.message === message &&
+          error.fileName === fileName &&
+          error.actionName === targetAsReadableString(actionTarget),
+      );
+    if (!alreadyReported) {
+      this.compileError(new Error(message), fileName, actionTarget);
+    }
+  }
+
   private getTablePrefixWithUnderscore() {
     return !!this.projectConfig.tablePrefix ? `${this.projectConfig.tablePrefix}_` : "";
   }
@@ -807,6 +836,7 @@ export class Session {
       // from within the action's callback (e.g. Session.resolve) can attribute
       // the error without depending on getCallerFile.
       this.currentActionFile = action.getFileName() || undefined;
+      this.currentActionTarget = action.getTarget();
       try {
         const compiledChunk = action.compile();
         if (action.isLakehouse()) {
@@ -817,6 +847,7 @@ export class Session {
         this.compileError(e, this.currentActionFile, action.getTarget());
       } finally {
         this.currentActionFile = undefined;
+        this.currentActionTarget = undefined;
       }
     });
 
@@ -926,11 +957,7 @@ export class Session {
           resolvedDeps.push({ target: dependencyTarget, includeDependentAssertions });
         } else {
           // Too many targets matched the dependency.
-          this.compileError(
-            new Error(utils.ambiguousActionNameMsg(dependency, possibleDeps)),
-            action.fileName,
-            action.target,
-          );
+          this.ambiguousActionError(dependency, possibleDeps, action.fileName, action.target);
         }
       }
       resolvedByAction.set(action, resolvedDeps);
