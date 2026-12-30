@@ -319,6 +319,7 @@ SELECT 1`,
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 
@@ -393,6 +394,7 @@ post_operations {
     const adapter = jctx.adapter ? jctx.adapter : undefined;
     const data = jctx.data ? jctx.data : undefined;
     const executionData = jctx.executionData ? jctx.executionData : undefined;
+    const __dataformSqlPlaceholder = (source, value) => { if (value === undefined) { throw new Error("SQL placeholder \${" + source + "} evaluated to undefined."); } return value; };
     
   const foo = "bar";
 

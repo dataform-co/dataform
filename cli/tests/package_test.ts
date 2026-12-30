@@ -63,6 +63,6 @@ suite("@dataform/cli package", () => {
       fs.readFileSync(path.join(PACKAGED_CLI_DIR, "package.json"), "utf8"),
     ) as Record<string, unknown>;
 
-    expect(packageJson.engines).to.deep.equal({ node: ">=22.12.0" });
+    expect(packageJson.engines).to.deep.equal({ node: ">=24.15.0" });
   });
 });

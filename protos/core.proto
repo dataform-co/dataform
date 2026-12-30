@@ -113,6 +113,12 @@ enum TargetType {
   TARGET_TYPE_LAKEHOUSE = 1;
 }
 
+// Associates a compiled action target with its globally unique alias.
+message TargetAlias {
+  Target target = 1;
+  string alias = 2;
+}
+
 enum FileFormat {
   FILE_FORMAT_UNSPECIFIED = 0;
   PARQUET = 1;
@@ -214,18 +220,20 @@ enum TableType {
 }
 
 enum OnSchemaChange {
-  // New columns are ignored. Fails if columns are deleted or renamed.
+  // New columns are ignored. Fails if columns are deleted.
   // _Default value_.
   IGNORE = 0;
-  // Fails if the query would result in a new column(s) being added, deleted,
-  // or renamed.
+  // Fails if the query would result in columns being added or deleted.
   FAIL = 1;
   // New columns will be added to the target table. Fails if columns are
-  // deleted or renamed.
+  // deleted.
   EXTEND = 2;
-  // Does not block any new column(s) from being added, deleted or renamed.
+  // Columns can be added and deleted. 
+  // Dataform does not support renaming columns, so changing a name will 
+  // delete the column and create a new one, dropping all data from the old
+  // column.
   // Partitioned or clustered columns and columns of the unique key cannot be
-  // deleted or renamed.
+  // deleted.
   SYNCHRONIZE = 3;
 }
 
@@ -286,6 +294,13 @@ message Table {
   // Generated.
   string file_name = 18;
 
+  // Optional globally unique alias for referencing this action.
+  string alias = 40;
+
+  // If true, other actions (except assertions and tests) cannot depend on this
+  // action.
+  bool terminal = 41;
+
   reserved 1, 2, 7, 12, 16;
 }
 
@@ -307,6 +322,12 @@ message Operation {
 
   // Generated.
   string file_name = 7;
+
+  // Optional globally unique alias for referencing this action.
+  string alias = 16;
+
+  // If true, other actions (except assertions) cannot depend on this action.
+  bool terminal = 17;
 
   reserved 1, 2, 4, 5;
 }
@@ -334,6 +355,9 @@ message Assertion {
   // Generated.
   string file_name = 7;
 
+  // Optional globally unique alias for referencing this action.
+  string alias = 17;
+
   reserved 1, 2, 4, 5, 6;
 }
 
@@ -353,6 +377,9 @@ message Declaration {
   string file_name = 4;
 
   repeated string tags = 6;
+
+  // Optional globally unique alias for referencing this action.
+  string alias = 7;
 }
 
 message Test {
@@ -376,6 +403,10 @@ message Test {
   repeated Target dependency_targets = 9;
 
   ActionDescriptor action_descriptor = 11;
+
+  // If true, the test runner compares the rows of the test query and the expected output query as
+  // a multiset: row order is ignored, but each distinct row must appear the same number of times.
+  bool ignore_row_order = 12;
 }
 
 message Notebook {
@@ -392,6 +423,9 @@ message Notebook {
   bool disabled = 6;
 
   string notebook_contents = 7;
+
+  // Optional globally unique alias for referencing this action.
+  string alias = 8;
 }
 
 message RepositorySnapshotDestination {
@@ -446,6 +480,9 @@ message DataPreparation {
   LoadConfiguration load = 16;
 
   ActionDescriptor action_descriptor = 17;
+
+  // Optional globally unique alias for referencing this action.
+  string alias = 18;
 
   reserved 7, 10;
 }

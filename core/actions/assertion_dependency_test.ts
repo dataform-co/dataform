@@ -1,7 +1,5 @@
 import { expect } from "chai";
-import { dump as dumpYaml } from "js-yaml";
 
-import { dataform } from "df/protos/ts";
 import {
   asPlainObject,
   suite,
@@ -29,7 +27,7 @@ suite("Assertions as dependencies", ({ afterEach, beforeEach }) => {
     let projectDir: any;
     beforeEach("Create temporary dir and files", () => {
       projectDir = tmpDirFixture.createNewTmpDir();
-      writeWorkflowSettingsFile(projectDir, dumpYaml(dataform.WorkflowSettings.create(testConfig)));
+      writeWorkflowSettingsFile(projectDir, testConfig);
       writeDefinitionFile(
         projectDir,
         "A.sqlx",

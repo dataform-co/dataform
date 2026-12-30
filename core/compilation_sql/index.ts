@@ -18,6 +18,17 @@ export function quoteIdentifierPath(path: string): string {
   return `\`${escapedPath}\``;
 }
 
+const IDENTIFIER = "(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)";
+// A column, or a field of a struct column, such as `info.id` or `` `info`.`id` ``. Captures the
+// last part.
+const COLUMN_PATH_REGEX = new RegExp(`^(?:${IDENTIFIER}\\s*\\.\\s*)*(${IDENTIFIER})$`);
+
+/** The name BigQuery gives a selected column path: its last part, without backticks. */
+function columnPathName(key: string): string | undefined {
+  const match = key.trim().match(COLUMN_PATH_REGEX);
+  return match ? match[1].replace(/^`(.*)`$/, "$1") : undefined;
+}
+
 export class CompilationSql {
   constructor(
     private readonly project: dataform.IProjectConfig,
@@ -44,16 +55,46 @@ export class CompilationSql {
   }
 
   public indexAssertion(dataset: string, indexCols: string[]) {
-    const commaSeparatedColumns = indexCols.join(", ");
+    let selectedColumns = indexCols.join(", ");
+    let groupBy = selectedColumns;
+    const names = indexCols.map(columnPathName);
+    if (names.every((name) => name !== undefined)) {
+      // Collect every name before choosing aliases, so an alias can't take a later key's name.
+      // Column names are case-insensitive in BigQuery.
+      const usedNames = new Set<string>(["index_row_count"]);
+      const clashes: boolean[] = [];
+      for (const name of names) {
+        clashes.push(usedNames.has(name.toLowerCase()));
+        usedNames.add(name.toLowerCase());
+      }
+      if (clashes.some(Boolean)) {
+        // The view can't have two columns with the same name, so alias the later of each clashing
+        // pair. Group by position, since `GROUP BY index_row_count` would refer to the count.
+        selectedColumns = indexCols
+          .map((key, i) => {
+            if (!clashes[i]) {
+              return key;
+            }
+            let n = i + 1;
+            while (usedNames.has(`unique_key_${n}`)) {
+              n++;
+            }
+            usedNames.add(`unique_key_${n}`);
+            return `${key} AS unique_key_${n}`;
+          })
+          .join(", ");
+        groupBy = indexCols.map((_, i) => i + 1).join(", ");
+      }
+    }
     return `
 SELECT
   *
 FROM (
   SELECT
-    ${commaSeparatedColumns},
+    ${selectedColumns},
     COUNT(1) AS index_row_count
   FROM ${dataset}
-  GROUP BY ${commaSeparatedColumns}
+  GROUP BY ${groupBy}
   ) AS data
 WHERE index_row_count > 1
 `;

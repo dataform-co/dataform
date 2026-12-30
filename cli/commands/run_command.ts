@@ -47,14 +47,11 @@ import { dataform } from "df/protos/ts";
 // unaffected.
 const LINEAGE_DRAIN_TIMEOUT_MS = 15_000;
 
-/**
- * Returns the `targetIdentityKey`s of targets that already exist in the warehouse as something
- * other than a view.
- */
-function getExistingNonViewTargets(executionGraph: dataform.IExecutionGraph): Set<string> {
+/** Returns the `targetIdentityKey`s of targets that already exist in the warehouse as tables. */
+function getExistingTableTargets(executionGraph: dataform.IExecutionGraph): Set<string> {
   return new Set(
     (executionGraph.warehouseState?.tables ?? [])
-      .filter((table) => table.target && table.type !== dataform.TableMetadata.Type.VIEW)
+      .filter((table) => table.target && table.type === dataform.TableMetadata.Type.TABLE)
       .map((table) => targetIdentityKey(table.target!)),
   );
 }
@@ -72,7 +69,7 @@ export function warnAboutOverrideProtectedFullRefresh(
   executionGraph: dataform.IExecutionGraph,
   compiledTables: dataform.ITable[] = [],
 ) {
-  const existingTableTargets = getExistingNonViewTargets(executionGraph);
+  const existingTableTargets = getExistingTableTargets(executionGraph);
 
   const incrementalActions = (executionGraph.actions ?? []).filter(
     (action) =>
@@ -134,7 +131,7 @@ export function getIncrementallyUpdatedTargets(
     return new Set();
   }
 
-  const existingTableTargets = getExistingNonViewTargets(executionGraph);
+  const existingTableTargets = getExistingTableTargets(executionGraph);
   const protectedTargets = isFullRefresh ? getProtectedTargets(compiledTables) : undefined;
 
   const updatedTargets = new Set<string>();
@@ -252,6 +249,7 @@ export const runCommand: ICommand<IRunArgs> = {
         includeDependencies: argv.includeDeps,
         includeDependents: argv.includeDependents,
         tags: argv.tags,
+        filter: argv.filter,
         timeoutMillis: argv.executionTimeout || undefined,
         jitTimeoutMillis: argv.jitTimeout || undefined,
       },

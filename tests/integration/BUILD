@@ -12,6 +12,7 @@ ts_test_suite(
         "property_graph.spec.ts",
         "run.spec.ts",
         "run_incremental_and_metadata.spec.ts",
+        "table_type_changes.spec.ts",
         "utils.ts",
     ],
     data = [
@@ -33,6 +34,7 @@ ts_test_suite(
         "//:node_modules/long",
         "//cli:index_test_base",
         "//cli/api",
+        "//cli/api/utils",
         "//core",
         "//protos:ts",
         "//testing",

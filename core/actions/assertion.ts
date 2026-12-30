@@ -166,6 +166,10 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
     if (config.filename) {
       this.proto.fileName = config.filename;
     }
+    const alias = this.configureAlias(unverifiedConfig, this.proto.target, config.filename);
+    if (alias) {
+      this.proto.alias = alias;
+    }
     if (config.reservation) {
       if (!this.proto.actionDescriptor) {
         this.proto.actionDescriptor = {};
@@ -213,7 +217,6 @@ export class Assertion extends ActionBuilder<dataform.Assertion> {
         resolvable,
         this.session.projectConfig?.defaultLakehouseConfig,
       );
-      this.session.actionAssertionMap.set(resolvableTarget, this);
       this.proto.dependencyTargets.push(resolvableTarget);
     });
     return this;

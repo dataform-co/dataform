@@ -76,7 +76,7 @@ export function writeWorkflowSettingsFile(
   settings: string | dataform.IWorkflowSettings,
 ): void {
   const fullPath = path.join(projectDir, "workflow_settings.yaml");
-  const content = typeof settings === "string" ? settings : dumpYaml(settings);
+  const content = typeof settings === "string" ? settings : dumpYaml(asPlainObject(settings));
   fs.ensureFileSync(fullPath);
   fs.writeFileSync(fullPath, content);
 }

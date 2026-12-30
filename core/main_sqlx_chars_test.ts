@@ -269,4 +269,67 @@ SELECT 1`;
       ]),
     );
   });
+
+  test("backtick-quoted identifiers preserve comment markers, escapes, and interpolation", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(projectDir, WorkflowSettingsTemplates.bigquery);
+    const sqlContents = `SELECT \`unclosed
+SELECT
+  \`TEMPERATURE--BODY\`,
+  \`a\\\`--b\`,
+  \`c\\\\\`,
+  \`d/*e*/f\`,
+  \`col--\${suffix}\`
+FROM \`my-project.\${dataset}.tbl\``;
+    const expectedSql = `SELECT \`unclosed
+SELECT
+  \`TEMPERATURE--BODY\`,
+  \`a\\\`--b\`,
+  \`c\\\\\`,
+  \`d/*e*/f\`,
+  \`col--v1\`
+FROM \`my-project.ds.tbl\``;
+    writeDefinitionFile(
+      projectDir,
+      "file.sqlx",
+      `config { type: "table" }
+js { const suffix = "v1"; const dataset = "ds"; }
+pre_operations {
+  SELECT \`k}--\${suffix}\`
+}
+${sqlContents}`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+    expect(asPlainObject(result.compile.compiledGraph.graphErrors)).deep.equals(asPlainObject({}));
+    expect(result.compile.compiledGraph.tables[0].query.trim()).equals(expectedSql);
+    expect(result.compile.compiledGraph.tables[0].preOps[0].trim()).equals("SELECT `k}--v1`");
+  });
+
+  test("hash comments preserve apostrophes, escapes, and commented-out pre_operations blocks", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(projectDir, WorkflowSettingsTemplates.bigquery);
+    writeDefinitionFile(
+      projectDir,
+      "hash_comments.sqlx",
+      `config { type: "table" }
+# pre_operations { SELECT 'don\\'t' }
+pre_operations {
+  # don't split here \` \\ \${not_evaluated}
+  SELECT 2
+}
+SELECT 1 AS a # trailing \` \\ \${not_evaluated}`,
+    );
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+    expect(asPlainObject(result.compile.compiledGraph.graphErrors)).deep.equals(asPlainObject({}));
+    expect(result.compile.compiledGraph.tables[0].preOps).deep.equals([
+      "\n  # don't split here ` \\ ${not_evaluated}\n  SELECT 2\n",
+    ]);
+    expect(result.compile.compiledGraph.tables[0].query.trim()).equals(
+      "# pre_operations { SELECT 'don\\'t' }\n\nSELECT 1 AS a # trailing ` \\ ${not_evaluated}",
+    );
+  });
 });

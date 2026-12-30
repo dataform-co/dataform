@@ -7,6 +7,7 @@ import {
   getEffectiveTableFolderSubpath,
   getFileFormatValueForIcebergTable,
   getStorageUriForIcebergTable,
+  matchCandidatePatterns,
   matchPatterns,
   resolvableAsTarget,
   setActionJobLabels,
@@ -848,6 +849,26 @@ suite("Dataform Utility Validations", () => {
         "schema.mrd_features_training",
       ]);
       expect(matchPatterns(["**********zzz"], [`schema.${"a".repeat(50)}`])).to.deep.equal([]);
+    });
+  });
+
+  suite("matchCandidatePatterns", () => {
+    test("candidates without fullName match only unqualified patterns and use disambiguatedName on ambiguity", () => {
+      const candidates = [
+        { fullName: "p.d.dev_a", shortName: "dev_a", key: "k_a" },
+        { shortName: "dev_b", key: "k_a", disambiguatedName: "p.d.dev_a (alias: dev_b)" },
+        { fullName: "p.d.dev_b", shortName: "dev_b", key: "k_b" },
+        { shortName: "short_only", key: "k_s" },
+      ];
+      expect(matchCandidatePatterns(["short_only"], candidates)).to.deep.equal(["k_s"]);
+      expect(matchCandidatePatterns(["short*"], candidates)).to.deep.equal(["k_s"]);
+      expect(matchCandidatePatterns(["p.d.short_only"], candidates)).to.deep.equal([]);
+      expect(matchCandidatePatterns(["p.d.short*"], candidates)).to.deep.equal([]);
+      expect(matchCandidatePatterns(["p.d.dev_b"], candidates)).to.deep.equal(["k_b"]);
+      assertThrowsWithMessage(
+        () => matchCandidatePatterns(["dev_b"], candidates),
+        "Ambiguous Action name: dev_b. Did you mean one of: p.d.dev_a (alias: dev_b), p.d.dev_b.",
+      );
     });
   });
 });

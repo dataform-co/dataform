@@ -25,6 +25,7 @@ eslint_bin.eslint_binary(
     chdir = "$$BUILD_WORKSPACE_DIRECTORY",
     data = [
         "//testing:resolver-patch",
+        "//:node_modules/@typescript/typescript6",
         "//:node_modules/typescript-eslint",
     ],
     node_options = [

@@ -62,6 +62,8 @@ suite("Runner with 4-part Lakehouse targets", () => {
 
     const realRunResult = await new Runner(instance(mockedDbAdapter), graph).execute().result();
     expect(realRunResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    expect(executedStatements).to.have.members([lakehouseStatement, opStatement]);
+    executedStatements.length = 0;
 
     const dryRunResult = await new Runner(instance(mockedDbAdapter), graph, {
       bigquery: { dryRun: true },
@@ -71,12 +73,7 @@ suite("Runner with 4-part Lakehouse targets", () => {
     expect(dryRunResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
 
     verify(mockedDbAdapter.schemas(anything())).never();
-    expect(executedStatements).deep.equals([
-      lakehouseStatement,
-      opStatement,
-      lakehouseStatement,
-      opStatement,
-    ]);
+    expect(executedStatements).to.have.members([lakehouseStatement, opStatement]);
   });
 
   test("wraps missing 3-part dataset with CREATE SCHEMA while leaving 4-part Lakehouse target unwrapped", async () => {
@@ -460,30 +457,30 @@ suite("Runner with 4-part Lakehouse targets", () => {
     ]);
   });
 
-  test("Runner matches JiT Lakehouse incremental action against warehouseState target without targetType", async () => {
+  test("Runner builds JiT Lakehouse incremental DML from live table() metadata even without targetType", async () => {
     const mockedDbAdapter = mock(BigQueryDbAdapter);
     const executedStatements: string[] = [];
     when(mockedDbAdapter.execute(anyString(), anything())).thenCall(async (statement: string) => {
       executedStatements.push(statement);
       return { rows: [], metadata: {} };
     });
+    const existingTableMetadata = dataform.TableMetadata.create({
+      // Warehouse targets built from BigQuery metadata omit targetType.
+      target: {
+        database: "my-gcp-project",
+        schema: "ecommerce_catalog.sales_dw",
+        name: "jit_orders",
+      },
+      type: dataform.TableMetadata.Type.TABLE,
+      fields: [{ name: "order_id", primitive: dataform.Field.Primitive.INTEGER }],
+    });
+    when(mockedDbAdapter.table(anything())).thenResolve(existingTableMetadata);
 
     const graph = dataform.ExecutionGraph.create({
       projectConfig,
       runConfig: { fullRefresh: false },
       warehouseState: {
-        tables: [
-          {
-            // Warehouse targets built from BigQuery metadata omit targetType.
-            target: {
-              database: "my-gcp-project",
-              schema: "ecommerce_catalog.sales_dw",
-              name: "jit_orders",
-            },
-            type: dataform.TableMetadata.Type.TABLE,
-            fields: [{ name: "order_id", primitive: dataform.Field.Primitive.INTEGER }],
-          },
-        ],
+        tables: [existingTableMetadata],
       },
       actions: [
         {
@@ -516,9 +513,71 @@ suite("Runner with 4-part Lakehouse targets", () => {
 
     expect(result.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
     verify(mockedDbAdapter.schemas(anything())).never();
+    verify(mockedDbAdapter.table(anything())).once();
     expect(executedStatements).to.have.lengthOf(1);
     expect(executedStatements[0]).to.include(
       "insert into `my-gcp-project.ecommerce_catalog.sales_dw.jit_orders`",
     );
+  });
+
+  test("Runner matches AoT Lakehouse incremental action against warehouseState target without targetType", async () => {
+    const mockedDbAdapter = mock(BigQueryDbAdapter);
+    when(mockedDbAdapter.table(anything())).thenResolve(
+      dataform.TableMetadata.create({
+        target: {
+          database: "my-gcp-project",
+          schema: "ecommerce_catalog.sales_dw",
+          name: "aot_orders",
+        },
+        type: dataform.TableMetadata.Type.VIEW,
+      }),
+    );
+
+    const graph = dataform.ExecutionGraph.create({
+      projectConfig,
+      runConfig: { fullRefresh: false },
+      warehouseState: {
+        tables: [
+          {
+            // Warehouse targets built from BigQuery metadata omit targetType.
+            target: {
+              database: "my-gcp-project",
+              schema: "ecommerce_catalog.sales_dw",
+              name: "aot_orders",
+            },
+            type: dataform.TableMetadata.Type.TABLE,
+            fields: [{ name: "order_id", primitive: dataform.Field.Primitive.INTEGER }],
+          },
+        ],
+      },
+      actions: [
+        {
+          type: "table",
+          tableType: "incremental",
+          target: {
+            database: "my-gcp-project",
+            schema: "ecommerce_catalog.sales_dw",
+            name: "aot_orders",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
+          tasks: [
+            {
+              type: "statement",
+              statement:
+                "insert into `my-gcp-project.ecommerce_catalog.sales_dw.aot_orders` (order_id) select 2 as order_id",
+            },
+          ],
+          dependencyTargets: [],
+        },
+      ],
+    });
+
+    const result = await new Runner(instance(mockedDbAdapter), graph).execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+    verify(mockedDbAdapter.deleteTable(anything(), anything())).never();
+    verify(mockedDbAdapter.execute(anyString(), anything())).never();
+    expect(result.actions[0].tasks[0].errorMessage).to.include("out of date");
+    expect(result.actions[0].tasks[0].errorMessage).to.include("Nothing was deleted.");
   });
 });

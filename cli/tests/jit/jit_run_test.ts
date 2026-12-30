@@ -3,7 +3,7 @@ import { EventEmitter } from "events";
 import * as path from "path";
 import { anything, capture, instance, mock, verify, when } from "ts-mockito";
 
-import { Builder } from "df/cli/api/commands/build";
+import { build, Builder } from "df/cli/api/commands/build";
 import { JitCompiler } from "df/cli/api/commands/jit/compiler";
 import { handleDbRequest as handleRpc } from "df/cli/api/commands/jit/rpc";
 import { Runner } from "df/cli/api/commands/run";
@@ -265,15 +265,17 @@ suite("run", ({ afterEach }) => {
     expect(executedSqlFull).to.contain("SELECT 'full' as t");
 
     // 2. Mock that the table now exists in the warehouse
-    executionGraph.warehouseState.tables.push({
+    const existingTableMetadata = {
       target,
       type: dataform.TableMetadata.Type.TABLE,
       fields: [{ name: "t" }],
-    });
+    };
+    executionGraph.warehouseState.tables.push(existingTableMetadata);
 
     // 3. Second run - table exists, should use 'incremental' path
     const { mockAdapter: mockAdapterIncremental, adapterInstance: adapterInstanceIncremental } =
       createMocks();
+    when(mockAdapterIncremental.table(anything())).thenResolve(existingTableMetadata as any);
     runner = new Runner(adapterInstanceIncremental, executionGraph, {
       jitCompiler: inProcessJitCompiler,
     });
@@ -301,11 +303,13 @@ suite("run", ({ afterEach }) => {
       },
     ]);
     // Mock that the table already exists in the warehouse as a TABLE with a 't' field
-    executionGraph.warehouseState.tables.push({
+    const existingTableMetadata = {
       target,
       type: dataform.TableMetadata.Type.TABLE,
       fields: [{ name: "t" }],
-    });
+    };
+    executionGraph.warehouseState.tables.push(existingTableMetadata);
+    when(mockAdapter.table(anything())).thenResolve(existingTableMetadata as any);
 
     const runner = new Runner(adapterInstance, executionGraph, {
       jitCompiler: inProcessJitCompiler,
@@ -326,6 +330,142 @@ suite("run", ({ afterEach }) => {
         "from (SELECT 'inc' as t\n" +
         ") as insertions",
     );
+  });
+
+  test("JiT materialized view preserves materialized flag and checks fresh table() once", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "mv_jit" };
+    when(mockAdapter.table(anything())).thenResolve(
+      dataform.TableMetadata.create({
+        target,
+        type: dataform.TableMetadata.Type.MATERIALIZED_VIEW,
+      }),
+    );
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "view",
+        materialized: true,
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: inProcessJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    verify(mockAdapter.table(anything())).once();
+    verify(mockAdapter.deleteTable(anything(), anything())).never();
+    const [executedSql] = capture(mockAdapter.execute).last();
+    expect(executedSql).to.equal(
+      "create or replace materialized view `db.sch.mv_jit` as SELECT 1 AS id",
+    );
+  });
+
+  test("JiT metadata lookup failure uses the AoT wording instead of JiT compilation error", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "jit_meta_err" };
+    when(mockAdapter.table(anything())).thenReject(new Error("Access Denied: bigquery.tables.get"));
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "table",
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: inProcessJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    const errorMessage = result.actions[0].tasks[0].errorMessage;
+    expect(errorMessage).to.include(
+      "Could not check the existing object before running the action:",
+    );
+    expect(errorMessage).to.include("Access Denied");
+    expect(errorMessage).to.not.include("JiT compilation error");
+    verify(mockAdapter.execute(anything(), anything())).never();
+  });
+
+  test("JiT skips table() lookup when cancelled while JiT compilation is running", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target = { database: "db", schema: "sch", name: "jit_cancel" };
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "table",
+        jitCode: `async () => "SELECT 1 AS id"`,
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: async () => {
+        runner.cancel();
+        return dataform.JitCompilationResponse.create({ table: { query: "SELECT 1 AS id" } });
+      },
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.CANCELLED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.CANCELLED);
+    verify(mockAdapter.table(anything())).never();
+    verify(mockAdapter.execute(anything(), anything())).never();
+  });
+
+  test("JiT preserves JiT compilation error prefix when task construction throws", async () => {
+    const { mockAdapter, adapterInstance } = createMocks();
+    const target: dataform.ITarget = {
+      database: "db",
+      schema: "catalog.ns",
+      name: "jit_lh_missing_fields",
+      targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+    };
+    when(mockAdapter.table(anything())).thenResolve(
+      dataform.TableMetadata.create({
+        target,
+        type: dataform.TableMetadata.Type.TABLE,
+      }),
+    );
+
+    const executionGraph = createGraph([
+      {
+        target,
+        type: "table",
+        tableType: "incremental",
+        jitCode: "/* compiled by mock jitCompiler */",
+        tasks: [],
+      },
+    ]);
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: async () =>
+        dataform.JitCompilationResponse.create({
+          incrementalTable: {
+            regular: { query: "SELECT 1 AS id" },
+            incremental: { query: "SELECT 2 AS id" },
+          },
+        }),
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    expect(result.actions[0].tasks[0].errorMessage).to.include("JiT compilation error:");
+    expect(result.actions[0].tasks[0].errorMessage).to.include("missing schema fields");
+    verify(mockAdapter.execute(anything(), anything())).never();
   });
 
   test("JiT compilation with RPC calls (ListTables, GetTable, DeleteTable)", async () => {
@@ -639,6 +779,134 @@ SELECT * FROM \${ref("sqlx_table")} WHERE id IS NULL`,
       expect(actionResult.tasks.length).to.be.greaterThan(0);
     }
     verify(mockAdapter.execute(anything(), anything())).atLeast(5);
+  });
+
+  test("JiT action resolves pruned upstream, declaration, and own aliases under tablePrefix and schemaSuffix", async () => {
+    const session = new Session(
+      "",
+      dataform.ProjectConfig.create({
+        defaultDatabase: "db",
+        defaultSchema: "sch",
+        tablePrefix: "dev",
+        schemaSuffix: "sfx",
+        warehouse: "bigquery",
+      }),
+    );
+    session.declare({ dataset: "ext", name: "raw_decl", alias: "raw" });
+    session.publish("upstream_tbl", { type: "table", alias: "up" }).query("SELECT 1 AS id");
+    session.publish("unrelated_tbl", { type: "table", alias: "other" }).query("SELECT 2 AS id");
+    session
+      .publish("jit_tbl", { type: "table", alias: "jt", dependencies: ["raw", "up"] })
+      .jitCode(
+        "async (jctx) => `SELECT '${jctx.ref(\"raw\")}' AS r, '${jctx.resolve(\"up\")}' AS u, '${jctx.ref(\"jt\")}' AS s`",
+      );
+
+    const compiledGraph = session.compile();
+    expect(compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+
+    const { mockAdapter, adapterInstance } = createMocks();
+    when(mockAdapter.table(anything())).thenResolve(undefined);
+    when(mockAdapter.schemas(anything())).thenResolve(["sch_sfx"]);
+    const executedStatements: string[] = [];
+    when(mockAdapter.execute(anything(), anything())).thenCall((statement: string) => {
+      executedStatements.push(statement);
+      return Promise.resolve({ rows: [], metadata: {} });
+    });
+
+    const executionGraph = await build(
+      compiledGraph,
+      { actions: ["dev_jit_tbl"], includeDependencies: false },
+      adapterInstance,
+    );
+    expect(executionGraph.actions.map((a) => a.target.name)).deep.equals(["dev_jit_tbl"]);
+    expect(executionGraph.targetAliases.map((a) => a.alias).sort()).deep.equals([
+      "jt",
+      "raw",
+      "up",
+    ]);
+
+    const capturedRequests: dataform.IJitCompilationRequest[] = [];
+    const ipcRoundTripJitCompiler: JitCompiler = async (options) => {
+      capturedRequests.push(options.request);
+      // Mirror child.send JSON IPC + jit_worker fromObject/encode + VM decode.
+      const encoded = dataform.JitCompilationRequest.encode(
+        dataform.JitCompilationRequest.fromObject(JSON.parse(JSON.stringify(options.request))),
+      ).finish();
+      return inProcessJitCompiler({
+        ...options,
+        request: dataform.JitCompilationRequest.decode(encoded),
+      });
+    };
+
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: ipcRoundTripJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(result.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+    expect(capturedRequests.length).equals(1);
+    expect(capturedRequests[0].targetAliases.map((a) => a.alias).sort()).deep.equals([
+      "jt",
+      "raw",
+      "up",
+    ]);
+    const sql = executedStatements.join("\n");
+    expect(sql).to.include("`db.ext.raw_decl`");
+    expect(sql).to.include("`db.sch_sfx.dev_upstream_tbl`");
+    expect(sql).to.include("`db.sch_sfx.dev_jit_tbl`");
+  });
+
+  test("JiT runner omits undeclared action aliases and rejects qualified aliases", async () => {
+    const session = new Session(
+      "",
+      dataform.ProjectConfig.create({
+        defaultDatabase: "db",
+        defaultSchema: "sch",
+        warehouse: "bigquery",
+      }),
+    );
+    session.publish("declared_tbl", { type: "table", alias: "dec" }).query("SELECT 1 AS id");
+    session.publish("undeclared_tbl", { type: "table", alias: "undec" }).query("SELECT 2 AS id");
+    session
+      .publish("jit_undeclared", { type: "table", dependencies: ["dec"] })
+      .jitCode('async (jctx) => `SELECT * FROM ${jctx.ref("undec")}`');
+    session
+      .publish("jit_qualified", { type: "table", dependencies: ["dec"] })
+      .jitCode('async (jctx) => `SELECT * FROM ${jctx.ref("sch", "dec")}`');
+
+    const compiledGraph = session.compile();
+    expect(compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+
+    const executionGraph = new Builder(compiledGraph, {}, { tables: [] }).build();
+    expect(executionGraph.targetAliases.map((a) => a.alias).sort()).deep.equals(["dec", "undec"]);
+
+    const aliasesByAction = new Map<string, string[]>();
+    const capturingJitCompiler: JitCompiler = async (options) => {
+      aliasesByAction.set(
+        options.request.target.name,
+        (options.request.targetAliases || []).map((a) => a.alias).sort(),
+      );
+      return inProcessJitCompiler(options);
+    };
+
+    const { adapterInstance } = createMocks();
+    const runner = new Runner(adapterInstance, executionGraph, {
+      jitCompiler: capturingJitCompiler,
+    });
+    const result = await runner.execute().result();
+
+    expect(aliasesByAction.get("jit_undeclared")).deep.equals(["dec"]);
+    expect(aliasesByAction.get("jit_qualified")).deep.equals(["dec"]);
+
+    const undeclaredResult = result.actions.find((a) => a.target.name === "jit_undeclared");
+    expect(undeclaredResult.status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    expect(undeclaredResult.tasks[0].errorMessage).to.include("Undeclared dependency referenced");
+
+    const qualifiedResult = result.actions.find((a) => a.target.name === "jit_qualified");
+    expect(qualifiedResult.status).equals(dataform.ActionResult.ExecutionStatus.FAILED);
+    expect(qualifiedResult.tasks[0].errorMessage).to.include(
+      'Action alias "dec" cannot be qualified',
+    );
   });
 });
 

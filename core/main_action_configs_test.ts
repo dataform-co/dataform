@@ -688,4 +688,58 @@ actions:
       );
     });
   });
+
+  test("supports YAML merge keys and YAML 1.2 unquoted date strings in actions.yaml", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+    writeDefinitionFile(
+      projectDir,
+      "actions.yaml",
+      `
+actions:
+- table:
+    filename: first.sql
+    labels: &common_labels
+      team: analytics
+      release_date: 2024-01-15
+    jobLabels: &common_job_labels
+      env: prod
+      release_date: 2024-01-15
+- table:
+    filename: second.sql
+    labels:
+      <<: *common_labels
+      tier: gold
+    jobLabels:
+      <<: *common_job_labels
+      tier: gold`,
+    );
+    writeDefinitionFile(projectDir, "first.sql", "SELECT 1");
+    writeDefinitionFile(projectDir, "second.sql", "SELECT 2");
+
+    const result = runMainInVm(coreExecutionRequestFromPath(projectDir));
+
+    expect(result.compile.compiledGraph.graphErrors.compilationErrors).deep.equals([]);
+    const tablesByName = Object.fromEntries(
+      result.compile.compiledGraph.tables.map((t) => [t.target.name, asPlainObject(t)]),
+    );
+    expect(tablesByName.first.actionDescriptor.bigqueryLabels).deep.equals({
+      team: "analytics",
+      release_date: "2024-01-15",
+    });
+    expect(tablesByName.first.actionDescriptor.jobLabels).deep.equals({
+      env: "prod",
+      release_date: "2024-01-15",
+    });
+    expect(tablesByName.second.actionDescriptor.bigqueryLabels).deep.equals({
+      team: "analytics",
+      release_date: "2024-01-15",
+      tier: "gold",
+    });
+    expect(tablesByName.second.actionDescriptor.jobLabels).deep.equals({
+      env: "prod",
+      release_date: "2024-01-15",
+      tier: "gold",
+    });
+  });
 });

@@ -164,6 +164,10 @@ export class Table extends ActionBuilder<dataform.Table> {
     if (config.filename) {
       this.proto.fileName = config.filename;
     }
+    const alias = this.configureAlias(this.unverifiedConfig, this.proto.target, fileName);
+    if (alias) {
+      this.proto.alias = alias;
+    }
 
     if (config.dependOnDependencyAssertions) {
       this.setDependOnDependencyAssertions(config.dependOnDependencyAssertions);
@@ -183,6 +187,10 @@ export class Table extends ActionBuilder<dataform.Table> {
     }
     if (config.disabled) {
       this.disabled();
+    }
+    if (config.terminal) {
+      this.terminalAction = true;
+      this.proto.terminal = true;
     }
     if (config.tags) {
       this.tags(config.tags);

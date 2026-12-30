@@ -80,4 +80,82 @@ suite("compilation_sql", () => {
       });
     });
   });
+
+  suite("indexAssertion", () => {
+    const compilationSql = new CompilationSql({ defaultSchema: "dataset" }, "3.0.0");
+    const indexAssertion = (keys: string[]) => compilationSql.indexAssertion("`t`", keys);
+    const expectedSql = (columns: string, groupBy: string) => `
+SELECT
+  *
+FROM (
+  SELECT
+    ${columns},
+    COUNT(1) AS index_row_count
+  FROM \`t\`
+  GROUP BY ${groupBy}
+  ) AS data
+WHERE index_row_count > 1
+`;
+
+    [
+      ["user_id"],
+      ["user_id", "info.id"],
+      ["`info`.`id`", "other.name"],
+      ["info . id", "event_ts"],
+      ["unique_key_1"],
+      ["a, b"],
+      ["(info).id"],
+      ["DATE(event_ts) AS event_date"],
+      ["info.id", "other.id", "DATE(event_ts)"],
+    ].forEach((keys) => {
+      test(`keeps the SQL unchanged for ${keys.join(", ")}`, () => {
+        expect(indexAssertion(keys)).equals(expectedSql(keys.join(", "), keys.join(", ")));
+      });
+    });
+
+    [
+      {
+        description: "fields of different structs with the same name",
+        keys: ["info.id", "other.id"],
+        expected: expectedSql("info.id, other.id AS unique_key_2", "1, 2"),
+      },
+      {
+        description: "field names that differ only in case",
+        keys: ["info.id", "other.ID"],
+        expected: expectedSql("info.id, other.ID AS unique_key_2", "1, 2"),
+      },
+      {
+        description: "backticked field paths",
+        keys: ["`info`.`id`", "other.id"],
+        expected: expectedSql("`info`.`id`, other.id AS unique_key_2", "1, 2"),
+      },
+      {
+        description: "a path with spaces around the dot",
+        keys: ["info . id", "other.id"],
+        expected: expectedSql("info . id, other.id AS unique_key_2", "1, 2"),
+      },
+      {
+        description: "a column named index_row_count",
+        keys: ["index_row_count"],
+        expected: expectedSql("index_row_count AS unique_key_1", "1"),
+      },
+      {
+        description: "a repeated key",
+        keys: ["user_id", "user_id"],
+        expected: expectedSql("user_id, user_id AS unique_key_2", "1, 2"),
+      },
+      {
+        description: "an alias that would repeat a key's name in another case",
+        keys: ["a.id", "b.id", "UNIQUE_KEY_2", "c.unique_key_3"],
+        expected: expectedSql(
+          "a.id, b.id AS unique_key_4, UNIQUE_KEY_2, c.unique_key_3",
+          "1, 2, 3, 4",
+        ),
+      },
+    ].forEach(({ description, keys, expected }) => {
+      test(`aliases clashing keys and groups by position for ${description}`, () => {
+        expect(indexAssertion(keys)).equals(expected);
+      });
+    });
+  });
 });

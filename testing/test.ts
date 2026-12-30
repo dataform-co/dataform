@@ -1,4 +1,17 @@
+import { AsyncLocalStorage } from "async_hooks";
+
 import { IRunContext, IRunResult, Runner, Suite } from "df/testing";
+
+const testExecutionScopeStorage = new AsyncLocalStorage<symbol>();
+
+/**
+ * Returns a unique token identifying the currently executing test attempt (covering its
+ * `beforeEach` hooks, body, and `afterEach` hooks), or `undefined` outside a test execution
+ * (e.g. in suite-level `before` / `after` hooks).
+ */
+export function getCurrentTestExecutionScope(): symbol | undefined {
+  return testExecutionScopeStorage.getStore();
+}
 
 interface ITestOptions {
   name: string;
@@ -63,8 +76,9 @@ export class Test {
         outcome: "failed",
       };
       try {
+        const executionScope = Symbol(path.join(" > "));
         await Promise.race([
-          (async () => {
+          testExecutionScopeStorage.run(executionScope, async () => {
             const hookCtx = {
               ...ctx,
               path,
@@ -81,7 +95,7 @@ export class Test {
                 await afterEach.run(hookCtx);
               }
             }
-          })(),
+          }),
           new Promise((_, reject) => {
             timer = setTimeout(() => {
               result.outcome = "timeout";

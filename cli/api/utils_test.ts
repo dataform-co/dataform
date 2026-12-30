@@ -175,6 +175,7 @@ suite("readConfigFromWorkflowSettings dataformCoreVersion validation", ({ afterE
       yamlContent: 'defaultProject: dataform\ndataformCoreVersion: ""\n',
     },
     { label: "empty workflow_settings.yaml", yamlContent: "" },
+    { label: "comment-only workflow_settings.yaml", yamlContent: "# comment only\n" },
   ]) {
     test(`treats ${label} as unset`, () => {
       const projectDir = tmpDirFixture.createNewTmpDir();
@@ -270,5 +271,32 @@ suite("readConfigFromWorkflowSettings dataformCoreVersion validation", ({ afterE
     expect(() => readConfigFromWorkflowSettings(projectDir)).to.throw(
       /Invalid dataformCoreVersion .*: must be a valid semantic version\./,
     );
+  });
+
+  test("supports YAML merge keys and preserves unquoted dates as strings", () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    fs.writeFileSync(
+      path.join(projectDir, "workflow_settings.yaml"),
+      `
+defaultProject: dataform
+vars: &base_vars
+  release_date: 2024-01-15
+  country: no
+defaultJobLabels:
+  <<: *base_vars
+  env: prod
+`,
+    );
+
+    const config = readConfigFromWorkflowSettings(projectDir);
+    expect(config?.vars).to.deep.equal({
+      release_date: "2024-01-15",
+      country: "no",
+    });
+    expect(config?.defaultJobLabels).to.deep.equal({
+      release_date: "2024-01-15",
+      country: "no",
+      env: "prod",
+    });
   });
 });

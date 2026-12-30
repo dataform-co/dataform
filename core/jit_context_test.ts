@@ -131,6 +131,139 @@ suite("jit_context", () => {
       expect(context.database()).to.equal("db");
     });
 
+    test("ref and resolve support unqualified target aliases and reject qualified aliases", () => {
+      const aliasedRequest = dataform.JitCompilationRequest.create({
+        target: dataform.Target.create({
+          database: "db",
+          schema: "schema",
+          name: "dev_self_tbl",
+        }),
+        dependencies: [
+          dataform.Target.create({
+            database: "ext_db",
+            schema: "ext_schema",
+            name: "very_long_dep",
+          }),
+          dataform.Target.create({
+            database: "db",
+            schema: "schema",
+            name: "dev_other",
+          }),
+        ],
+        targetAliases: [
+          dataform.TargetAlias.create({
+            target: { database: "db", schema: "schema", name: "dev_self_tbl" },
+            alias: "self_alias",
+          }),
+          dataform.TargetAlias.create({
+            target: { database: "ext_db", schema: "ext_schema", name: "very_long_dep" },
+            alias: "dep_alias",
+          }),
+          dataform.TargetAlias.create({
+            target: { database: "ext_db", schema: "ext_schema", name: "very_long_dep" },
+            alias: "dev_other",
+          }),
+        ],
+        filePaths: [],
+      });
+      const context = new SqlActionJitContext(adapter, aliasedRequest);
+      expect(context.ref("dep_alias")).to.equal("`ext_db.ext_schema.very_long_dep`");
+      expect(context.resolve("self_alias")).to.equal("`db.schema.dev_self_tbl`");
+      expect(() => context.ref("ext_schema", "dep_alias")).to.throw(
+        'Action alias "dep_alias" cannot be qualified with a project, dataset, or catalog/namespace. Reference it using "dep_alias" directly.',
+      );
+      expect(() => context.ref("unknown_alias")).to.throw(
+        "Undeclared dependency referenced: unknown_alias",
+      );
+      expect(() => context.ref("dev_other")).to.throw("Ambiguous Action name: dev_other");
+    });
+
+    test("ignores targetAliases for undeclared targets even when caller passes unfiltered list", () => {
+      const context = new SqlActionJitContext(
+        adapter,
+        dataform.JitCompilationRequest.create({
+          target: { database: "db", schema: "schema", name: "self_tbl" },
+          dependencies: [{ database: "db", schema: "schema", name: "declared_dep" }],
+          targetAliases: [
+            {
+              target: { database: "db", schema: "schema", name: "undeclared_dep" },
+              alias: "undeclared_alias",
+            },
+            {
+              target: { database: "db", schema: "schema", name: "undeclared_dep" },
+              alias: "declared_dep",
+            },
+          ],
+          filePaths: [],
+        }),
+      );
+      expect(() => context.ref("undeclared_alias")).to.throw(
+        "Undeclared dependency referenced: undeclared_alias",
+      );
+      expect(() => context.ref("schema", "undeclared_alias")).to.throw(
+        "Undeclared dependency referenced",
+      );
+      expect(context.ref("declared_dep")).to.equal("`db.schema.declared_dep`");
+    });
+
+    test("matches targetAliases when database differs only by undefined vs empty string", () => {
+      const context = new SqlActionJitContext(adapter, {
+        target: { schema: "schema", name: "self_tbl" },
+        // Plain object leaves `database` as `undefined`.
+        dependencies: [{ schema: "schema", name: "dep" }],
+        targetAliases: [
+          {
+            // `Target.create()` populates unset proto3 string fields with `""` via its prototype.
+            target: dataform.Target.create({ schema: "schema", name: "dep" }),
+            alias: "dep_alias",
+          },
+        ],
+      });
+      expect(context.ref("dep_alias")).to.equal(context.ref("dep"));
+    });
+
+    test("self resolves via qualified target even when a dependency alias or other-schema name matches", () => {
+      const context = new SqlActionJitContext(
+        adapter,
+        dataform.JitCompilationRequest.create({
+          target: { database: "db", schema: "schema", name: "dev_self_tbl" },
+          dependencies: [
+            { database: "db", schema: "schema", name: "dep" },
+            { database: "db", schema: "other_schema", name: "dev_self_tbl" },
+          ],
+          targetAliases: [
+            {
+              target: { database: "db", schema: "schema", name: "dep" },
+              alias: "dev_self_tbl",
+            },
+          ],
+          filePaths: [],
+        }),
+      );
+      expect(context.self()).to.equal("`db.schema.dev_self_tbl`");
+
+      const lakehouseContext = new SqlActionJitContext(
+        adapter,
+        dataform.JitCompilationRequest.create({
+          target: {
+            database: "db",
+            schema: "cat.ns",
+            name: "tbl",
+            targetType: dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          },
+          dependencies: [{ database: "db", schema: "schema", name: "dep" }],
+          targetAliases: [
+            {
+              target: { database: "db", schema: "schema", name: "dep" },
+              alias: "tbl",
+            },
+          ],
+          filePaths: [],
+        }),
+      );
+      expect(lakehouseContext.self()).to.equal("`db.cat.ns.tbl`");
+    });
+
     test("data", () => {
       const context = new SqlActionJitContext(adapter, request);
       expect(context.data).to.deep.equal({

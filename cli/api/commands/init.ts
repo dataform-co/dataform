@@ -45,13 +45,18 @@ export async function init(
   }
 
   // The order that fields are set here is preserved in the written yaml.
+  const defaultIcebergConfig = projectConfig.defaultIcebergConfig
+    ? dataform.WorkflowSettings.DefaultIcebergConfig.toObject(
+        dataform.WorkflowSettings.DefaultIcebergConfig.create(projectConfig.defaultIcebergConfig),
+      )
+    : undefined;
   const workflowSettings: dataform.IWorkflowSettings = {
     dataformCoreVersion: version,
     defaultProject: projectConfig.defaultDatabase,
     defaultLocation: projectConfig.defaultLocation,
     defaultDataset: projectConfig.defaultSchema || "dataform",
     defaultAssertionDataset: projectConfig.assertionSchema || "dataform_assertions",
-    defaultIcebergConfig: projectConfig.defaultIcebergConfig,
+    defaultIcebergConfig,
   };
   if (projectConfig.databaseSuffix) {
     workflowSettings.projectSuffix = projectConfig.databaseSuffix;
@@ -68,11 +73,13 @@ export async function init(
   if (projectConfig.builtinAssertionNamePrefix) {
     workflowSettings.builtinAssertionNamePrefix = projectConfig.builtinAssertionNamePrefix;
   }
-  if (projectConfig.defaultIcebergConfig) {
-    workflowSettings.defaultIcebergConfig = projectConfig.defaultIcebergConfig;
-  }
   if (projectConfig.defaultLakehouseConfig) {
-    workflowSettings.defaultLakehouseConfig = projectConfig.defaultLakehouseConfig;
+    workflowSettings.defaultLakehouseConfig =
+      dataform.WorkflowSettings.DefaultLakehouseConfig.toObject(
+        dataform.WorkflowSettings.DefaultLakehouseConfig.create(
+          projectConfig.defaultLakehouseConfig,
+        ),
+      );
   }
 
   fs.writeFileSync(workflowSettingsYamlPath, dumpYaml(workflowSettings));

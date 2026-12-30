@@ -39,6 +39,7 @@ const SCRATCH_DATASET_PREFIX = {
   DS_EXISTING: "df_e2e_lh_ds_existing",
   DS_IGNORE: "df_e2e_lh_ds_ignore",
   MISSING_NS: "df_e2e_lh_missing_ns",
+  PROPERTY_GRAPH: "df_e2e_lh_pg",
 } as const;
 
 type ScratchDatasetPrefix = (typeof SCRATCH_DATASET_PREFIX)[keyof typeof SCRATCH_DATASET_PREFIX];
@@ -952,6 +953,7 @@ SELECT * FROM \${ref("std_inc")}`,
 
       const schemasCalls: Array<string | undefined> = [];
       const executedStatements: string[] = [];
+      const deletedTargets: dataform.ITarget[] = [];
       const stubAdapter: IDbAdapter = {
         execute: async (statement: string) => {
           executedStatements.push(statement);
@@ -978,7 +980,9 @@ SELECT * FROM \${ref("std_inc")}`,
             fields: [],
           });
         },
-        deleteTable: async () => {},
+        deleteTable: async (target: dataform.ITarget) => {
+          deletedTargets.push(target);
+        },
         setMetadata: async () => {},
       };
 
@@ -986,7 +990,8 @@ SELECT * FROM \${ref("std_inc")}`,
       const incAction = executionGraph.actions.find((a) => a.target?.name === "std_inc");
       const tableAction = executionGraph.actions.find((a) => a.target?.name === "std_table");
 
-      // ExecutionSql emits standard 3-part DDL (not Lakehouse scratch-table / no-DROP-VIEW paths).
+      // ExecutionSql emits standard 3-part DDL (not the Lakehouse scratch-table path, and without
+      // inline DROP VIEW — type conflicts are handled via dbadapter.deleteTable in Runner).
       const incSql = incAction?.tasks?.[0]?.statement || "";
       expect(incSql).to.include(
         `FROM \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}.INFORMATION_SCHEMA.COLUMNS\``,
@@ -995,13 +1000,16 @@ SELECT * FROM \${ref("std_inc")}`,
       expect(incSql).to.not.include("expiration_timestamp");
 
       const tableSql = tableAction?.tasks?.[0]?.statement || "";
+      expect(tableSql).to.not.include("drop view");
       expect(tableSql).to.include(
-        `drop view if exists \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}.std_table\``,
+        `create or replace table \`${INTEGRATION_TEST_PROJECT}.${dottedDataset}.std_table\``,
       );
 
-      // Runner treats the missing dotted dataset as a normal dataset and emits CREATE SCHEMA.
+      // Runner treats the missing dotted dataset as a normal dataset, emits CREATE SCHEMA, and
+      // deletes the conflicting VIEW for `std_table` through dbadapter.deleteTable().
       const runResult = await dfapi.run(stubAdapter, executionGraph).result();
       expect(runResult.status).equals(dataform.RunResult.ExecutionStatus.SUCCESSFUL);
+      expect(deletedTargets.map((target) => target.name)).to.eql(["std_table"]);
       expect(schemasCalls).to.eql([INTEGRATION_TEST_PROJECT]);
       expect(
         executedStatements.some((stmt) =>
@@ -1070,6 +1078,126 @@ SELECT * FROM \${ref("std_inc")}`,
       await mockedBqAdapter.deleteTable(incAction.target);
       expect(restSetMetadataCalled).equals(true);
       expect(restDeleteCalled).equals(true);
+    },
+  );
+
+  test(
+    "property graph: supports 4-part Lakehouse ref, dotted string and BigLake URI sources end-to-end",
+    { timeout: 180000 },
+    async () => {
+      await withLakehouseProject(
+        SCRATCH_DATASET_PREFIX.PROPERTY_GRAPH,
+        async ({ projectDir, scratchDataset, registerTableForCleanup }) => {
+          const customersTable = makeUniqueTableName("pg_customers");
+          const ordersTable = makeUniqueTableName("pg_orders");
+          const graphName = "LakehouseGraph";
+          registerTableForCleanup(customersTable);
+          registerTableForCleanup(ordersTable);
+
+          // Pre-create external Lakehouse orders table referenced by 4-part string and BigLake URI.
+          await lakehouseExecutor.execute(
+            `CREATE OR REPLACE TABLE \`${INTEGRATION_TEST_PROJECT}.${lakehouseSchema}.${ordersTable}\` AS
+SELECT 10 AS order_id, 1 AS customer_id`,
+          );
+
+          writeDefinitionFile(
+            projectDir,
+            `${customersTable}.sqlx`,
+            `config { type: "table", lakehouse: {} }
+SELECT 1 AS id, 'Alice' AS name`,
+          );
+
+          writeDefinitionFile(
+            projectDir,
+            "graph.yaml",
+            `version: 0.2.0.dev0/google
+semantic_model:
+  - name: ${graphName}
+    entities:
+      - name: Customer
+        source:
+          ref:
+            name: ${customersTable}
+            catalog: ${INTEGRATION_TEST_LAKEHOUSE_CATALOG}
+            namespace: ${INTEGRATION_TEST_LAKEHOUSE_NAMESPACE}
+        primary_key: id
+      - name: OrdersByString
+        source: ${INTEGRATION_TEST_PROJECT}.${lakehouseSchema}.${ordersTable}
+        primary_key: order_id
+      - name: OrdersByUri
+        source: biglake.googleapis.com/projects/${INTEGRATION_TEST_PROJECT}/catalogs/${INTEGRATION_TEST_LAKEHOUSE_CATALOG}/namespaces/${INTEGRATION_TEST_LAKEHOUSE_NAMESPACE}/tables/${ordersTable}
+        primary_key: order_id
+    relationships:
+      - name: Placed
+        from: OrdersByString
+        to: Customer
+        from_columns: customer_id
+        to_columns: id
+`,
+          );
+
+          const compileRes = await runCli("compile", [projectDir, "--json"]);
+          expect(
+            compileRes.exitCode,
+            `stdout:\n${compileRes.stdout}\nstderr:\n${compileRes.stderr}`,
+          ).equals(0);
+          const compiledGraph = dataform.CompiledGraph.fromObject(JSON.parse(compileRes.stdout));
+          expect(compiledGraph.propertyGraphs).to.have.lengthOf(1);
+          expect(compiledGraph.propertyGraphs[0].target?.targetType).to.not.equal(
+            dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          );
+          expect(compiledGraph.propertyGraphs[0].dependencyTargets).to.have.lengthOf(1);
+          expect(compiledGraph.propertyGraphs[0].dependencyTargets[0].targetType).equals(
+            dataform.TargetType.TARGET_TYPE_LAKEHOUSE,
+          );
+
+          const runRes = await runDataform(projectDir);
+          expect(runRes.exitCode, `stdout:\n${runRes.stdout}\nstderr:\n${runRes.stderr}`).equals(0);
+          const parsedRun = parseRunResultJson(runRes);
+          const graphAction = parsedRun.actions?.find(
+            (a: dataform.IActionResult) =>
+              a.target?.name === graphName && a.target?.schema === scratchDataset,
+          );
+          expect(graphAction?.status).equals(dataform.ActionResult.ExecutionStatus.SUCCESSFUL);
+
+          const { rows: metaRows } = await lakehouseExecutor.execute(
+            `SELECT ddl FROM \`${INTEGRATION_TEST_PROJECT}.${scratchDataset}\`.INFORMATION_SCHEMA.PROPERTY_GRAPHS WHERE property_graph_name = '${graphName}'`,
+          );
+          expect(metaRows).to.have.lengthOf(1);
+          expect(metaRows[0].ddl).to.contain(
+            `\`${INTEGRATION_TEST_PROJECT}.${lakehouseSchema}.${customersTable}\``,
+          );
+          expect(metaRows[0].ddl).to.contain(
+            `\`${INTEGRATION_TEST_PROJECT}.${lakehouseSchema}.${ordersTable}\``,
+          );
+
+          const { rows: graphRows } = await lakehouseExecutor.execute(
+            `GRAPH \`${INTEGRATION_TEST_PROJECT}.${scratchDataset}.${graphName}\`
+MATCH (o:OrdersByString)-[:Placed]->(c:Customer)
+RETURN o.order_id AS order_id, c.name AS customer_name`,
+          );
+          expect(graphRows).to.eql([{ order_id: 10, customer_name: "Alice" }]);
+
+          // Verify OpenLineage skips the 4-part Lakehouse dependency while emitting the 3-part graph output.
+          const executionGraph = await dfapi.build(compiledGraph, {}, dbadapter);
+          const execGraphAction = executionGraph.actions.find((a) => a.target?.name === graphName);
+          const lineageEvent = new LineagePayloadBuilder(projectDir).build(
+            execGraphAction,
+            dataform.ActionResult.create({
+              status: dataform.ActionResult.ExecutionStatus.SUCCESSFUL,
+            }),
+            INTEGRATION_TEST_PROJECT,
+            INTEGRATION_TEST_LAKEHOUSE_LOCATION,
+          );
+          expect(lineageEvent.inputs).to.eql([]);
+          expect(lineageEvent.outputs).to.eql([
+            {
+              namespace: "bigquery",
+              name: `${INTEGRATION_TEST_PROJECT}.${scratchDataset}.${graphName}`,
+            },
+          ]);
+        },
+      );
     },
   );
 });

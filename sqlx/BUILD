@@ -6,6 +6,7 @@ package(default_visibility = ["//visibility:public"])
 ts_library(
     name = "lexer",
     srcs = [
+        "js_lex_state.ts",
         "lexer.ts",
     ],
     deps = [

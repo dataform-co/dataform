@@ -355,6 +355,11 @@ SELECT 1 as id
   });
 
   suite("unit tests", ({ beforeEach }) => {
+    // Returns rows a, b. Tests below expect them in another order.
+    const LETTERS_DATASET = `
+config { type: "table" }
+SELECT letter FROM UNNEST(["a", "b"]) AS letter ORDER BY letter
+`;
     let projectDir: string;
 
     beforeEach("setup test project", async () => {
@@ -426,6 +431,62 @@ select 2
           name: "example_test",
           successful: false,
           messages: ['For row 0 and column "f0_": expected "2", but saw "1".'],
+        },
+      ]);
+    });
+
+    test("ignoreRowOrder passes when only the row order differs", async () => {
+      writeDefinitionFile(projectDir, "letters.sqlx", LETTERS_DATASET);
+      writeDefinitionFile(
+        projectDir,
+        "letters_test.sqlx",
+        `
+config { type: "test", dataset: "letters", ignoreRowOrder: true }
+SELECT letter FROM UNNEST(["b", "a"]) AS letter WITH OFFSET ORDER BY offset
+`,
+      );
+
+      const testResult = await runCli("test", [
+        projectDir,
+        "--credentials",
+        CREDENTIALS_PATH,
+        "--json",
+      ]);
+
+      expect(testResult.exitCode).equals(0);
+      expect(JSON.parse(testResult.stdout)).deep.equals([
+        { name: "letters_test", successful: true },
+      ]);
+    });
+
+    test("ignoreRowOrder lists missing and unexpected rows", async () => {
+      writeDefinitionFile(projectDir, "letters.sqlx", LETTERS_DATASET);
+      writeDefinitionFile(
+        projectDir,
+        "letters_test.sqlx",
+        `
+config { type: "test", dataset: "letters", ignoreRowOrder: true }
+SELECT letter FROM UNNEST(["c", "a"]) AS letter WITH OFFSET ORDER BY offset
+`,
+      );
+
+      const testResult = await runCli("test", [
+        projectDir,
+        "--credentials",
+        CREDENTIALS_PATH,
+        "--json",
+      ]);
+
+      expect(testResult.exitCode).equals(1);
+      expect(JSON.parse(testResult.stdout)).deep.equals([
+        {
+          name: "letters_test",
+          successful: false,
+          messages: [
+            "Ignoring row order, 1 expected row was missing and 1 unexpected row was found.",
+            'Missing row (expected 1, saw 0): {"letter": "c"}',
+            'Unexpected row (expected 0, saw 1): {"letter": "b"}',
+          ],
         },
       ]);
     });
@@ -519,6 +580,65 @@ SELECT * FROM (SELECT 1 AS id) WHERE id >= min_id
 
       expect(runResult.stderr).to.not.match(/--timeout only bounds project compilation/);
     });
+  });
+
+  test("--filter selects actions by tag filter, plus their dependents", async () => {
+    const projectDir = tmpDirFixture.createNewTmpDir();
+    await setupProject(tmpDirFixture, projectDir);
+    writeDefinitionFile(
+      projectDir,
+      "both.sqlx",
+      `config { type: "view", tags: ["a", "b"] }\nSELECT 1 AS id`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "only_a.sqlx",
+      `config { type: "view", tags: ["a"] }\nSELECT 1 AS id`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "a_and_c.sqlx",
+      `config { type: "view", tags: ["a", "c"] }\nSELECT 1 AS id`,
+    );
+    writeDefinitionFile(
+      projectDir,
+      "both_child.sqlx",
+      `config { type: "view" }\nSELECT * FROM \${ref("both")}`,
+    );
+    // Only selected if the filter were read as (tags:a AND tags:b) OR NOT tags:c.
+    writeDefinitionFile(projectDir, "untagged.sqlx", `config { type: "view" }\nSELECT 1 AS id`);
+
+    const result = await runCli("run", [
+      projectDir,
+      "--credentials",
+      CREDENTIALS_PATH,
+      "--build-only",
+      "--json",
+      "--filter",
+      "tags:a AND tags:b OR NOT tags:c",
+      "--include-dependents",
+    ]);
+
+    // OR binds tighter: tags:a AND (tags:b OR NOT tags:c).
+    expect(result.exitCode, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`).equals(0);
+    const executionGraph = JSON.parse(result.stdout);
+    expect(
+      executionGraph.actions.map((action: dataform.IExecutionAction) => action.target.name).sort(),
+    ).deep.equals(["both", "both_child", "only_a"]);
+    expect(executionGraph.runConfig.filter).equals("tags:a AND tags:b OR NOT tags:c");
+
+    // A filter that matches nothing selects nothing, never everything, and isn't an error.
+    const emptyResult = await runCli("run", [
+      projectDir,
+      "--credentials",
+      CREDENTIALS_PATH,
+      "--build-only",
+      "--json",
+      "--filter",
+      "tags:nope",
+    ]);
+    expect(emptyResult.exitCode, emptyResult.stderr).equals(0);
+    expect(JSON.parse(emptyResult.stdout).actions ?? []).deep.equals([]);
   });
 
   suite("json output", ({ before, beforeEach, after }) => {

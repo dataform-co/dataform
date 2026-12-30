@@ -57,6 +57,9 @@ message TableMetadata {
     UNKNOWN = 0;
     TABLE = 1;
     VIEW = 2;
+    MATERIALIZED_VIEW = 3;
+    EXTERNAL = 4;
+    SNAPSHOT = 5;
   }
   Type type = 6;
 
@@ -67,6 +70,8 @@ message TableMetadata {
 
   message BigQuery {
     bool has_streaming_buffer = 1;
+    // Raw BigQuery `Table.type`, kept so that errors can name types this enum doesn't know yet.
+    string raw_type = 2;
   }
   BigQuery bigquery = 8;
 

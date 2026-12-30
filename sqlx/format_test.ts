@@ -7,6 +7,16 @@ import { suite, test } from "df/testing";
 
 suite("@dataform/sqlx", () => {
   suite("formatter", () => {
+    test("formats JavaScript consistently", () => {
+      const input = "function foo(){return 1;}";
+      const expected = "function foo() {\n  return 1;\n}\n";
+
+      const formatted = format(input, "js");
+
+      expect(formatted).equal(expected);
+      expect(format(formatted, "js")).equal(formatted);
+    });
+
     test("correctly formats a simple SQLX file", async () => {
       const filePath = path.join(process.env.TEST_TMPDIR, "simple.sqlx");
       const fileContents = `config { type: "view",
@@ -187,6 +197,29 @@ input "something" {
 }
 `);
     });
+    test("formats a line comment trailing a closing parenthesis idempotently", async () => {
+      const filePath = path.join(process.env.TEST_TMPDIR, "comment_after_parenthesis.sqlx");
+      const fileContents = `config { type: "view"} 
+WITH int_table AS (
+SELECT 1 as id) -- test
+SELECT 1`;
+      const expected = `config {
+  type: "view"
+}
+
+WITH
+  int_table AS (
+  SELECT
+    1 AS id)
+  -- test
+SELECT
+  1
+`;
+      fs.writeFileSync(filePath, fileContents);
+      expect(await formatFile(filePath)).equal(expected);
+      expect(format(expected, "sqlx")).equal(expected);
+    });
+
     test("Backslashes within regex don't cause 'r' prefix to separate.", async () => {
       const fileContents = `select regexp_extract("", r'abc\\de\\'fg select * from self()'), 'bar'`;
       expect(format(fileContents, "sqlx")).equal(`SELECT
@@ -286,6 +319,212 @@ post_operations {
     """1""" AS inner_sql
 }
 `);
+    });
+
+    test("preserves backtick-quoted identifiers containing comment syntax and escapes", async () => {
+      const filePath = path.join(process.env.TEST_TMPDIR, "backtick_identifiers.sqlx");
+      const fileContents = `config {
+  type: "table",
+}
+
+SELECT
+  source_data_json.timestamp,
+  source_data_json.\`TEMPERATURE--BODY\`,
+  source_data_json.\`ENERGY_ACTIVE_IMPORT_REGISTER--BODY\`,
+
+   FROM
+  \`XXX.YYY.ZZZ\`
+`;
+      const expected = `config {
+  type: "table",
+}
+
+SELECT
+  source_data_json.timestamp,
+  source_data_json.\`TEMPERATURE--BODY\`,
+  source_data_json.\`ENERGY_ACTIVE_IMPORT_REGISTER--BODY\`,
+FROM
+  \`XXX.YYY.ZZZ\`
+`;
+      fs.writeFileSync(filePath, fileContents);
+      expect(await formatFile(filePath)).equal(expected);
+
+      const edgeCases = `SELECT \`unclosed
+SELECT
+  \`a/*b*/c\`,
+  \`d#e\`,
+  \`f\\\`--g\`,
+  \`h'i"j\`,
+  \`select\`,
+  \`col_$&_$$\`,
+  \`col--\${suffix}\`
+FROM
+  \`my-project.\${dataset}.my_table\`
+
+pre_operations {
+  select \`k}--m\` from t
+}
+`;
+      const expectedEdgeCases = `SELECT
+  \`unclosed
+SELECT
+  \`a/*b*/c\`,
+  \`d#e\`,
+  \`f\\\`--g\`,
+  \`h'i"j\`,
+  \`select\`,
+  \`col_$&_$$\`,
+  \`col--\${suffix}\`
+FROM
+  \`my-project.\${dataset}.my_table\`
+
+pre_operations {
+  SELECT
+    \`k}--m\`
+  FROM
+    t
+}
+`;
+      const formatted = format(edgeCases, "sqlx");
+      expect(formatted).equal(expectedEdgeCases);
+      expect(format(formatted, "sqlx")).equal(formatted);
+    });
+
+    test("preserves multiline JS and SQL strings inside queries and inner SQL blocks", async () => {
+      const filePath = path.join(process.env.TEST_TMPDIR, "multiline_strings_blocks.sqlx");
+      const fileContents = `SELECT
+  \${when(incremental(),
+    \`SELECT * FROM
+\${ref("a")}
+WHERE x = 1\`,
+    "hello \\
+world"
+  )},
+  \${
+    /* unaligned
+block comment */
+    1
+  }
+
+pre_operations {
+  SELECT
+    \${when(incremental(),
+      \`1\`,
+      \`2
++ 3\`
+    )}
+}
+
+post_operations {
+  SELECT """multi
+line
+string""" AS s
+}`;
+      const expected = `SELECT
+  \${
+    when(incremental(),
+      \`SELECT * FROM
+\${ref("a")}
+WHERE x = 1\`,
+      "hello \\
+world"
+    )
+  }
+  ,
+  \${
+    /* unaligned
+block comment */
+    1
+  }
+
+pre_operations {
+  SELECT
+    \${
+      when(incremental(),
+        \`1\`,
+        \`2
++ 3\`
+      )
+    }
+}
+
+post_operations {
+  SELECT
+    """multi
+line
+string""" AS s
+}
+`;
+      fs.writeFileSync(filePath, fileContents);
+      expect(await formatFile(filePath)).equal(expected);
+      expect(format(expected, "sqlx")).equal(expected);
+    });
+
+    test("formats hash comments without swallowing code on CRLF lines or splitting apostrophes", async () => {
+      const crlfInput = [
+        'config { type: "table" }',
+        "SELECT",
+        "  1 AS a, # first",
+        "  2 AS b,",
+        "  3 AS c",
+      ].join("\r\n");
+      const crlfExpected = `config {
+  type: "table"
+}
+
+SELECT
+  1 AS a,
+  # first
+  2 AS b,
+  3 AS c
+`;
+      const formattedCrlf = format(crlfInput, "sqlx");
+      expect(formattedCrlf).equal(crlfExpected);
+      expect(format(formattedCrlf, "sqlx")).equal(crlfExpected);
+
+      const crlfCtePath = path.join(process.env.TEST_TMPDIR, "crlf_hash_cte.sqlx");
+      const crlfCteInput = ["WITH a AS ( # comment", "  SELECT 1", ")", "SELECT * FROM a"].join(
+        "\r\n",
+      );
+      const crlfCteExpected = `WITH
+  a AS (
+    # comment
+  SELECT
+    1 )
+SELECT
+  *
+FROM
+  a
+`;
+      fs.writeFileSync(crlfCtePath, crlfCteInput);
+      expect(await formatFile(crlfCtePath)).equal(crlfCteExpected);
+      expect(format(crlfCteExpected, "sqlx")).equal(crlfCteExpected);
+
+      const apostropheInput = `config { type: "table" }
+
+pre_operations {
+  # don't
+  SELECT 2
+}
+
+SELECT 1 AS x
+`;
+      const apostropheExpected = `config {
+  type: "table"
+}
+
+SELECT
+  1 AS x
+
+pre_operations {
+  # don't
+  SELECT
+    2
+}
+`;
+      const formattedApostrophe = format(apostropheInput, "sqlx");
+      expect(formattedApostrophe).equal(apostropheExpected);
+      expect(format(formattedApostrophe, "sqlx")).equal(apostropheExpected);
     });
   });
 

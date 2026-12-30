@@ -162,6 +162,10 @@ export class Operation extends ActionBuilder<dataform.Operation> {
     if (config.disabled) {
       this.disabled();
     }
+    if (config.terminal) {
+      this.terminalAction = true;
+      this.proto.terminal = true;
+    }
     if (config.tags) {
       this.tags(config.tags);
     }
@@ -186,6 +190,10 @@ export class Operation extends ActionBuilder<dataform.Operation> {
     }
     if (config.filename) {
       this.proto.fileName = config.filename;
+    }
+    const alias = this.configureAlias(unverifiedConfig, this.proto.target, fileName);
+    if (alias) {
+      this.proto.alias = alias;
     }
     if (config.reservation) {
       if (!this.proto.actionDescriptor) {

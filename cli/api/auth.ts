@@ -10,8 +10,13 @@ export const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platf
  * impersonated client to be created synchronously.
  */
 export class DeferredAuthClient extends AuthClient {
-  constructor(private readonly resolveClient: () => Promise<AuthClient>) {
-    super();
+  constructor(
+    private readonly resolveClient: () => Promise<AuthClient>,
+    universeDomain?: string,
+  ) {
+    // Impersonated reads the source client's universe at construction time, before this
+    // client is resolved, and rejects a mismatch. Keep them on the same universe.
+    super(universeDomain ? { universeDomain } : undefined);
   }
 
   public async getAccessToken(): Promise<{
@@ -35,11 +40,15 @@ export function createImpersonatedClient(
   targetPrincipal: string,
   sourceClient: AuthClient,
   extraScopes: readonly string[] = [],
+  universeDomain?: string,
 ): Impersonated {
   return new Impersonated({
     sourceClient,
     targetPrincipal,
     targetScopes: [CLOUD_PLATFORM_SCOPE, ...extraScopes],
+    // Unset inherits the source client's universe (googleapis.com by default). An explicit
+    // value must match sourceClient.universeDomain or Impersonated throws.
+    ...(universeDomain ? { universeDomain } : {}),
   });
 }
 
@@ -56,14 +65,22 @@ export function createAuthClient(
   if (!credentials.impersonateServiceAccount) {
     return undefined;
   }
+  // Empty string is the proto default; omit it so auth stays on googleapis.com.
+  const universeDomain = credentials.universeDomain || undefined;
   if (!sourceClient) {
     const sourceAuth = new GoogleAuth({
       credentials: credentials.credentials && JSON.parse(credentials.credentials),
       scopes: [CLOUD_PLATFORM_SCOPE],
+      universeDomain,
     });
-    sourceClient = new DeferredAuthClient(() => sourceAuth.getClient());
+    sourceClient = new DeferredAuthClient(() => sourceAuth.getClient(), universeDomain);
   }
-  return createImpersonatedClient(credentials.impersonateServiceAccount, sourceClient, extraScopes);
+  return createImpersonatedClient(
+    credentials.impersonateServiceAccount,
+    sourceClient,
+    extraScopes,
+    universeDomain,
+  );
 }
 
 /**

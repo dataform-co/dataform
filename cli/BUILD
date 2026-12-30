@@ -56,7 +56,6 @@ ts_library(
     srcs = ["index_test_base.ts"],
     deps = [
         "//:node_modules/@types/fs-extra",
-        "//:node_modules/@types/js-yaml",
         "//:node_modules/@types/node",
         "//:node_modules/fs-extra",
         "//:node_modules/js-yaml",
@@ -96,7 +95,6 @@ ts_test_suite(
         ":index_test_base",
         "//:node_modules/@types/chai",
         "//:node_modules/@types/fs-extra",
-        "//:node_modules/@types/js-yaml",
         "//:node_modules/@types/node",
         "//:node_modules/chai",
         "//:node_modules/fs-extra",
@@ -141,7 +139,6 @@ ts_test_suite(
         ":index_test_base",
         "//:node_modules/@types/chai",
         "//:node_modules/@types/fs-extra",
-        "//:node_modules/@types/js-yaml",
         "//:node_modules/@types/node",
         "//:node_modules/chai",
         "//:node_modules/fs-extra",
