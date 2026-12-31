@@ -7,7 +7,14 @@ import {
   exampleBuiltInAssertions,
   exampleBuiltInAssertionsAsYaml,
 } from "df/core/actions/index_test";
-import { asPlainObject, suite, test } from "df/testing";
+import { dataform } from "df/protos/ts";
+import {
+  asPlainObject,
+  suite,
+  test,
+  writeDefinitionFile,
+  writeWorkflowSettingsFile,
+} from "df/testing";
 import { TmpDirFixture } from "df/testing/fixtures";
 import {
   coreExecutionRequestFromPath,
@@ -379,6 +386,94 @@ ${exampleBuiltInAssertionsAsYaml.inputActionConfigBlock}
         query: "\n      SELECT 1",
       },
     ]);
+  });
+
+  suite("falsy options in legacy bigquery block on view", () => {
+    const compile = (config: string, definition = "definition.sqlx") => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        definition,
+        definition.endsWith(".js")
+          ? config
+          : `config { type: "view", materialized: true, ${config} }\nSELECT 1 AS id`,
+      );
+      return runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+    };
+    const errorMessages = (graph: dataform.ICompiledGraph) =>
+      graph.graphErrors.compilationErrors.map(({ message }) => message);
+
+    [
+      `partitionBy: ""`,
+      `partitionBy: undefined`,
+      `clusterBy: undefined`,
+      `labels: undefined`,
+      `additionalOptions: undefined`,
+    ].forEach((options) => {
+      test(`{ ${options} } compiles as it does at the top level`, () => {
+        const nested = compile(`bigquery: { ${options} }`);
+        const topLevel = compile(options);
+
+        expect(errorMessages(topLevel)).deep.equals([]);
+        expect(errorMessages(nested)).deep.equals([]);
+        expect(asPlainObject(nested.tables)).deep.equals(asPlainObject(topLevel.tables));
+      });
+    });
+
+    test("undefined does not override the top-level option", () => {
+      const graph = compile(`partitionBy: "d", bigquery: { partitionBy: undefined }`);
+
+      expect(errorMessages(graph)).deep.equals([]);
+      expect(graph.tables[0].bigquery.partitionBy).equals("d");
+    });
+
+    test("other values override the top-level option", () => {
+      const graph = compile(
+        `partitionBy: "a", clusterBy: ["b"], bigquery: { partitionBy: "", clusterBy: ["c"] }`,
+      );
+
+      expect(errorMessages(graph)).deep.equals([]);
+      expect(graph.tables[0].bigquery.partitionBy).equals("");
+      expect(graph.tables[0].bigquery.clusterBy).deep.equals(["c"]);
+    });
+
+    test("unknown options are rejected by name", () => {
+      ["undefined", "false", "true"].forEach((value) => {
+        const messages = errorMessages(compile(`bigquery: { unknownOption: ${value} }`));
+
+        expect(messages.length).equals(1);
+        expect(messages[0]).contains('Unexpected property "unknownOption" in BigQuery');
+      });
+    });
+
+    test("empty values of the wrong type are rejected by name", () => {
+      [
+        ["partitionBy", "null"],
+        ["labels", "null"],
+        ["labels", `""`],
+        ["clusterBy", "false"],
+      ].forEach(([option, value]) => {
+        const messages = errorMessages(compile(`bigquery: { ${option}: ${value} }`));
+
+        expect(messages.length).equals(1);
+        expect(messages[0]).contains(`Unexpected empty value for "${option}"`);
+      });
+    });
+
+    test("a config object shared between actions is not modified", () => {
+      const graph = compile(
+        `
+const bigquery = { clusterBy: ["c"], partitionBy: "", labels: undefined };
+publish("a", { type: "view", materialized: true, bigquery }).query("SELECT 1 AS id");
+publish("b", { type: "view", materialized: true, bigquery }).query(JSON.stringify(Object.keys(bigquery)));`,
+        "definition.js",
+      );
+
+      expect(errorMessages(graph)).deep.equals([]);
+      expect(graph.tables.map((table) => table.bigquery.clusterBy)).deep.equals([["c"], ["c"]]);
+      expect(graph.tables[1].query).equals('["clusterBy","partitionBy","labels"]');
+    });
   });
 
   test("rejects unknown empty object block on view", () => {

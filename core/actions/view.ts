@@ -3,6 +3,7 @@ import {
   ActionBuilder,
   ILegacyBigQueryOptions,
   ILegacyTableAssertions,
+  LegacyConfigConverter,
   TableType,
 } from "df/core/actions";
 import { IncrementalTable } from "df/core/actions/incremental_table";
@@ -652,27 +653,8 @@ export class View extends ActionBuilder<dataform.Table> {
         ]),
         "BigQuery view config",
       );
-      // Shallow-clone before the delete-loop below so we don't mutate a caller-shared object.
-      unverifiedConfig.bigquery = { ...unverifiedConfig.bigquery };
-      if (!!unverifiedConfig.bigquery.labels) {
-        unverifiedConfig.labels = unverifiedConfig.bigquery.labels;
-        delete unverifiedConfig.bigquery.labels;
-      }
-      if (!!unverifiedConfig.bigquery.additionalOptions) {
-        unverifiedConfig.additionalOptions = unverifiedConfig.bigquery.additionalOptions;
-        delete unverifiedConfig.bigquery.additionalOptions;
-      }
-      if (!!unverifiedConfig.bigquery.partitionBy) {
-        unverifiedConfig.partitionBy = unverifiedConfig.bigquery.partitionBy;
-        delete unverifiedConfig.bigquery.partitionBy;
-      }
-      if (!!unverifiedConfig.bigquery.clusterBy) {
-        unverifiedConfig.clusterBy = unverifiedConfig.bigquery.clusterBy;
-        delete unverifiedConfig.bigquery.clusterBy;
-      }
-      if (Object.keys(unverifiedConfig.bigquery).length === 0) {
-        delete unverifiedConfig.bigquery;
-      }
+      unverifiedConfig =
+        LegacyConfigConverter.insertLegacyBigQueryOptionsToConfigProto(unverifiedConfig);
     }
 
     if (unverifiedConfig.lakehouse !== undefined) {
