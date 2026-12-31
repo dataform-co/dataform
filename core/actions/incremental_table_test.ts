@@ -253,6 +253,111 @@ select \${incremental()} as is_incremental`,
     );
   });
 
+  suite("falsy options in legacy bigquery block on incremental", () => {
+    const compile = (config: string, definition = "definition.sqlx") => {
+      const projectDir = tmpDirFixture.createNewTmpDir();
+      writeWorkflowSettingsFile(projectDir, VALID_WORKFLOW_SETTINGS_YAML);
+      writeDefinitionFile(
+        projectDir,
+        definition,
+        definition.endsWith(".js")
+          ? config
+          : `config { type: "incremental", ${config} }\nSELECT 1 AS id`,
+      );
+      return runMainInVm(coreExecutionRequestFromPath(projectDir)).compile.compiledGraph;
+    };
+    const errorMessages = (graph: dataform.ICompiledGraph) =>
+      graph.graphErrors.compilationErrors.map(({ message }) => message);
+
+    [
+      `partitionBy: ""`,
+      `partitionBy: undefined`,
+      `clusterBy: undefined`,
+      `labels: undefined`,
+      `additionalOptions: undefined`,
+      `partitionBy: "d", requirePartitionFilter: false`,
+      `requirePartitionFilter: undefined`,
+      `partitionBy: "d", partitionExpirationDays: 0`,
+      `partitionExpirationDays: undefined`,
+      `iceberg: undefined`,
+      `updatePartitionFilter: undefined`,
+      `incrementalPredicates: undefined`,
+      `updatePartitionFilter: ""`,
+    ].forEach((options) => {
+      test(`{ ${options} } compiles as it does at the top level`, () => {
+        const nested = compile(`bigquery: { ${options} }`);
+        const topLevel = compile(options);
+
+        expect(errorMessages(topLevel)).deep.equals([]);
+        expect(errorMessages(nested)).deep.equals([]);
+        expect(asPlainObject(nested.tables)).deep.equals(asPlainObject(topLevel.tables));
+      });
+    });
+
+    test("undefined does not override the top-level option", () => {
+      const graph = compile(`partitionBy: "d", bigquery: { partitionBy: undefined }`);
+
+      expect(errorMessages(graph)).deep.equals([]);
+      expect(graph.tables[0].bigquery.partitionBy).equals("d");
+    });
+
+    test("other values override the top-level option", () => {
+      const graph = compile(
+        `partitionBy: "a", clusterBy: ["b"], bigquery: { partitionBy: "", clusterBy: ["c"] }`,
+      );
+
+      expect(errorMessages(graph)).deep.equals([]);
+      expect(graph.tables[0].bigquery.partitionBy).equals("");
+      expect(graph.tables[0].bigquery.clusterBy).deep.equals(["c"]);
+    });
+
+    test("false overrides true at the top level", () => {
+      const graph = compile(
+        `partitionBy: "d", requirePartitionFilter: true, bigquery: { requirePartitionFilter: false }`,
+      );
+
+      expect(errorMessages(graph)).deep.equals([]);
+      expect(asPlainObject(graph.tables[0].bigquery)).deep.equals({ partitionBy: "d" });
+    });
+
+    test("unknown options are rejected by name", () => {
+      ["undefined", "false", "true"].forEach((value) => {
+        const messages = errorMessages(compile(`bigquery: { unknownOption: ${value} }`));
+
+        expect(messages.length).equals(1);
+        expect(messages[0]).contains('Unexpected property "unknownOption" in BigQuery');
+      });
+    });
+
+    test("empty values of the wrong type are rejected by name", () => {
+      [
+        ["partitionBy", "null"],
+        ["labels", "null"],
+        ["labels", `""`],
+        ["clusterBy", "false"],
+      ].forEach(([option, value]) => {
+        const messages = errorMessages(compile(`bigquery: { ${option}: ${value} }`));
+
+        expect(messages.length).equals(1);
+        expect(messages[0]).contains(`Unexpected empty value for "${option}"`);
+      });
+    });
+
+    test("a config object shared between actions is not modified", () => {
+      const graph = compile(
+        `
+const bigquery = { clusterBy: ["c"], partitionBy: "", labels: undefined };
+publish("a", { type: "incremental", bigquery }).query("SELECT 1 AS id");
+publish("b", { type: "incremental", bigquery }).query(JSON.stringify(Object.keys(bigquery)));`,
+        "definition.js",
+      );
+
+      expect(errorMessages(graph)).deep.equals([]);
+      expect(graph.tables.map((table) => table.bigquery.clusterBy)).deep.equals([["c"], ["c"]]);
+      expect(graph.tables[1].query).equals('["clusterBy","partitionBy","labels"]');
+    });
+  });
+
   suite("jit compilation", () => {
     test("jit compilation is supported", () => {
       const projectDir = tmpDirFixture.createNewTmpDir();

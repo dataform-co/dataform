@@ -795,6 +795,18 @@ export interface ILegacyTableAssertions {
   database?: string;
 }
 
+const LEGACY_BIGQUERY_OPTIONS: ReadonlyArray<keyof ILegacyBigQueryOptions> = [
+  "partitionBy",
+  "clusterBy",
+  "updatePartitionFilter",
+  "labels",
+  "partitionExpirationDays",
+  "requirePartitionFilter",
+  "additionalOptions",
+  "iceberg",
+  "incrementalPredicates",
+];
+
 export class LegacyConfigConverter {
   // This is a workaround to make bigquery options output empty fields with the same behaviour as
   // they did previously.
@@ -847,42 +859,14 @@ export class LegacyConfigConverter {
     }
     // Shallow-clone before the delete-loop below so we don't mutate a caller-shared object.
     legacyConfig.bigquery = { ...legacyConfig.bigquery };
-    if (!!legacyConfig.bigquery.partitionBy) {
-      legacyConfig.partitionBy = legacyConfig.bigquery.partitionBy;
-      delete legacyConfig.bigquery.partitionBy;
-    }
-    if (!!legacyConfig.bigquery.clusterBy) {
-      legacyConfig.clusterBy = legacyConfig.bigquery.clusterBy;
-      delete legacyConfig.bigquery.clusterBy;
-    }
-    if (!!legacyConfig.bigquery.updatePartitionFilter) {
-      legacyConfig.updatePartitionFilter = legacyConfig.bigquery.updatePartitionFilter;
-      delete legacyConfig.bigquery.updatePartitionFilter;
-    }
-    if (!!legacyConfig.bigquery.labels) {
-      legacyConfig.labels = legacyConfig.bigquery.labels;
-      delete legacyConfig.bigquery.labels;
-    }
-    if (!!legacyConfig.bigquery.partitionExpirationDays) {
-      legacyConfig.partitionExpirationDays = legacyConfig.bigquery.partitionExpirationDays;
-      delete legacyConfig.bigquery.partitionExpirationDays;
-    }
-    if (!!legacyConfig.bigquery.requirePartitionFilter) {
-      legacyConfig.requirePartitionFilter = legacyConfig.bigquery.requirePartitionFilter;
-      delete legacyConfig.bigquery.requirePartitionFilter;
-    }
-    if (!!legacyConfig.bigquery.additionalOptions) {
-      legacyConfig.additionalOptions = legacyConfig.bigquery.additionalOptions;
-      delete legacyConfig.bigquery.additionalOptions;
-    }
-    if (!!legacyConfig.bigquery.iceberg) {
-      legacyConfig.iceberg = legacyConfig.bigquery.iceberg;
-      delete legacyConfig.bigquery.iceberg;
-    }
-    if (!!legacyConfig.bigquery.incrementalPredicates) {
-      legacyConfig.incrementalPredicates = legacyConfig.bigquery.incrementalPredicates;
-      delete legacyConfig.bigquery.incrementalPredicates;
-    }
+    LEGACY_BIGQUERY_OPTIONS.forEach((option) => {
+      // Falsy values such as `false`, `0` and `""` are moved too, so that they are verified like
+      // top-level options. `undefined` means unset, so it must not override a top-level option.
+      if (legacyConfig.bigquery[option] !== undefined) {
+        legacyConfig[option] = legacyConfig.bigquery[option];
+      }
+      delete legacyConfig.bigquery[option];
+    });
     // To prevent skipping throwing an error when there are additional, unused fields, only delete
     // the legacy bigquery object if there are no more fields left on it.
     if (Object.keys(legacyConfig.bigquery).length === 0) {
