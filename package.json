@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "@google-cloud/bigquery": "^9.7.0",
+    "@google-cloud/bigquery": "^9.7.1",
     "@google-cloud/dataplex": "^6.4.0",
     "@google-cloud/lineage": "^3.3.0",
     "chokidar": "^6.0.0",
@@ -10,7 +10,7 @@
     "google-sql-syntax-ts": "^1.0.3",
     "ignore": "^7.0.17",
     "js-beautify": "^2.0.3",
-    "js-yaml": "^5.5.1",
+    "js-yaml": "^5.6.0",
     "long": "^5.3.2",
     "moo": "^0.5.3",
     "object-sizeof": "^3.0.1",

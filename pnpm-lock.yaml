@@ -206,8 +206,8 @@ importers:
   .:
     dependencies:
       '@google-cloud/bigquery':
-        specifier: ^9.7.0
-        version: 9.7.0(supports-color@8.1.1)
+        specifier: ^9.7.1
+        version: 9.7.1(supports-color@8.1.1)
       '@google-cloud/dataplex':
         specifier: ^6.4.0
         version: 6.4.0(supports-color@8.1.1)
@@ -236,8 +236,8 @@ importers:
         specifier: ^2.0.3
         version: 2.0.3
       js-yaml:
-        specifier: ^5.5.1
-        version: 5.5.1
+        specifier: ^5.6.0
+        version: 5.6.0
       long:
         specifier: ^5.3.2
         version: 5.3.2
@@ -361,7 +361,7 @@ importers:
         version: 5.113.0(webpack-cli@7.3.3)
       webpack-cli:
         specifier: 7.3.3
-        version: 7.3.3(js-yaml@5.5.1)(webpack@5.113.0)
+        version: 7.3.3(js-yaml@5.6.0)(webpack@5.113.0)
 
 packages:
 
@@ -430,8 +430,8 @@ packages:
     resolution: {integrity: sha512-+CNAzxglkrpNf/kKywqQfk74QjtceuOE7Qm+AF8miRvPF/wmmK5+OJOgVh3AVTT3RP2mH3+FOaxlE5v72owk0A==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@google-cloud/bigquery@9.7.0':
-    resolution: {integrity: sha512-jkXeM6mB7GHLzvlgKMOxzsFbRGIGbla+RNbCwb5qX4ehUif8MrumhdS0djC9W6EAvug3/aySPXrfdRm3GjGaLA==}
+  '@google-cloud/bigquery@9.7.1':
+    resolution: {integrity: sha512-mkY49QoaI8KIjivSOAOE4gbbEZiBeLTPNAlvWEpsvnXmswAHVpQjaSZVtgo/sv326CtXxWu2kYcvwIU2/x8IlQ==}
     engines: {node: '>=22'}
     peerDependencies:
       '@google-cloud/bigquery-storage': ^6.3.0
@@ -439,8 +439,8 @@ packages:
       '@google-cloud/bigquery-storage':
         optional: true
 
-  '@google-cloud/common@8.2.2':
-    resolution: {integrity: sha512-sl6sfukASNpdCHGP8zAHgC+7qx3PBYR0tTEhFbiEPjyZs2QX5Ygl4Yuulql5MoD/VzXe9w55UzNgQQNVEVuVmw==}
+  '@google-cloud/common@8.3.0':
+    resolution: {integrity: sha512-fbFjxHgMrQpf/7uAoQkefEsUz4FSfF+QDJJFslz3lW41a0bcPJLTVTnVKUMqdZdmBUv3pkSx0L8Ps/js5HHK2Q==}
     engines: {node: '>=22'}
 
   '@google-cloud/dataplex@6.4.0':
@@ -1601,8 +1601,8 @@ packages:
   js-tokens@10.0.0:
     resolution: {integrity: sha512-lM/UBzQmfJRo9ABXbPWemivdCW8V2G8FHaHdypQaIy523snUjog0W71ayWXTjiR+ixeMyVHN2XcpnTd/liPg/Q==}
 
-  js-yaml@5.5.1:
-    resolution: {integrity: sha512-yGfcrUmqLe9gF2XWYmoS05HHltnn8w+OW/F7EYBUXXTnqTRjOcliEcSQ/K4joI5ioKhwkAemxHAnxMNuwT5JLg==}
+  js-yaml@5.6.0:
+    resolution: {integrity: sha512-fF1WnlbTX3gxmLf3gjj8qXnXFVMA1E7UcYQeUhI+FwyvAVE5kxaGqJWBIqBVyyxItIGfo3wU3xRzBJxR6iSG1g==}
     hasBin: true
 
   js2xmlparser@4.0.2:
@@ -2301,9 +2301,9 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@google-cloud/bigquery@9.7.0(supports-color@8.1.1)':
+  '@google-cloud/bigquery@9.7.1(supports-color@8.1.1)':
     dependencies:
-      '@google-cloud/common': 8.2.2(supports-color@8.1.1)
+      '@google-cloud/common': 8.3.0(supports-color@8.1.1)
       '@google-cloud/paginator': 7.2.0
       '@google-cloud/precise-date': 6.2.1
       '@google-cloud/promisify': 6.2.1
@@ -2317,7 +2317,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@google-cloud/common@8.2.2(supports-color@8.1.1)':
+  '@google-cloud/common@8.3.0(supports-color@8.1.1)':
     dependencies:
       '@google-cloud/projectify': 6.2.1
       '@google-cloud/promisify': 6.2.1
@@ -3415,7 +3415,7 @@ snapshots:
   js-tokens@10.0.0:
     optional: true
 
-  js-yaml@5.5.1:
+  js-yaml@5.6.0:
     dependencies:
       argparse: 3.0.4
 
@@ -3940,7 +3940,7 @@ snapshots:
 
   web-streams-polyfill@3.3.3: {}
 
-  webpack-cli@7.3.3(js-yaml@5.5.1)(webpack@5.113.0):
+  webpack-cli@7.3.3(js-yaml@5.6.0)(webpack@5.113.0):
     dependencies:
       '@discoveryjs/json-ext': 1.1.0
       commander: 14.0.3
@@ -3950,7 +3950,7 @@ snapshots:
       webpack: 5.113.0(webpack-cli@7.3.3)
       webpack-merge: 6.0.1
     optionalDependencies:
-      js-yaml: 5.5.1
+      js-yaml: 5.6.0
 
   webpack-merge@6.0.1:
     dependencies:
@@ -3979,7 +3979,7 @@ snapshots:
       watchpack: 2.6.4
       webpack-sources: 3.7.1
     optionalDependencies:
-      webpack-cli: 7.3.3(js-yaml@5.5.1)(webpack@5.113.0)
+      webpack-cli: 7.3.3(js-yaml@5.6.0)(webpack@5.113.0)
     transitivePeerDependencies:
       - '@minify-html/node'
       - '@napi-rs/image'
