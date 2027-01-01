@@ -24,10 +24,13 @@ ts_library(
 ts_test_suite(
     name = "tests",
     srcs = [
-        "query_transforms_test.ts"
+        "graphs_test.ts",
+        "query_transforms_test.ts",
     ],
     deps = [
         ":utils",
+        "//core",
+        "//protos:ts",
         "//testing",
         "//:node_modules/@types/chai",
         "//:node_modules/chai",
