@@ -28,6 +28,7 @@ export function actionsByTarget(compiledGraph: dataform.ICompiledGraph) {
     .forEach((action) => {
       actionsMap.set(targetStringifier.stringify(action.target), action);
     });
+  return actionsMap;
 }
 
 export function actionsByCanonicalTarget(compiledGraph: dataform.ICompiledGraph) {
@@ -38,4 +39,5 @@ export function actionsByCanonicalTarget(compiledGraph: dataform.ICompiledGraph)
     .forEach((action) => {
       actionsMap.set(targetStringifier.stringify(action.canonicalTarget), action);
     });
+  return actionsMap;
 }
