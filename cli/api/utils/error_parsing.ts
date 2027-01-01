@@ -16,12 +16,16 @@ export function parseBigqueryEvalError(error: IBigqueryEvaluationError) {
     }
 
     // extract everything after the very last [ in the string
-    const bracketsString = error.message.split("[").slice(-1)[0];
-    const [_, lineNumber, columnNumber] = bracketsString.match(/([0-9]*)[^0-9]*([0-9]*).*/);
-    const line = Number(lineNumber);
-    const column = Number(columnNumber);
-    if (line || line === 0) {
+    const bracketIndex = error.message.lastIndexOf("[");
+    if (bracketIndex === -1) {
+      return evalError;
+    }
+    const bracketsString = error.message.slice(bracketIndex + 1);
+    const match = bracketsString.match(/^(\d+)(?:[^0-9]+(\d+))?/);
+    if (match) {
+      const line = Number(match[1]);
       // Column defaults to 0 if not found.
+      const column = match[2] ? Number(match[2]) : 0;
       evalError.errorLocation = { line, column };
     }
   } catch (_) {
